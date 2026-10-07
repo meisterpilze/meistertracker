@@ -75,4 +75,20 @@ function hebeKonstante(name, src) {
   return m[0];
 }
 
-module.exports = { ROOT, quelle, hebe, hebeFunktion, hebeKonstante };
+// fmtDez aus app.js samt dem, was es braucht, in einer Sprache. Für Tests, die
+// Funktionen heben, welche eine Zahl so schreiben, wie sie getippt wird.
+function zahlen(src, sprache = 'de') {
+  const s = src === undefined ? quelle() : src;
+  return [
+    'let currentLang = ' + JSON.stringify(sprache) + ';',
+    hebe(
+      [
+        [/^const LOCALE_MAP = .*$/m, 'LOCALE_MAP'],
+        [/^const fmtDez = [\s\S]*?\);$/m, 'fmtDez']
+      ],
+      s
+    )
+  ].join('\n');
+}
+
+module.exports = { ROOT, quelle, hebe, hebeFunktion, hebeKonstante, zahlen };

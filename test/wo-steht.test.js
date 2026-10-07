@@ -10,7 +10,7 @@
 // Alle Räume, Regale, Sorten und Chargen hier sind ausgedacht.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { quelle, hebeFunktion } = require('./helpers/quelle');
+const { quelle, hebeFunktion, zahlen } = require('./helpers/quelle');
 
 const APP = quelle();
 const HTML = quelle('index.html');
@@ -140,6 +140,7 @@ function welt({ plaetze = PLAETZE } = {}) {
     ]
       .map((n) => hebeFunktion(n, APP))
       .join('\n')}
+    ${zahlen(APP)}
     let _zonenArt = '';
     const _zonenAuf = new Set();
     return {

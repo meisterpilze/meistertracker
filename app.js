@@ -61,6 +61,11 @@ const LOCALE_MAP = { en: 'en-GB', de: 'de-DE', pt: 'pt-BR' };
 // Kilogramm in der Sprache des Benutzers. `toFixed` liefert immer einen Punkt,
 // und "13.650 kg" liest sich auf Deutsch als dreizehntausend statt als 13,65.
 const fmtKg = (v, d) => Number(v).toLocaleString(LOCALE_MAP[currentLang] || 'de-DE', { minimumFractionDigits: d, maximumFractionDigits: d });
+// Eine Zahl so, wie sie in der Sprache der Oberfläche getippt wird: "3,8" auf
+// Deutsch, "3.8" auf Englisch. Ohne Tausendertrenner, denn parseDecimal liest ein
+// Komma als Dezimalzeichen und machte aus "1,234.5" sonst 1,2345.
+const fmtDez = (v, stellen = 3) =>
+  Number(v).toLocaleString(LOCALE_MAP[currentLang] || 'de-DE', { useGrouping: false, maximumFractionDigits: stellen });
 function loc() {
   return LOCALE_MAP[currentLang];
 }
@@ -9628,7 +9633,7 @@ function _lbStatCls(items) {
 // Ein Fach, wie es in der Zeile steht: "FK", "Petri", "10 ml", "KB 3 kg".
 function _lfKurz(f) {
   if (f.kind === 'SY') return t('lb.short.SY', { ml: f.size });
-  if (f.kind === 'KB') return t('lb.short.kb', { kg: String(f.size).replace('.', ',') });
+  if (f.kind === 'KB') return t('lb.short.kb', { kg: fmtDez(f.size) });
   return t('lb.short.' + f.kind);
 }
 function _lfCls(f) {
@@ -10214,7 +10219,7 @@ function beutelKg(x) {
   return Number.isFinite(b.bagKg) && b.bagKg > 0 ? b.bagKg : null;
 }
 function kgText(kg) {
-  return String(kg).replace('.', ',') + ' kg';
+  return fmtDez(kg) + ' kg';
 }
 // "2 × 1 kg · 4 × 5 kg", die kleinen zuerst; '' wenn keiner eine Größe hat.
 function kgAufstellung(list) {
@@ -13258,13 +13263,13 @@ async function loadResidualMoisture() {
   const wb = document.getElementById('sb-resid-wb');
   const sum = document.getElementById('sb-resid-sum');
   const pct = (v) => fmtKg(v, v % 1 ? 1 : 0) + ' %';
-  if (hw) hw.value = String(r.pelletsPct).replace('.', ',');
+  if (hw) hw.value = fmtDez(r.pelletsPct);
   // Leer heißt: wie die Pellets. Das Feld zeigt es dann auch so, statt leer zu
   // bleiben und nach "nicht berücksichtigt" auszusehen.
   const bran = r.branPct == null ? r.pelletsPct : r.branPct;
-  if (wb) wb.value = String(bran).replace('.', ',');
+  if (wb) wb.value = fmtDez(bran);
   const hold = document.getElementById('sb-resid-hold');
-  if (hold) hold.value = String(r.holdbackPct).replace('.', ',');
+  if (hold) hold.value = fmtDez(r.holdbackPct);
   if (sum)
     sum.textContent = ' · ' + t('sub.pellets') + ' ' + pct(r.pelletsPct) + ', ' + t('sub.bran') + ' ' + pct(bran) + ', ' + t('sub.holdback') + ' ' + pct(r.holdbackPct);
 }
@@ -13309,7 +13314,7 @@ function sbRecipeOptions(selectedId) {
 }
 // Eine Zahl ohne unnötige Nachkommastellen, mit Komma, wie sie getippt wird.
 function sbZahl(v) {
-  return String(Math.round((+v || 0) * 100) / 100).replace('.', ',');
+  return fmtDez(+v || 0, 2);
 }
 // Das Verhältnis einer Mischung in Kurzform: "90/10" für Pellets zu Kleie, die
 // Sojaschalen beim Namen dahinter, sobald welche drin sind.
@@ -15347,7 +15352,7 @@ function _bagChipsHtml(b) {
     const bw = b.bagWeights ? b.bagWeights[bag] : null;
     const wTag =
       bw != null && wVals.size > 1
-        ? `<span class="fs-floor" style="--fs-own:8px;color:#888;margin-left:2px">${esc(String(bw).replace('.', ','))}kg</span>`
+        ? `<span class="fs-floor" style="--fs-own:8px;color:#888;margin-left:2px">${esc(fmtDez(bw))}kg</span>`
         : '';
     plaetze
       .get(loc)
@@ -15513,7 +15518,7 @@ function grainSizeSummary(b) {
   if (!counts.size) return null;
   return [...counts.entries()]
     .sort((x, y) => x[0] - y[0])
-    .map(([kg, n]) => n + ' × ' + String(kg).replace('.', ',') + ' kg');
+    .map(([kg, n]) => n + ' × ' + fmtDez(kg) + ' kg');
 }
 // Die Größe, aus der die meisten Beutel sind. Dieselbe Regel, nach der
 // createGrainBatch das Gewicht der Charge selbst bestimmt.
@@ -15561,7 +15566,7 @@ function openAddBags(batchId, opts) {
   if (kgEl) {
     const sizes = grainSizeSummary(b);
     const main = _dominantBagKg(b);
-    kgEl.value = isGrain && main ? String(main).replace('.', ',') : '';
+    kgEl.value = isGrain && main ? fmtDez(main) : '';
     kgEl.title = sizes ? sizes.join(' · ') : '';
   }
   document.getElementById('ab-preview').style.display = 'none';
@@ -19823,7 +19828,7 @@ function _lfSlotKind(slot) {
 function _lfLang(f) {
   if (f.group) return t(f.kind === 'KB' ? 'lf.kind.KBall' : 'lf.kind.SYall');
   if (f.kind === 'SY') return t('lf.kind.SY', { ml: f.size });
-  if (f.kind === 'KB') return t('lf.kind.KB', { kg: String(f.size).replace('.', ',') });
+  if (f.kind === 'KB') return t('lf.kind.KB', { kg: fmtDez(f.size) });
   return t('lf.kind.' + f.kind);
 }
 const _lfArt = (strainId) => _lbSpecies().find((x) => x.strainId === strainId) || null;
@@ -19926,7 +19931,7 @@ function _lfSizesHtml(f) {
       const slot = kind + n;
       const on = slot === f.slot;
       const x = da.find((y) => y.slot === slot);
-      const groesse = String(n).replace('.', ',') + (kind === 'SY' ? ' ml' : ' kg');
+      const groesse = fmtDez(n) + (kind === 'SY' ? ' ml' : ' kg');
       return (
         `<button type="button" class="lf-size${on ? ' on' : ''}${x && x.low ? ' low' : ''}" data-lf-size="${esc(slot)}" aria-pressed="${on}">` +
         `${esc(t('lf.chip', { size: groesse, n: x ? x.have : 0 }))}</button>`
@@ -20194,7 +20199,7 @@ function _lfLabelItem(f) {
       ? ''
       : f.kind === 'SY'
         ? f.size + ' ml'
-        : String(f.size).replace('.', ',') + ' kg';
+        : fmtDez(f.size) + ' kg';
   return {
     id: f.id,
     barcode: f.barcode,
@@ -27107,7 +27112,7 @@ function msqMehrerePreview(el) {
   if (z.PD) teile.push(z.PD + ' ' + t('bmp.PD'));
   if (z.LC) teile.push(z.LC + ' ' + t('bmp.LC'));
   teile.push(...syTeile(z.sy));
-  for (const l of z.kb) teile.push(t('bmp.previewGrain', { n: l.qty, kg: String(l.kg).replace('.', ',') }));
+  for (const l of z.kb) teile.push(t('bmp.previewGrain', { n: l.qty, kg: fmtDez(l.kg) }));
   el.textContent = teile.length ? t('bmp.preview', { list: teile.join(' · ') }) : t('bmp.nothing');
   // Früher angesetzte Körnerbrut bucht kein Korn ab, wie im Dialog für eine Art.
   if (z.kb.length && anlageFrueher('ms-q')) el.textContent += ' — ' + t('anlage.notBooked');
@@ -27565,7 +27570,7 @@ function nbFillFromStrain(ms, o) {
   _inoc = opt.inoc || [];
   inocRender('nb');
   setv('nb-notes', opt.notes || '');
-  setv('nb-ph', opt.ph == null ? '' : String(opt.ph).replace('.', ','));
+  setv('nb-ph', opt.ph == null ? '' : fmtDez(opt.ph));
   // Erst am Ende nachrechnen lassen: jeder dieser Aufrufe zieht eine Vorschau
   // nach sich, und mittendrin gerufen rechnen sie mit halb gefüllten Feldern
   // etwas aus, das die nächste Zeile sofort ersetzt.
@@ -40754,7 +40759,7 @@ function wkbRender() {
          <div class="wkf-field"><label>${esc(t('batch.bagWeight'))}</label>
            <div class="wkf-chipsrow">` +
       [3.5, 3.8, 4.3, 5]
-        .map((k) => `<button type="button" class="wkf-w${WKB.bagKg === k ? ' on' : ''}" data-wkb="kg" data-val="${k}">${String(k).replace('.', ',')} kg</button>`)
+        .map((k) => `<button type="button" class="wkf-w${WKB.bagKg === k ? ' on' : ''}" data-wkb="kg" data-val="${k}">${fmtDez(k)} kg</button>`)
         .join('') +
       `</div></div>
        </div>
@@ -40818,7 +40823,7 @@ function wkbRender() {
           (WKB.custom
             ? (() => {
                 // Mit Komma, wie getippt wird; parseDecimal liest beides.
-                const zahl = (v) => String(Math.round((+v || 0) * 100) / 100).replace('.', ',');
+                const zahl = (v) => fmtDez(+v || 0, 2);
                 const feld = (id, label, wert, mode, nurLesen) =>
                   `<div class="wkf-field"><label>${esc(label)}</label><input type="text" inputmode="${mode || 'decimal'}" id="${id}" value="${zahl(wert)}"${nurLesen ? ' readonly tabindex="-1"' : ''} /></div>`;
                 // Alles, was beim Mischen geht, wenn die App für diese Charge
@@ -40858,7 +40863,7 @@ function wkbRender() {
          <div><span class="wkf-r-k">${esc(t('stamm.label'))}</span>${stammAnzeige('wkb') ? esc(stammAnzeige('wkb')) : '&mdash;'}</div>
          ${wkbInocZeile()}
          <div><span class="wkf-r-k">${esc(t('anlage.label'))}</span>${frueher ? '<b>' + esc(fmtDt(anlageZeitpunkt(anlageState('wkb').datum))) + '</b>' : esc(t('anlage.today'))}</div>
-         <div><span class="wkf-r-k">${esc(t('batch.qty'))}</span>${WKB.qty} &times; ${String(WKB.bagKg).replace('.', ',')} kg</div>
+         <div><span class="wkf-r-k">${esc(t('batch.qty'))}</span>${WKB.qty} &times; ${fmtDez(WKB.bagKg)} kg</div>
          <div><span class="wkf-r-k">${esc(t('work.stepSubstrate'))}</span>${quelle}</div>
          <div><span class="wkf-r-k">${esc(t('work.bMixLabel'))}</span>${m.ausAnsatz || !wkbMischtSelbst() ? `${m.hw}/${m.wb} @ ${m.rh} %` : esc(wkbRezeptText(r))}${
            m.ausAnsatz ? '' : WKB.custom ? esc(t('work.bChanged')) : ''
@@ -41226,7 +41231,7 @@ async function wkbCreate() {
     const soja = g('wkb-soy') ? parseDecimal(g('wkb-soy').value) || 0 : r.soy;
     const rest = Math.max(0, 100 - soja - r.corn);
     const setz = (x, v) => {
-      if (g(x)) g(x).value = String(Math.round(Math.max(0, v) * 100) / 100).replace('.', ',');
+      if (g(x)) g(x).value = fmtDez(Math.max(0, v), 2);
     };
     const v = parseDecimal(e.target.value);
     if (!Number.isFinite(v)) return;
@@ -41643,7 +41648,7 @@ function wkmRender() {
   const rezept = sbRecipeOf(WKM.recipeId) || {};
   const soja = 'soyhullPct' in mix ? mix.soyhullPct : rezept.soyhullPct || 0;
   // Mit Komma, wie getippt wird; parseDecimal liest beides.
-  const zahl = (v) => (v == null ? '' : String(Math.round(v * 100) / 100).replace('.', ','));
+  const zahl = (v) => (v == null ? '' : fmtDez(v, 2));
   const feld = (id, label, wert, min, max, step, einheit) =>
     `<div><label class="fs-xs">${esc(label)} ${einheit == null ? '%' : einheit}</label>
        <input type="text" id="${id}" inputmode="decimal" data-min="${min}" data-max="${max}" value="${zahl(wert)}" /></div>`;
