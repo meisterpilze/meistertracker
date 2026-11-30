@@ -40178,7 +40178,13 @@ const WKB = {
   hw: null,
   wb: null,
   rh: null,
-  days: null
+  days: null,
+  // Sojaschalen, Gips, Calciumcarbonat, Calciumhydroxid in % der
+  // Trockenmischung; null heißt: wie im Rezept der Sorte.
+  soy: null,
+  gyp: null,
+  ca: null,
+  hyd: null
 };
 
 function wkbStrain() {
@@ -40193,8 +40199,99 @@ function wkbRecipe() {
     hw: WKB.hw != null ? WKB.hw : (ms && ms.recHardwoodPct) || 0,
     wb: WKB.wb != null ? WKB.wb : (ms && ms.recWheatbranPct) || 0,
     rh: WKB.rh != null ? WKB.rh : (ms && ms.recRhPct) || 0,
-    days: WKB.days != null ? WKB.days : (ms && ms.recIncDays) || 14
+    days: WKB.days != null ? WKB.days : (ms && ms.recIncDays) || 14,
+    // Das Rezept einer Sorte kennt Sojaschalen und Kalk nicht: dort 0.
+    corn: (ms && ms.recCornPct) || 0,
+    soy: WKB.soy != null ? WKB.soy : 0,
+    gyp: WKB.gyp != null ? WKB.gyp : ms && ms.recGypsumPct != null ? ms.recGypsumPct : 1,
+    ca: WKB.ca != null ? WKB.ca : 0,
+    hyd: WKB.hyd != null ? WKB.hyd : 0
   };
+}
+
+// Ohne Ansatz mischt der Ablauf genau die Menge dieser Charge als eigenen
+// Ansatz und zieht die Charge daraus (wkbMischen). So gehen Sojaschalen,
+// Calciumcarbonat und Calciumhydroxid vom Lager wie beim Mischen, statt nur
+// Pellets, Kleie und ein pauschales Prozent Gips. Nicht bei Bestand aus der
+// Inventur, der bucht nichts; und nicht für eine Sorte ohne Soll-Feuchte, aus
+// deren Rezept der Server nichts rechnen kann.
+function wkbMischtSelbst() {
+  const ms = wkbStrain();
+  return !!ms && ms.recRhPct > 0 && !anlageFrueher('wkb');
+}
+
+// Das Rezept dieser Charge in einer Zeile, mit allem, was drin ist.
+function wkbRezeptText(r) {
+  const z = (v) => sbZahl(v || 0) + ' %';
+  const teile = [z(r.hw) + ' ' + t('sub.pellets'), z(r.wb) + ' ' + t('sub.bran')];
+  if (r.corn > 0) teile.push(z(r.corn) + ' ' + t('sub.corn'));
+  if (r.soy > 0) teile.push(z(r.soy) + ' ' + t('sub.soyhull'));
+  if (r.gyp > 0) teile.push(z(r.gyp) + ' ' + t('sub.gypsum'));
+  if (r.ca > 0) teile.push(z(r.ca) + ' ' + t('sub.calcium'));
+  if (r.hyd > 0) teile.push(z(r.hyd) + ' ' + t('sub.hydroxide'));
+  teile.push(z(r.rh) + ' ' + t('sub.moisture'));
+  return teile.join(' · ');
+}
+
+// Was die Charge vom Lager nimmt, gegen das, was da ist: dieselbe Liste wie
+// beim Mischen, aus einer Vorschau des Servers.
+function wkbShortfalls(m) {
+  if (!m) return [];
+  const s = (inventory && inventory.stock) || {};
+  const zeilen = [
+    [t('sub.pellets'), m.pelletsKg, s.hardwood || 0],
+    [t('sub.bran'), m.branKg, s.wheatbran || 0],
+    [t('sub.gypsum'), m.gypsumKg, s.gypsum || 0]
+  ];
+  if (m.cornKg > 0.005) zeilen.push([t('sub.corn'), m.cornKg, s.corn || 0]);
+  if (m.soyhullKg > 0.005) zeilen.push([t('sub.soyhull'), m.soyhullKg, s.soyhull || 0]);
+  if (m.calciumKg > 0.005) zeilen.push([t('sub.calcium'), m.calciumKg, s.calcium || 0]);
+  return zeilen.filter((z) => z[1] > z[2] + 1e-9).map((z) => ({ label: z[0], need: z[1], have: z[2] }));
+}
+
+// Mischt die Menge dieser Charge als Ansatz und gibt dessen Kennung zurück, oder
+// null, wenn nichts angelegt wurde (abgebrochen, Fehler — gemeldet ist es).
+// Reicht das Lager nicht, wird gefragt; nach dem Ja wird gemischt.
+async function wkbMischen(ms, batchId) {
+  const r = wkbRecipe();
+  const body = {
+    recipeStrainId: ms.id,
+    targetKg: sbTargetKg(WKB.qty, WKB.bagKg),
+    mix: {
+      branPct: r.wb,
+      soyhullPct: r.soy,
+      gypsumPct: r.gyp,
+      calciumPct: r.ca,
+      hydroxidePct: r.hyd,
+      moisturePct: r.rh
+    }
+  };
+  const p = await apiPost('/api/substrate-batches/preview', body);
+  if (!p || p.error || !p.hasRecipe || !p.mix) {
+    toast(t('sub.failed', { err: (p && p.error) || t('sub.noRecipe') }), 'err');
+    return null;
+  }
+  const kurz = wkbShortfalls(p.mix);
+  if (kurz.length) {
+    const ja = await askConfirm(
+      t('sub.shortTitle'),
+      kurz.map((x) => t('sub.shortLine', { mat: x.label, need: fmtKg(x.need, 1), have: fmtKg(x.have, 1) })).join('\n') +
+        '\n\n' +
+        t('sub.shortConfirm'),
+      t('common.proceed')
+    );
+    if (!ja) return null;
+  }
+  const a = await apiPost(
+    '/api/substrate-batches',
+    Object.assign({}, body, { subId: sbGenId(), notes: t('work.bMixedFor', { id: batchId }) })
+  );
+  if (!a || a.error) {
+    toast(t('sub.failed', { err: (a && a.error) || '?' }), 'err');
+    return null;
+  }
+  await refreshSubstrateBatches();
+  return a.subId;
 }
 function wkbMix() {
   return wkOpenMixes().find((x) => x.subId === WKB.subId) || null;
@@ -40238,6 +40335,7 @@ function wkbOpen() {
   WKB.ph = '';
   WKB.custom = false;
   WKB.hw = WKB.wb = WKB.rh = WKB.days = null;
+  WKB.soy = WKB.gyp = WKB.ca = WKB.hyd = null;
   // Jede Charge fängt bei "ohne Stamm" und heute an — auch "Noch eine Charge".
   // Und ohne Beimpfmaterial: das der letzten ist verbraucht.
   stammReset('wkb');
@@ -40341,7 +40439,9 @@ function wkbRender() {
     // aus dem Ansatz oder vom Lager ginge, wären hier falsch — an ihrer Stelle
     // steht, dass nichts geht.
     const frueher = anlageFrueher('wkb');
-    const vomLager = frueher ? '' : `<div class="wkf-note">${esc(t('work.bFromShelf'))}</div>`;
+    const vomLager = frueher
+      ? ''
+      : `<div class="wkf-note">${esc(t(wkbMischtSelbst() ? 'work.bFromShelfMix' : 'work.bFromShelf'))}</div>`;
     body =
       `<div class="wkf-q">${esc(t('work.bQ2'))}</div>` +
       (frueher ? `<div class="wkf-note">${esc(t('anlage.notBookedNote'))}</div>` : '') +
@@ -40381,23 +40481,38 @@ function wkbRender() {
              <input type="text" inputmode="numeric" id="wkb-days" value="${r.days}" /></div>`
         : `<div class="wkf-note">
              <b>${esc(t('work.bRecipe', { name: ms ? ms.name : '' }))}${WKB.custom ? esc(t('work.bChanged')) : ''}</b>
-             ${
+             <div>${
                r.hw || r.wb || r.rh
-                 ? esc(t('work.bRecipeLine', { hw: r.hw, wb: r.wb, rh: r.rh, days: r.days }))
+                 ? esc(wkbMischtSelbst() ? wkbRezeptText(r) : t('work.bRecipeLine', { hw: r.hw, wb: r.wb, rh: r.rh, days: r.days }))
                  : esc(t('work.bNoRecipe'))
-             }
+             }</div>
              <button type="button" class="wkf-link" data-wkb="custom">${esc(WKB.custom ? t('work.bCollapse') : t('work.bEditRecipe'))}</button>
            </div>` +
           (WKB.custom
-            ? `<div class="wkf-two">
-                 <div class="wkf-field"><label>${esc(t('batch.hardwood'))}</label><input type="text" inputmode="decimal" id="wkb-hw" value="${r.hw}" /></div>
-                 <div class="wkf-field"><label>${esc(t('batch.wheatBran'))}</label><input type="text" inputmode="decimal" id="wkb-wb" value="${r.wb}" /></div>
-               </div>
-               <div class="wkf-two">
-                 <div class="wkf-field"><label>${esc(t('batch.fieldCapacity'))}</label><input type="text" inputmode="decimal" id="wkb-rh" value="${r.rh}" /></div>
-                 <div class="wkf-field"><label>${esc(t('batch.incDays'))}</label><input type="text" inputmode="numeric" id="wkb-days" value="${r.days}" /></div>
-               </div>
-               <div class="wkf-hint">${esc(t('work.bOnlyThis'))}</div>`
+            ? (() => {
+                // Mit Komma, wie getippt wird; parseDecimal liest beides.
+                const zahl = (v) => String(Math.round((+v || 0) * 100) / 100).replace('.', ',');
+                const feld = (id, label, wert, mode) =>
+                  `<div class="wkf-field"><label>${esc(label)}</label><input type="text" inputmode="${mode || 'decimal'}" id="${id}" value="${zahl(wert)}" /></div>`;
+                // Alles, was beim Mischen geht, wenn die App für diese Charge
+                // mischt; sonst die drei Zahlen, die das Formular bucht.
+                const alle = wkbMischtSelbst();
+                return (
+                  '<div class="wkf-two">' +
+                  feld('wkb-hw', t('sub.pellets') + ' %', r.hw) +
+                  feld('wkb-wb', t('sub.bran') + ' %', r.wb) +
+                  (alle
+                    ? feld('wkb-soy', t('sub.soyhull') + ' %', r.soy) +
+                      feld('wkb-gyp', t('sub.gypsum') + ' %', r.gyp) +
+                      feld('wkb-ca', t('sub.calcium') + ' %', r.ca) +
+                      feld('wkb-hyd', t('sub.hydroxide') + ' %', r.hyd)
+                    : '') +
+                  feld('wkb-rh', t('sub.moisture') + ' %', r.rh) +
+                  feld('wkb-days', t('batch.incDays'), r.days, 'numeric') +
+                  '</div>' +
+                  `<div class="wkf-hint">${esc(t('work.bOnlyThis'))}</div>`
+                );
+              })()
             : ''));
   } else {
     const frueher = anlageFrueher('wkb');
@@ -40417,7 +40532,7 @@ function wkbRender() {
          <div><span class="wkf-r-k">${esc(t('anlage.label'))}</span>${frueher ? '<b>' + esc(fmtDt(anlageZeitpunkt(anlageState('wkb').datum))) + '</b>' : esc(t('anlage.today'))}</div>
          <div><span class="wkf-r-k">${esc(t('batch.qty'))}</span>${WKB.qty} &times; ${String(WKB.bagKg).replace('.', ',')} kg</div>
          <div><span class="wkf-r-k">${esc(t('work.stepSubstrate'))}</span>${quelle}</div>
-         <div><span class="wkf-r-k">${esc(t('work.bMixLabel'))}</span>${m.hw}/${m.wb} @ ${m.rh} %${
+         <div><span class="wkf-r-k">${esc(t('work.bMixLabel'))}</span>${m.ausAnsatz || !wkbMischtSelbst() ? `${m.hw}/${m.wb} @ ${m.rh} %` : esc(wkbRezeptText(r))}${
            m.ausAnsatz ? '' : WKB.custom ? esc(t('work.bChanged')) : ''
          }
            <button type="button" class="wkf-link" data-wkb="step2">${esc(t('work.bEdit'))}</button></div>
@@ -40465,6 +40580,7 @@ function wkbReadStep() {
       if (g('wkb-hw')) WKB.hw = parseDecimal(g('wkb-hw').value) || 0;
       if (g('wkb-wb')) WKB.wb = parseDecimal(g('wkb-wb').value) || 0;
       if (g('wkb-rh')) WKB.rh = parseDecimal(g('wkb-rh').value) || 0;
+      for (const k of ['soy', 'gyp', 'ca', 'hyd']) if (g('wkb-' + k)) WKB[k] = parseDecimal(g('wkb-' + k).value) || 0;
     }
   } else if (WKB.step === 3) {
     if (g('wkb-notes')) WKB.notes = g('wkb-notes').value;
@@ -40619,15 +40735,23 @@ async function wkbCreate() {
   if (knopf) knopf.disabled = false;
   // Fehlgeschlagen (gemeldet ist es), oder der Ablauf wurde währenddessen zu.
   if (stamm === null || WKF.kind !== 'batch') return;
-  if (!mix) return wkbCreateFromShelf(stamm, angesetzt, inoc, ph);
+  if (!mix && !wkbMischtSelbst()) return wkbCreateFromShelf(stamm, angesetzt, inoc, ph);
   const r = wkbRecipe();
   const wann = anlageZeitpunkt(angesetzt);
   const batchId = genBatchId(ms.name, wann);
+  // Ohne Ansatz: erst genau diese Menge mischen, dann daraus ziehen.
+  let subId = mix ? mix.subId : null;
+  if (!mix) {
+    if (knopf) knopf.disabled = true;
+    subId = await wkbMischen(ms, batchId);
+    if (knopf) knopf.disabled = false;
+    if (!subId) return;
+  }
   const kultur = inoc.find((x) => x.kind === 'culture');
   // Wie das lange Formular: der Stamm steht in beiden Spalten, und ohne ihn steht
   // in `strain` 'XXX', nicht das Sorten-Kürzel. Sonst bedeutet dieselbe Spalte je
   // nach Eingabeweg etwas anderes.
-  createBatchFromSubstrate(batchId, mix.subId, ms.id, WKB.qty, WKB.bagKg, r.days, stamm || 'XXX', stamm, {
+  createBatchFromSubstrate(batchId, subId, ms.id, WKB.qty, WKB.bagKg, r.days, stamm || 'XXX', stamm, {
     notes: WKB.notes.trim(),
     ph,
     created: angesetzt ? wann.toISOString() : undefined,
@@ -40646,7 +40770,7 @@ async function wkbCreate() {
         ? t('anlage.notBooked')
         : t('work.bDrawn', {
             kg: (res.drawKg || wkbDraw()).toFixed(0),
-            id: mix.subId,
+            id: subId,
             left: (res.remainingKg || 0).toFixed(0)
           });
       const meldung =
@@ -40754,6 +40878,26 @@ async function wkbCreate() {
       if (e.target.closest('#wkb-strain')) wkbInocSortePruefen();
       wkbRender();
     }
+  });
+  // Pellets sind der Rest der Trockenmischung: wer Pellets, Kleie oder
+  // Sojaschalen tippt, hat das Gegenfeld mitgesagt. Ohne das stand nach "50"
+  // in Hartholz die Kleie leer da, und die Summe ging nicht auf.
+  flow.addEventListener('input', (e) => {
+    if (WKF.kind !== 'batch') return;
+    const id = e.target.id;
+    if (id !== 'wkb-hw' && id !== 'wkb-wb' && id !== 'wkb-soy') return;
+    const g = (x) => document.getElementById(x);
+    const r = wkbRecipe();
+    const soja = g('wkb-soy') ? parseDecimal(g('wkb-soy').value) || 0 : r.soy;
+    const rest = Math.max(0, 100 - soja - r.corn);
+    const setz = (x, v) => {
+      if (g(x)) g(x).value = String(Math.round(Math.max(0, v) * 100) / 100).replace('.', ',');
+    };
+    const v = parseDecimal(e.target.value);
+    if (!Number.isFinite(v)) return;
+    if (id === 'wkb-hw') setz('wkb-wb', rest - Math.min(rest, v));
+    else if (id === 'wkb-wb') setz('wkb-hw', rest - Math.min(rest, v));
+    else setz('wkb-hw', rest - (g('wkb-wb') ? parseDecimal(g('wkb-wb').value) || 0 : r.wb));
   });
   // Derselbe Weg aus der Karte heraus, wo das lange Formular steht: wer dort
   // landet, soll nicht erst auf die Startseite zurückmüssen, um geführt zu werden.

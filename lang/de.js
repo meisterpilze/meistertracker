@@ -2931,6 +2931,8 @@ window.LANG['de'] = {
   'batch.guided': 'Schritt für Schritt',
   'work.bNoMixOption': '— ohne Ansatz, vom Lager —',
   'work.bFromShelf': 'Ohne Ansatz: Pellets, Kleie und Gips werden direkt vom Lager gebucht. Danach fragt die App nach der Zone und druckt die Etiketten.',
+  'work.bFromShelfMix': 'Ohne Ansatz: Die App mischt genau die Menge für diese Charge und bucht alles vom Lager, auch Sojaschalen und Kalk. Danach fragt sie nach der Zone und druckt die Etiketten.',
+  'work.bMixedFor': 'Gemischt für Charge {id}',
   'work.bFromShelfShort': 'vom Lager',
   'work.bMixFirst': 'Lieber erst einen Ansatz mischen',
   'work.mQ': 'Wie viele Beutel, und nach welcher Mischung?',

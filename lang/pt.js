@@ -2924,6 +2924,8 @@ window.LANG['pt'] = {
   'batch.guided': 'Passo a passo',
   'work.bNoMixOption': '— sem mistura, direto do estoque —',
   'work.bFromShelf': 'Sem mistura, pellets, farelo e gesso saem direto do estoque. Depois o app pergunta a zona e imprime as etiquetas.',
+  'work.bFromShelfMix': 'Sem mistura: a app mistura exatamente a quantidade para este lote e dá baixa de tudo no stock, incluindo cascas de soja e cal. Depois pergunta pela zona e imprime as etiquetas.',
+  'work.bMixedFor': 'Misturado para o lote {id}',
   'work.bFromShelfShort': 'do estoque',
   'work.bMixFirst': 'Preparar uma mistura primeiro',
   'work.mQ': 'Quantos sacos, e qual mistura?',
