@@ -1941,6 +1941,8 @@ window.LANG['en'] = {
   'bagInfo.made': 'Made',
   'bagInfo.allBags': 'all bags',
   'bagInfo.moveElsewhere': 'Move elsewhere',
+  'bagInfo.addBlock': 'Add a block',
+  'bagInfo.addBag': 'Add a bag',
   'bagInfo.discard': 'Discarded',
   'bagInfo.used': 'Used up',
   'bagInfo.usedUp': 'Used up',
@@ -2164,6 +2166,8 @@ window.LANG['en'] = {
   'batchAdd.title': 'Add bags to batch',
   // Add bags modal
   'addBags.title': 'Add bags',
+  'addBags.addAndPrint': 'Add and print',
+  'addBags.addedAt': '{qty} added to {id} (now {total} in total), placed in {loc}',
   'addBags.info': '{id} currently has {n} bags ({last} is last)',
   'addBags.enterQty': 'Enter at least 1',
   'addBags.added': 'Added {qty} to {id} (now {total} total)',

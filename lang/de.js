@@ -1951,6 +1951,8 @@ window.LANG['de'] = {
   'bagInfo.made': 'Angesetzt',
   'bagInfo.allBags': 'Alle Beutel',
   'bagInfo.moveElsewhere': 'Woanders hin',
+  'bagInfo.addBlock': 'Block dazu',
+  'bagInfo.addBag': 'Beutel dazu',
   'bagInfo.discard': 'Entsorgt',
   'bagInfo.used': 'Verbraucht',
   'bagInfo.usedUp': 'Verbraucht',
@@ -2176,6 +2178,8 @@ window.LANG['de'] = {
   'batchAdd.title': 'Beutel zur Charge hinzuf\u00fcgen',
   // Add bags modal
   'addBags.title': 'Beutel hinzuf\u00fcgen',
+  'addBags.addAndPrint': 'Hinzufügen und drucken',
+  'addBags.addedAt': '{qty} zu {id} hinzugefügt (jetzt {total} gesamt), steht in {loc}',
   'addBags.info': '{id} hat aktuell {n} Beutel ({last} ist letzter)',
   'addBags.enterQty': 'Mindestens 1 eingeben',
   'addBags.added': '{qty} zu {id} hinzugef\u00fcgt (jetzt {total} gesamt)',

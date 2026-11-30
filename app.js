@@ -15385,10 +15385,18 @@ function _batchIstRhTag(b) {
 }
 let addBagsBatchId = null;
 let _lastNewBags = [];
-function openAddBags(batchId) {
+// Wohin die neuen Beutel kommen, wenn das Fenster aus einem gescannten Beutel
+// heraus geöffnet wurde: dorthin, wo der steht. Ein Block, der zu einer Charge
+// dazukommt, steht ja neben den anderen. Dann wird auch gleich gedruckt. Ohne
+// Ort (von der Chargenkarte) bleibt es beim Drucken-Knopf in der Quittung.
+let _abZone = null;
+function openAddBags(batchId, opts) {
   const b = batches.find((x) => x.batchId === batchId);
   if (!b) return;
   addBagsBatchId = batchId;
+  _abZone = (opts && opts.zone) || null;
+  const ok = document.getElementById('addbags-confirm-btn');
+  if (ok) ok.textContent = t(_abZone ? 'addBags.addAndPrint' : 'addBags.title');
   document.getElementById('ab-phase-input').style.display = '';
   document.getElementById('ab-phase-result').style.display = 'none';
   document.getElementById('m-addbags-title').textContent = t('addBags.title');
@@ -15433,6 +15441,8 @@ function confirmAddBags() {
   if (confirmBtn) confirmBtn.disabled = true;
   const prevBags = b.bags.slice();
   const prevQty = b.qty;
+  // Festhalten: das Fenster kann inzwischen für eine andere Charge offen sein.
+  const zone = _abZone;
   const lastNum = parseInt(b.bags[b.bags.length - 1].split('-').pop()) || b.bags.length;
   const newBags = Array.from({ length: qty }, (_, i) => b.batchId + '-' + String(lastNum + 1 + i).padStart(2, '0'));
   b.bags = [...b.bags, ...newBags];
@@ -15465,6 +15475,16 @@ function confirmAddBags() {
           barcodeByEntity.set('bag:' + id, bc);
         }
       }
+      // Erst jetzt, wo der Server die Beutel kennt: an ihren Platz, dann das
+      // Etikett. Ohne Platz stünden sie in keiner Zone, und kein Umzug,
+      // keine Zählung fände sie.
+      if (zone) {
+        addBagsToLocation(b, newBags, zone, function () {
+          updateSD();
+          renderBatches();
+        });
+        if (addBagsBatchId === b.batchId && _lastNewBags === newBags) printNewBags();
+      }
     })
     .finally(() => {
       if (confirmBtn) confirmBtn.disabled = false;
@@ -15472,11 +15492,13 @@ function confirmAddBags() {
   // Switch to result phase
   document.getElementById('ab-phase-input').style.display = 'none';
   document.getElementById('m-addbags-title').textContent = t('addBags.addedTitle');
-  document.getElementById('ab-result-info').textContent = t('addBags.added', {
-    qty: qty,
-    id: b.batchId,
-    total: b.bags.length
-  });
+  document.getElementById('ab-result-info').textContent = zone
+    ? t('addBags.addedAt', { qty: qty, id: b.batchId, total: b.bags.length, loc: zoneDisplayName(zone) })
+    : t('addBags.added', {
+        qty: qty,
+        id: b.batchId,
+        total: b.bags.length
+      });
   document.getElementById('ab-new-bags').innerHTML = newBags
     .map(
       (id) =>
@@ -28520,6 +28542,11 @@ function renderBiActions() {
   html +=
     '<div style="display:flex;gap:8px;margin-bottom:8px">' +
     `<button type="button" data-bi="move" class="fs-base" style="${sec};color:var(--c-text);font-weight:600">${esc(t('bagInfo.moveElsewhere'))}</button>` +
+    // Einen Block zu dieser Charge dazu: er kommt dorthin, wo der gescannte
+    // steht, und sein Etikett wird gleich gedruckt (openAddBags).
+    `<button type="button" data-bi="addbag" class="fs-base" style="${sec};color:var(--c-text);font-weight:600">+ ${esc(t(b.batchType === 'grain' ? 'bagInfo.addBag' : 'bagInfo.addBlock'))}</button>` +
+    '</div>' +
+    '<div style="display:flex;gap:8px;margin-bottom:8px">' +
     // Verkauft: ein Growkit oder ein Beutel Körnerbrut ging an einen Kunden.
     // Welcher Beutel das war, weiß nur, wer ihn scannt; deshalb hier, Beutel
     // für Beutel, und nicht aus der Bestellung.
@@ -28564,6 +28591,18 @@ function biMoveTo(dest) {
   };
   if (biWholeBatch) moveBatchTo(b, dest, cb);
   else moveBagsTo(b, [biBagId], dest, cb);
+}
+// Ein Block mehr für die Charge des gescannten Beutels. Erst das Beutelfenster
+// zu: das Fenster zum Hinzufügen steht in index.html davor und läge sonst
+// dahinter (siehe nbPlaceAndPrint). Der neue Block kommt dorthin, wo der
+// gescannte steht; ist der schon entsorgt oder ohne Platz, fragt das Fenster
+// nach keinem und bietet das Drucken in der Quittung an.
+function biAddBag() {
+  const b = batches.find((x) => x.batchId && x.batchId.toUpperCase() === (biBatchId || '').toUpperCase());
+  if (!b) return;
+  const cur = _biBagCurrentLoc();
+  document.getElementById('m-baginfo').classList.remove('open');
+  openAddBags(b.batchId, { zone: cur.removed ? null : cur.loc });
 }
 // Verbraucht aus dem Beutel-Fenster: der gescannte Körnerbeutel, oder mit
 // "Ganze Charge" alle, die noch dastehen. Danach zurück in die Kamera wie beim
@@ -38252,6 +38291,7 @@ function initEventListeners() {
     if (a === 'remove') return biConfirmRemove();
     if (a === 'used') return biMarkUsed();
     if (a === 'sold') return biMarkSold();
+    if (a === 'addbag') return biAddBag();
     // Same explicit target as the dashboard one-tap — this button names no tent
     // either, so it must not resolve to a different one.
     if (a === 'fruchtung') return biMoveTo(fruitingTarget());
