@@ -306,13 +306,14 @@ describe('Sojaschalen im Ansatz-Ablauf', () => {
     assert.equal(felder['wkm-sichern'].hidden, false);
   });
 
-  it('lässt nur einen Admin speichern, wie den Server', () => {
+  it('lässt nur einen Admin oder wer das Recht hat speichern, wie den Server', () => {
     assert.equal(ablauf({ role: 'admin' }).ctx.wkmDarfSichern(), true);
     assert.equal(ablauf({ role: 'user' }).ctx.wkmDarfSichern(), false);
+    assert.equal(ablauf({ role: 'user', canMix: true }).ctx.wkmDarfSichern(), true);
     assert.equal(ablauf(null).ctx.wkmDarfSichern(), false);
     const route = SERVER.match(/req\.method === 'POST' && req\.url === '\/api\/recipes'\) \{[\s\S]*?\n {2}\}/);
     assert.ok(route, 'POST /api/recipes nicht gefunden');
-    assert.match(route[0], /requireAdmin\(req, res\)/);
+    assert.match(route[0], /requireMixing\(req, res\)/);
     assert.match(route[0], /db\.createMixRecipe\(/);
   });
 
