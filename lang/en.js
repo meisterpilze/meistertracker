@@ -2908,6 +2908,8 @@ window.LANG['en'] = {
   'batch.guided': 'Step by step',
   'work.bNoMixOption': '— no mix, straight from stock —',
   'work.bFromShelf': 'Without a mix, pellets, bran and gypsum come off the shelf directly. The app then asks for the zone and prints the labels.',
+  'work.bFromShelfMix': 'Without a mix: the app mixes exactly the amount for this batch and books everything off the shelf, soy hulls and lime included. Then it asks for the zone and prints the labels.',
+  'work.bMixedFor': 'Mixed for batch {id}',
   'work.bFromShelfShort': 'from stock',
   'work.bMixFirst': 'Mix a batch of substrate first',
   'work.mQ': 'How many bags, and which mix?',
