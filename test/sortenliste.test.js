@@ -267,6 +267,31 @@ describe('Sortenliste: Chargen', () => {
     assert.deepEqual(w.geoeffnet, ['umzug:TA-101026-01', 'charge:TA-221026-01', 'notiz:TA-221026-01']);
   });
 
+  it('aufgeklappt steht die Körnerbrut der Sorte zuoberst, als Spawn tent, aber nicht vorgewählt', () => {
+    const w = welt({
+      batches: CHARGEN.concat([ch('G-TA-010826-01', 1, vor(90), vor(76), { batchType: 'grain' })]),
+      status: { ...STATUS, 'G-TA-010826-01': 'DONE' },
+      beutel: BEUTEL,
+      kg: { 'G-TA-011026-01': 4 }
+    });
+    w.klick('ch', 'sl-sorte', 'id:1');
+    const h = w.html('ch');
+    assert.ok(h.indexOf('sl.ch.spawnTent') > 0, 'die Gruppe fehlt');
+    assert.ok(h.indexOf('sl.ch.spawnTent') < h.indexOf('stage.incubation'), 'Körner vor Inkubation');
+    assert.ok(h.indexOf('stage.incubation') < h.indexOf('stage.fruiting'));
+    assert.match(h, /data-sl-id="G-TA-011026-01"[^>]*>.*4 kg/);
+    assert.doesNotMatch(h, /G-TA-010826-01/, 'aufgebrauchte Körnerbrut bleibt im Archiv unter Labor');
+    assert.match(h, /data-sl-id="TA-101026-01"[^>]*aria-pressed="true"/, 'vorgewählt ist der fälligste Block');
+    // Die Körner zählen nicht als Beutel in Inkubation.
+    assert.match(h, /data-sl-sorte="id:1"[^>]*>.*sl\.ch\.inc <b>22<\/b>/);
+  });
+
+  it('der Filter vom Dashboard lässt die Körnerbrut weg', () => {
+    const w = welt({ batches: CHARGEN, status: STATUS, beutel: BEUTEL, filter: { pred: () => true, label: 'x' } });
+    w.renderBatches();
+    assert.doesNotMatch(w.html('ch'), /G-TA-011026-01/);
+  });
+
   it('die offene Sorte lässt sich zumachen, und liegt als Blatt über einem Grund, der das auch tut', () => {
     const w = welt({ batches: CHARGEN, status: STATUS, beutel: BEUTEL });
     w.klick('ch', 'sl-sorte', 'id:1');
