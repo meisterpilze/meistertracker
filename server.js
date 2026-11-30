@@ -9339,7 +9339,8 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         subId: 'string',
         recipeId: 'number',
         recipeStrainId: 'number',
-        targetKg: 'number'
+        targetKg: 'number',
+        name: 'string'
       });
       if (vt) {
         jsonErr(res, 400, vt);
@@ -9350,7 +9351,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         jsonErr(res, 400, vrng);
         return;
       }
-      const vlen = validateLengths(data, { subId: 100, notes: 10000 });
+      const vlen = validateLengths(data, { subId: 100, notes: 10000, name: 200 });
       if (vlen) {
         jsonErr(res, 400, vlen);
         return;
@@ -9368,7 +9369,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         const userId = req.authUser ? req.authUser.user_id : null;
         const r = db.createSubstrateBatch(database, data, userId);
         broadcastSSE(res);
-        jsonOk(res, { ok: true, subId: r.subId, mix: r.mix, water: r.water });
+        jsonOk(res, { ok: true, subId: r.subId, label: r.label, mix: r.mix, water: r.water });
       } catch (err) {
         safeErr(res, err);
       }

@@ -40781,7 +40781,10 @@ async function wkbCreate() {
 // `mixPh` ebenso: am gemischten Substrat gemessen, leer heißt noch nicht.
 // `sichern` gehört zum Speichern als neue Mischung, das unter den Feldern
 // steht, sobald eine Zahl abweicht: { name, fehler, laeuft }.
-const WKM = { recipeId: null, bags: 50, kg: 0, mix: null, steriMin: null, mixPh: null, unlesbar: {}, notes: '', preview: null, previewKey: '', laedt: false, bucht: false, fehler: '', sichern: { name: '', fehler: '', laeuft: false } };
+// `name` ist der Name, den der Ansatz in der Liste bekommt; leer heißt: nach
+// der Mischung. `offen` klappt die Zahlen der Mischung auf, `mehr` die Felder,
+// die man meist erst später weiß (Sterilisieren, pH, Notiz).
+const WKM = { recipeId: null, bags: 50, kg: 0, mix: null, steriMin: null, mixPh: null, unlesbar: {}, notes: '', name: '', offen: false, mehr: false, preview: null, previewKey: '', laedt: false, bucht: false, fehler: '', sichern: { name: '', fehler: '', laeuft: false } };
 const WKM_MIX_KEYS = ['branPct', 'soyhullPct', 'gypsumPct', 'calciumPct', 'hydroxidePct', 'moisturePct'];
 
 function wkmKey() {
@@ -41016,6 +41019,9 @@ async function wkmOpen() {
   WKM.bags = 50;
   WKM.kg = sbTargetKg(WKM.bags, sbBagKg());
   WKM.notes = '';
+  WKM.name = '';
+  WKM.offen = false;
+  WKM.mehr = false;
   WKM.preview = null;
   WKM.fehler = '';
   WKF.kind = 'mix';
@@ -41034,10 +41040,15 @@ function wkmRead() {
   if (g('wkm-steri')) WKM.steriMin = wkmFeldLesen('steri');
   if (g('wkm-ph')) WKM.mixPh = wkmFeldLesen('ph');
   if (g('wkm-notes')) WKM.notes = g('wkm-notes').value;
+  if (g('wkm-name')) WKM.name = g('wkm-name').value;
 }
 
 // Nur der Ergebnisbereich: Lagerwarnung, Fehlermeldung, Mischungstabelle.
 function wkmRenderOut() {
+  // Der Name, den der Ansatz ohne eigenen bekäme, steht grau im Namensfeld: so
+  // sieht man, was dort ohne Eingabe stünde.
+  const nameFeld = document.getElementById('wkm-name');
+  if (nameFeld) nameFeld.placeholder = wkmLabel() || t('sub.nameAuto');
   const out = document.getElementById('wkm-out');
   if (!out) return;
   const m = WKM.preview && WKM.preview.mix;
@@ -41093,6 +41104,21 @@ function wkmUpdateButton() {
   if (b) b.disabled = WKM.bucht || !(WKM.preview && WKM.preview.mix);
 }
 
+// Die Mischung in einer Zeile, für den zugeklappten Zustand: dieselben Zahlen,
+// die aufgeklappt in den Feldern stünden.
+function wkmBlendSumText(m) {
+  const z = (v) => sbZahl(v || 0) + ' %';
+  const kleie = +m.branPct || 0;
+  const soja = +m.soyhullPct || 0;
+  const teile = [z(100 - kleie - soja) + ' ' + t('sub.pellets'), z(kleie) + ' ' + t('sub.bran')];
+  if (soja > 0) teile.push(z(soja) + ' ' + t('sub.soyhull'));
+  teile.push(z(m.gypsumPct) + ' ' + t('sub.gypsum'));
+  if (+m.calciumPct > 0) teile.push(z(m.calciumPct) + ' ' + t('sub.calcium'));
+  if (+m.hydroxidePct > 0) teile.push(z(m.hydroxidePct) + ' ' + t('sub.hydroxide'));
+  teile.push(z(m.moisturePct) + ' ' + t('sub.moisture'));
+  return teile.join(' · ');
+}
+
 function wkmRender() {
   // Siehe wkbRender(): ein spät zurückkommender Ansatz darf nicht in einen
   // inzwischen geöffneten anderen Ablauf schreiben.
@@ -41137,24 +41163,56 @@ function wkmRender() {
     `<div><label class="fs-xs">${esc(label)} ${einheit == null ? '%' : einheit}</label>
        <input type="text" id="${id}" inputmode="decimal" data-min="${min}" data-max="${max}" value="${zahl(wert)}" /></div>`;
 
+  // Weicht eine Zahl ab, bleiben die Felder offen: der Rückweg zum Rezept und
+  // das Speichern stehen darin.
+  const offen = WKM.offen || wkmMixAdjusted();
   wkf('wkf-body').innerHTML =
     `<div class="wkf-q">${esc(t('work.mQ'))}</div>
-     <div class="wkf-field"><label>${esc(t('sub.recipe'))}</label><select id="wkm-recipe">${list}</select></div>
-     <div class="wkf-field">
+     <div class="wkf-field"><label>${esc(t('sub.recipe'))}</label><select id="wkm-recipe">${list}</select>` +
+    // Zugeklappt eine Zeile mit allen Zahlen statt neun Feldern: meistens wird
+    // nach der Mischung gemischt, wie sie gespeichert ist.
+    (offen
+      ? '</div>'
+      : `<div class="wkm-blend-sum"><span>${esc(wkmBlendSumText(Object.assign({}, rezept, mix)))}</span>
+           <button type="button" class="btn-xs" data-wkm="blendopen">${esc(t('sub.blendEdit'))}</button></div>
+         </div>`) +
+    (offen
+      ? `<div class="wkf-field">
        <div class="wkm-blend-head">
          <label>${esc(t('sub.blendTitle'))}</label>
          <span class="wkm-blend-acts">
            <button type="button" class="btn-xs" data-wkm="mixreset"${wkmMixAdjusted() ? '' : ' hidden'}>${esc(t('sub.blendReset'))}</button>
+           <button type="button" class="btn-xs" data-wkm="blendclose"${wkmMixAdjusted() ? ' hidden' : ''}>${esc(t('sub.blendDone'))}</button>
          </span>
        </div>
        <div class="wkf-two wkm-blend">` +
-    feld('wkm-hw', t('sub.pellets'), 'branPct' in mix ? 100 - mix.branPct - soja : null, 0, 100, 1) +
-    feld('wkm-wb', t('sub.bran'), mix.branPct, 0, 95, 1) +
-    feld('wkm-soy', t('sub.soyhull'), mix.soyhullPct, 0, 95, 1) +
-    feld('wkm-gyp', t('sub.gypsum'), mix.gypsumPct, 0, 20, 0.5) +
-    feld('wkm-ca', t('sub.calcium'), mix.calciumPct, 0, 20, 0.5) +
-    feld('wkm-hyd', t('sub.hydroxide'), mix.hydroxidePct, 0, 20, 0.1) +
-    feld('wkm-rh', t('sub.moisture'), mix.moisturePct, 20, 90, 0.5) +
+        feld('wkm-hw', t('sub.pellets'), 'branPct' in mix ? 100 - mix.branPct - soja : null, 0, 100, 1) +
+        feld('wkm-wb', t('sub.bran'), mix.branPct, 0, 95, 1) +
+        feld('wkm-soy', t('sub.soyhull'), mix.soyhullPct, 0, 95, 1) +
+        feld('wkm-gyp', t('sub.gypsum'), mix.gypsumPct, 0, 20, 0.5) +
+        feld('wkm-ca', t('sub.calcium'), mix.calciumPct, 0, 20, 0.5) +
+        feld('wkm-hyd', t('sub.hydroxide'), mix.hydroxidePct, 0, 20, 0.1) +
+        feld('wkm-rh', t('sub.moisture'), mix.moisturePct, 20, 90, 0.5) +
+        '</div>' +
+        wkmSichernHtml() +
+        '</div>'
+      : '') +
+    `<div class="wkf-two">
+       <div class="wkf-field"><label>${esc(t('sub.bags'))}</label>
+         <input type="text" inputmode="numeric" id="wkm-bags" value="${WKM.bags || ''}" /></div>
+       <div class="wkf-field"><label>${esc(t('batch.bagWeight'))}</label>
+         <div class="wkf-chipsrow">${sbBagChips('data-wkm="bagkg" data-val')}</div></div>
+     </div>` +
+    // Ein eigener Name für diesen Ansatz, für jeden, der mischt. Das Speichern
+    // als Mischung oben darf nur ein Admin; den Ansatz benennen darf jeder.
+    `<div class="wkf-field"><label for="wkm-name">${esc(t('sub.nameLabel'))}</label>
+       <input type="text" id="wkm-name" maxlength="60" value="${esc(WKM.name)}" placeholder="${esc(wkmLabel() || t('sub.nameAuto'))}" /></div>` +
+    '<div id="wkm-out"></div>' +
+    // Sterilisierzeit und pH weiß man meist erst nach dem Mischen; beides lässt
+    // sich am Ansatz nachtragen. Zugeklappt, damit der Dialog auf einen
+    // Telefonbildschirm passt.
+    `<details class="wkm-mehr" id="wkm-mehr"${WKM.mehr ? ' open' : ''}><summary>${esc(t('sub.moreFields'))}</summary>
+       <div class="wkf-two wkm-blend">` +
     // Keine Zahl der Mischung, aber mit dem Ansatz gespeichert: neben dem pH der
     // Chargen zeigt sie, was die Sterilisierzeit mit dem Substrat macht.
     feld('wkm-steri', t('sub.steri'), WKM.steriMin, 0, 1440, 1, 'min') +
@@ -41162,17 +41220,9 @@ function wkmRender() {
     // lässt das Feld leer und trägt ihn am Ansatz nach.
     feld('wkm-ph', t('sub.mixPhShort'), WKM.mixPh, 0, 14, 0.1, '') +
     '</div>' +
-    wkmSichernHtml() +
-    `</div>
-     <div class="wkf-two">
-       <div class="wkf-field"><label>${esc(t('sub.bags'))}</label>
-         <input type="text" inputmode="numeric" id="wkm-bags" value="${WKM.bags || ''}" /></div>
-       <div class="wkf-field"><label>${esc(t('batch.bagWeight'))}</label>
-         <div class="wkf-chipsrow">${sbBagChips('data-wkm="bagkg" data-val')}</div></div>
-     </div>` +
-    '<div id="wkm-out"></div>' +
     `<div class="wkf-field"><label>${esc(t('work.bNote'))}</label>
-       <input type="text" id="wkm-notes" value="${esc(WKM.notes)}" placeholder="${esc(t('work.mNotePh'))}" /></div>`;
+       <input type="text" id="wkm-notes" value="${esc(WKM.notes)}" placeholder="${esc(t('work.mNotePh'))}" /></div>
+     </details>`;
 
   wkf('wkf-foot').innerHTML =
     `<button class="btn" onclick="wkfClose()">${esc(t('work.cancel'))}</button>` +
@@ -41258,7 +41308,7 @@ async function wkmSaveDone() {
   if (!d || !d.neu || d.sichert) return;
   d.sichert = true;
   const neu = d.neu;
-  const r = await sbSaveMixRecipe('', neu);
+  const r = await sbSaveMixRecipe(d.name || '', neu);
   d.sichert = false;
   if (!r || r.error) {
     toast(t('sub.failed', { err: (r && r.error) || '?' }), 'err');
@@ -41284,29 +41334,39 @@ async function wkmCreate() {
   // lassen. Sonst muss der Arbeiter nach jeder Mengenänderung zweimal tippen.
   if (!WKM.preview || WKM.previewKey !== wkmKey()) await wkmLoadPreview();
   if (!WKM.preview) return;
+  // Das falsche Feld steht im zugeklappten Teil: aufklappen, sonst sieht man
+  // die Meldung, aber nicht das Feld.
+  const mehrAuf = () => {
+    WKM.mehr = true;
+    const d = document.getElementById('wkm-mehr');
+    if (d) d.open = true;
+  };
   if (!wkmSteriOk()) {
     WKM.fehler = WKM.unlesbar.steri ? t('work.mNotNumber', { feld: t('sub.steri') }) : t('sub.steriNaN');
+    mehrAuf();
     wkmRenderOut();
     return;
   }
   if (!wkmPhOk()) {
     WKM.fehler = WKM.unlesbar.ph ? t('work.mNotNumber', { feld: t('sub.mixPhShort') }) : t('sub.mixPhNaN');
+    mehrAuf();
     wkmRenderOut();
     return;
   }
   const kurz = wkmShortfalls();
   const subId = sbGenId();
   const menge = { bags: WKM.bags, bagKg: sbBagKg(), kg: WKM.kg };
-  const label = wkmLabel();
+  const name = WKM.name.replace(/\s+/g, ' ').trim();
+  const label = name || wkmLabel();
   // Die Anteile, die die Vorschau gerechnet hat, festhalten: wer tippt, während
   // die Bestätigung offen ist, soll nicht etwas anderes anlegen als bestätigt.
   const mix = WKM.mix ? Object.assign({}, WKM.mix) : undefined;
   const steriMin = WKM.steriMin;
   const mixPh = WKM.mixPh;
-  sbConfirmMix(subId, menge, label, kurz.length > 0, () => wkmSubmit(subId, menge, label, mix, steriMin, mixPh));
+  sbConfirmMix(subId, menge, label, kurz.length > 0, () => wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name));
 }
 
-function wkmSubmit(subId, menge, label, mix, steriMin, mixPh) {
+function wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name) {
   // Ebenso festgehalten: nach welcher Mischung, und ob die Zahlen von ihr
   // abweichen. Die Quittung bietet dann an, sie zu speichern.
   const recipeId = WKM.recipeId;
@@ -41324,6 +41384,7 @@ function wkmSubmit(subId, menge, label, mix, steriMin, mixPh) {
     mix,
     steriMin,
     mixPh,
+    name: name || undefined,
     notes: WKM.notes.trim()
   })
     .then(async (r) => {
@@ -41341,6 +41402,8 @@ function wkmSubmit(subId, menge, label, mix, steriMin, mixPh) {
       }
       await loadData();
       await refreshSubstrateBatches();
+      // So heißt der Ansatz jetzt wirklich: der Server baut den Namen.
+      if (r.label) label = r.label;
       // Der Ablauf kann inzwischen verlassen oder ein anderer geöffnet worden
       // sein. Dann gehört WKF nicht mehr uns: die Bestätigung geht ins Fenster,
       // statt den fremden Bildschirm zu überschreiben oder still zu verpuffen.
@@ -41355,6 +41418,9 @@ function wkmSubmit(subId, menge, label, mix, steriMin, mixPh) {
         headline: t('work.mDone', sbMengeParams(menge, { recipe: label })),
         subId: r.subId || subId,
         neu,
+        // Wer den Ansatz benannt hat, will die Mischung wohl unter demselben
+        // Namen speichern.
+        name,
         lines: [
           [t('work.mId'), r.subId || subId],
           [t('sub.totalKg'), fmtKg(menge.kg, 1) + ' kg']
@@ -41404,6 +41470,12 @@ function wkmSubmit(subId, menge, label, mix, steriMin, mixPh) {
       wkmMixFromRecipe();
       wkmRender();
       wkmLoadPreview();
+    } else if (el.dataset.wkm === 'blendopen' || el.dataset.wkm === 'blendclose') {
+      wkmRead();
+      WKM.offen = el.dataset.wkm === 'blendopen';
+      wkmRender();
+      const erstes = WKM.offen && document.getElementById('wkm-hw');
+      if (erstes) erstes.focus();
     } else if (el.dataset.wkm === 'bagkg') {
       wkmRead();
       sbSetBagKg(parseFloat(el.dataset.val));
@@ -41434,12 +41506,22 @@ function wkmSubmit(subId, menge, label, mix, steriMin, mixPh) {
       wkmRead();
     }
   });
+  // Ob "Sterilisieren, pH, Notiz" offen ist, übersteht das Neuzeichnen.
+  // toggle steigt nicht auf, daher in der Capture-Phase.
+  flow.addEventListener(
+    'toggle',
+    (e) => {
+      if (WKF.kind === 'mix' && e.target.id === 'wkm-mehr') WKM.mehr = e.target.open;
+    },
+    true
+  );
   // Die Anteile beim Tippen: das Gegenfeld sofort, die Rechnung kurz danach.
   flow.addEventListener('input', (e) => {
     if (WKF.kind !== 'mix') return;
     const f = e.target.closest('#wkm-hw,#wkm-wb,#wkm-soy,#wkm-gyp,#wkm-ca,#wkm-hyd,#wkm-rh');
     if (f) wkmBlendEdited(f.id.slice(4));
     else if (e.target.id === 'wkm-savename' && WKM.sichern) WKM.sichern.name = e.target.value;
+    else if (e.target.id === 'wkm-name') WKM.name = e.target.value;
     // Zeit und pH ändern die Rechnung nicht, also nur merken.
     else if (e.target.closest('#wkm-steri')) WKM.steriMin = wkmFeldLesen('steri');
     else if (e.target.closest('#wkm-ph')) WKM.mixPh = wkmFeldLesen('ph');
