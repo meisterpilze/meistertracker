@@ -6009,16 +6009,47 @@ function resolveMix(db, b) {
 }
 
 // Mix a batch of substrate. This is the only step that draws raw materials.
+// Die Kennung, die der Ansatz wirklich bekommt. Das Telefon zählt die Ansätze
+// des Tages in seiner eigenen Liste und schlägt die nächste Nummer vor; ist die
+// Liste nicht aktuell (ein zweites Telefon hat eben gemischt, die Verbindung
+// schlief), ist die Nummer schon vergeben. Bis hierher endete das in "UNIQUE
+// constraint failed", nachdem man die Frage nach dem knappen Lager schon mit
+// Ja beantwortet hatte — es sah aus, als verweigere das Lager den Ansatz. Jetzt
+// nimmt der Server die nächste freie Nummer; die Quittung nennt sie.
+// Caller holds the transaction.
+function _freeSubId(db, wanted) {
+  const taken = (id) => !!db.prepare('SELECT 1 FROM substrate_batches WHERE sub_id=?').get(id);
+  if (!taken(wanted)) return wanted;
+  const m = /^(.*-)(\d+)$/.exec(wanted);
+  const stamm = m ? m[1] : wanted + '-';
+  const breite = m ? m[2].length : 2;
+  for (let n = m ? parseInt(m[2], 10) + 1 : 2; n < 10000; n++) {
+    const id = stamm + String(n).padStart(breite, '0');
+    if (!taken(id)) return id;
+  }
+  throw new Error('Keine freie Kennung für ' + wanted);
+}
+
+// Der Name, den der Mischende dem Ansatz gibt. Leer heißt: wie bisher nach der
+// Mischung und ihren Abweichungen. Die Zahlen stehen ohnehin in eigenen
+// Spalten, ein eigener Name verliert also nichts.
+function _subNameOf(v) {
+  if (v == null) return '';
+  return String(v).replace(/\s+/g, ' ').trim().slice(0, 60);
+}
+
 function createSubstrateBatch(db, b, userId) {
   const found = resolveMix(db, b);
   if (!found) throw new Error('Diese Mischung hat noch keine Soll-Feuchte. Bitte zuerst im Rezept eintragen.');
   const adj = mixWithOverride(found.recipe, b.mix);
   const mix = computeMixBatch(adj.recipe, b.targetKg, found.opts);
-  const label = mixLabel(found.label, found.recipe, mix);
+  const label = _subNameOf(b.name) || mixLabel(found.label, found.recipe, mix);
   const water = waterPlan(db, mix.waterL, found.opts.flowLmin);
   const created = b.created || new Date().toISOString();
   db.exec('BEGIN');
+  let subId = b.subId;
   try {
+    subId = _freeSubId(db, b.subId);
     db.prepare(
       `INSERT INTO substrate_batches
          (sub_id, recipe_strain_id, recipe_label, target_kg, remaining_kg,
@@ -6028,7 +6059,7 @@ function createSubstrateBatch(db, b, userId) {
           soyhull_pct, soyhull_kg, hydroxide_pct, hydroxide_kg, mix_ph)
        VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
-      b.subId,
+      subId,
       found.strainId != null ? found.strainId : null,
       label,
       mix.targetKg,
@@ -6058,7 +6089,7 @@ function createSubstrateBatch(db, b, userId) {
       _phOf(b.mixPh)
     );
     for (const d of mix.deltas) {
-      applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, 'mix', b.subId, userId || null);
+      applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, 'mix', subId, userId || null);
     }
     incrementDataVersion(db);
     db.exec('COMMIT');
@@ -6066,7 +6097,7 @@ function createSubstrateBatch(db, b, userId) {
     db.exec('ROLLBACK');
     throw e;
   }
-  return { subId: b.subId, mix, water };
+  return { subId, label, mix, water };
 }
 
 // Der Name eines Ansatzes: das Rezept, und dahinter jede Zahl, in der er davon

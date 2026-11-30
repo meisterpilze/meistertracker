@@ -10426,6 +10426,36 @@ button.wk-an-zeile:active {
 .wkm-blend-head [hidden] {
   display: none;
 }
+/* Die Mischung zugeklappt: eine Zeile mit allen Zahlen, daneben der Knopf, der
+   die Felder aufklappt. Am Telefon bricht der Knopf unter den Text. */
+.wkm-blend-sum {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 6px;
+  font-size: var(--fs-meta);
+  color: var(--c-text-sec);
+}
+.wkm-blend-sum .btn-xs {
+  flex: 0 0 auto;
+}
+/* Sterilisieren, pH und Notiz: meist erst nach dem Mischen bekannt. */
+.wkm-mehr {
+  margin-top: 10px;
+}
+.wkm-mehr > summary {
+  cursor: pointer;
+  font-size: max(0.71875rem, var(--fs-min));
+  color: var(--c-text-sec);
+  font-weight: 600;
+  padding: 6px 0;
+}
+.wkm-mehr > .wkf-two,
+.wkm-mehr > .wkf-field {
+  margin-top: 6px;
+}
 /* Vier Anteile, zwei je Zeile: am Telefon passen nicht mehr nebeneinander, und
    ein auto-fit-Raster bricht dort drei plus eins um. */
 .wkm-blend label {
