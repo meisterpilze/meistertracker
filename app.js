@@ -14705,7 +14705,10 @@ function _slTeile(spec, g, archiv) {
   const bekannt = spec.gruppen(archiv);
   const keys = bekannt.map((x) => x.key).filter((k) => g.teile.has(k));
   for (const k of g.teile.keys()) if (!keys.includes(k)) keys.push(k);
-  return keys.map((k) => ({ key: k, titel: (bekannt.find((x) => x.key === k) || {}).titel || k, liste: g.teile.get(k) }));
+  return keys.map((k) => {
+    const b = bekannt.find((x) => x.key === k) || {};
+    return { key: k, titel: b.titel || k, liste: g.teile.get(k), vorwahl: b.vorwahl !== false };
+  });
 }
 // Ob ein Tipp auf einen Eintrag ihn auswählt (und Knöpfe darunter stehen) oder
 // sein Fenster öffnet. Ausgewählt wird nur, wo eine Sorte offen ist: nicht im
@@ -14815,8 +14818,13 @@ function slRender(spec) {
   // sonst ihr erster, also der fälligste. Die Knöpfe darunter gelten ihm.
   if (_slWaehlt(spec)) {
     const g = gruppen.find((x) => x.key === offen);
-    const ids = g ? _slTeile(spec, g, false).flatMap((teil) => teil.liste.map((x) => spec.zeile(x, false).id)) : [];
-    if (!ids.includes(st.wahl)) st.wahl = ids.length ? ids[0] : null;
+    const teile = g ? _slTeile(spec, g, false) : [];
+    const idsVon = (liste) => liste.flatMap((teil) => teil.liste.map((x) => spec.zeile(x, false).id));
+    const ids = idsVon(teile);
+    // Vorgewählt wird aus einer Gruppe, die das will: im Chargen-Blatt steht die
+    // Körnerbrut zuoberst, die Knöpfe darunter gelten aber zuerst dem fälligsten Block.
+    const vorn = idsVon(teile.filter((teil) => teil.vorwahl));
+    if (!ids.includes(st.wahl)) st.wahl = vorn.length ? vorn[0] : ids.length ? ids[0] : null;
   }
   const zeilen = gruppen.map((g) => _slSorteHtml(spec, g, gefiltert || offen === g.key)).join('');
   // Als Blatt (schmal) liegt die offene Sorte über der Seite; der Grund hinter
@@ -15022,26 +15030,34 @@ const _kgText = (n) => fmtKg(n, n % 1 ? 1 : 0) + ' kg';
 const _anzahl = (g) => [...g.teile.values()].reduce((s, l) => s + l.length, 0);
 let _chNachschub = new Map();
 let _chRollup = new Map();
-// Die Beutel einer Sorte, wie die Zahlen neben ihrem Namen sie nennen.
+// Die Beutel einer Sorte, wie die Zahlen neben ihrem Namen sie nennen. Die
+// Körnerbrut zählt nicht mit: sie steht als Kilogramm vor dem Balken.
 function _chBeutel(g) {
   let ink = 0;
   let fr = 0;
   for (const l of g.teile.values())
     for (const b of l) {
+      if (b.batchType === 'grain') continue;
       const s = _stageBagsOf(b);
       ink += s.spawn + s.incubation;
       fr += s.fruiting;
     }
   return { ink, fr };
 }
+// Die Körnerbrut einer Sorte steht in ihrem Blatt zuoberst, als "Spawn tent":
+// so liest sich die Sorte von vorn nach hinten, Körner, Inkubation, Fruchtung.
+// Nur was noch im Zelt steht; eine aufgebrauchte Körnerbrut-Charge gehört ins
+// Archiv unter Labor › Körnerbrut, nicht zwischen die fertigen Blöcke.
+const CH_KORN = 'KORN';
 const SL_CHARGEN = {
   id: 'ch',
   find: 'batch',
-  alle: () => batches.filter((b) => b.batchType !== 'grain'),
+  alle: () => batches.filter((b) => b.batchType !== 'grain' || !_chImArchiv(b)),
   imArchiv: _chImArchiv,
   sorte: _chSorte,
-  gruppe: (b) => _chStatus(b),
-  gruppen: (archiv) => _chGruppen(archiv ? CH_ARCHIV : CH_PHASEN),
+  gruppe: (b) => (b.batchType === 'grain' ? CH_KORN : _chStatus(b)),
+  gruppen: (archiv) =>
+    archiv ? _chGruppen(CH_ARCHIV) : [{ key: CH_KORN, titel: t('sl.ch.spawnTent'), vorwahl: false }].concat(_chGruppen(CH_PHASEN)),
   ordnung: (a, b) => String(a.due).localeCompare(String(b.due)),
   ordnungArchiv: _nachJung,
   vorher: () => {
@@ -15101,6 +15117,8 @@ const SL_CHARGEN = {
   // Eine Charge als ihr Etikett: die Kennung, rechts die Beutel, darunter das
   // Datum, auf das es ankommt (fällig, im Zelt seit, im Archiv angelegt).
   zeile: (b, archiv) => {
+    // Körnerbrut wie in Labor › Körnerbrut: Kilogramm und wann sie fertig ist.
+    if (b.batchType === 'grain') return SL_KOERNER.zeile(b, archiv);
     const rechts = t('sl.bags', { n: archiv ? b.qty : _chLebend(b) });
     if (archiv) return { id: b.batchId, rechts, unten: fmtDtShort(b.created) };
     if (_chStatus(b) === 'FRUITING') return { id: b.batchId, rechts, unten: slAlter(b.created) };
@@ -15108,7 +15126,9 @@ const SL_CHARGEN = {
   },
   zaehler: () => t('ch.count', { n: batches.filter((b) => b.batchType !== 'grain' && !_chImArchiv(b)).length }),
   leer: (archiv, gefiltert) => t(gefiltert ? 'dash.noMatches' : archiv ? 'sl.archiveEmpty' : 'dash.noBatches'),
-  filter: () => (batchAttentionFilter ? batchAttentionFilter.pred : null),
+  // Fällig und überfällig gilt Blöcken; Körnerbrut, die fertig ist, ist nicht
+  // überfällig, sondern bereit.
+  filter: () => (batchAttentionFilter ? (b) => b.batchType !== 'grain' && batchAttentionFilter.pred(b) : null),
   oeffnen: (id) => {
     const b = batches.find((x) => x.batchId === id);
     if (b) openChargeSheet(b);

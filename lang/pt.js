@@ -916,6 +916,7 @@ window.LANG['pt'] = {
   'sl.ch.fruit': 'Frutificação',
   'sl.ch.batches': 'Lotes',
   'sl.ch.noGrain': 'nenhum',
+  'sl.ch.spawnTent': 'Tenda de spawn',
   'sl.ch.bar': '{inc} em incubação, {fruit} em frutificação',
   'sl.ch.legGrain': 'Grão em kg',
   'sl.gr.ready': 'Pronto',
