@@ -3531,6 +3531,20 @@ const MIGRATIONS = [
       // gemessen, nach dem Sterilisieren.
       addCol('substrate_batches', 'mix_ph', 'REAL');
     }
+  },
+  {
+    version: 127,
+    description: 'Mischungen speichern: per-user can_mix capability',
+    fn(db) {
+      // Wie can_ship und can_release: ein Admin gibt es einzelnen Leuten, ohne sie
+      // zum Admin zu machen. Eine gespeicherte Mischung steht danach jedem zur
+      // Auswahl, der ansetzt, deshalb nicht für jeden. Default 0: die Migration
+      // selbst gibt niemandem etwas.
+      const cols = db.prepare('PRAGMA table_info(users)').all();
+      if (!cols.some((c) => c.name === 'can_mix')) {
+        db.exec('ALTER TABLE users ADD COLUMN can_mix INTEGER DEFAULT 0');
+      }
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -5546,7 +5560,7 @@ function getSession(db, token) {
   // cookie value again.
   return db
     .prepare(
-      `SELECT s.user_id, s.expires, u.username, u.role, u.can_ship, u.can_release
+      `SELECT s.user_id, s.expires, u.username, u.role, u.can_ship, u.can_release, u.can_mix
      FROM sessions s JOIN users u ON s.user_id = u.id
      WHERE s.token = ? AND s.expires > strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`
     )
@@ -5714,7 +5728,7 @@ function countUsers(db) {
 }
 
 function listUsers(db) {
-  return db.prepare('SELECT id, username, role, can_ship, can_release, created FROM users ORDER BY id').all();
+  return db.prepare('SELECT id, username, role, can_ship, can_release, can_mix, created FROM users ORDER BY id').all();
 }
 
 /**
@@ -5761,6 +5775,19 @@ function setUserCanShip(db, userId, canShip) {
 function setUserCanRelease(db, userId, canRelease) {
   db.prepare('UPDATE users SET can_release = ? WHERE id = ?').run(canRelease ? 1 : 0, userId);
   incrementDataVersion(db);
+}
+
+// Grant/revoke saving substrate mixes (admins always qualify regardless).
+function setUserCanMix(db, userId, canMix) {
+  db.prepare('UPDATE users SET can_mix = ? WHERE id = ?').run(canMix ? 1 : 0, userId);
+  incrementDataVersion(db);
+}
+
+// Wer Mischungen speichern, umbenennen und wieder entfernen darf: ein Admin,
+// oder wem ein Admin das Recht gab. Nur die 1 zählt, wie bei mayRelease.
+function mayMix(actor) {
+  if (!actor) return false;
+  return actor.role === 'admin' || actor.can_mix === 1;
 }
 
 function resetUserPassword(db, userId, newPassword) {
@@ -17580,6 +17607,8 @@ module.exports = {
   updateUserPassword,
   setUserCanShip,
   setUserCanRelease,
+  setUserCanMix,
+  mayMix,
   resetUserPassword,
   insertBatch,
   updateBatchField,

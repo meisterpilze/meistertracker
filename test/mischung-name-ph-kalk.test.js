@@ -268,14 +268,14 @@ describe('die Wege im Server', () => {
     return m[0];
   };
 
-  it('lässt nur einen Admin umbenennen und entfernen', () => {
+  it('lässt nur einen Admin oder wer das Recht hat umbenennen und entfernen', () => {
     const name = route(/const recipeNameMatch = [\s\S]*?\n {2}\}\n/);
     assert.match(name, /\^\\\/api\\\/recipes\\\/\(\\d\+\)\\\/name\$/);
-    assert.match(name, /requireAdmin\(req, res\)/);
+    assert.match(name, /requireMixing\(req, res\)/);
     assert.match(name, /db\.renameMixRecipe\(/);
     const del = route(/const recipeDelMatch = [\s\S]*?\n {2}\}\n/);
     assert.match(del, /req\.method === 'DELETE'/);
-    assert.match(del, /requireAdmin\(req, res\)/);
+    assert.match(del, /requireMixing\(req, res\)/);
     assert.match(del, /db\.removeMixRecipe\(/);
   });
 

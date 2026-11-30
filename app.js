@@ -33808,12 +33808,13 @@ async function loadUsersTab() {
       '<th role="columnheader">Role</th>' +
       '<th role="columnheader" title="Darf Labels kaufen + Versanddaten sehen">Versand</th>' +
       '<th role="columnheader" title="Darf Ernte für den Verkauf freigeben — die Menge, die der Shop anbietet">Freigabe</th>' +
+      '<th role="columnheader" title="Darf Substrat-Mischungen speichern, umbenennen und entfernen">Mischungen</th>' +
       '<th role="columnheader">Created</th>' +
       '<th role="columnheader"></th></tr></thead><tbody role="rowgroup">' +
       users
         .map(
           (u) =>
-            `<tr><td data-mlabel="Username">${esc(u.username)}</td><td data-mlabel="Role">${esc(u.role)}</td><td data-mlabel="Versand">${u.role === 'admin' ? '<input type="checkbox" checked disabled title="Admins dürfen immer versenden">' : `<input type="checkbox" data-action="toggle-ship" data-user-id="${esc(u.id)}" ${u.can_ship ? 'checked' : ''}>`}</td><td data-mlabel="Freigabe">${u.role === 'admin' ? '<input type="checkbox" checked disabled title="Admins dürfen immer freigeben">' : `<input type="checkbox" data-action="toggle-release" data-user-id="${esc(u.id)}" ${u.can_release ? 'checked' : ''}>`}</td><td data-mlabel="Created">${u.created ? fmtDt(u.created) : ''}</td><td class="us-actions">${u.username !== currentUser.username ? `<button class="btn btn-r fs-xs" style="padding:2px 8px" data-action="delete-user" data-user-id="${esc(u.id)}">Delete</button>` : ''}</td></tr>`
+            `<tr><td data-mlabel="Username">${esc(u.username)}</td><td data-mlabel="Role">${esc(u.role)}</td><td data-mlabel="Versand">${u.role === 'admin' ? '<input type="checkbox" checked disabled title="Admins dürfen immer versenden">' : `<input type="checkbox" data-action="toggle-ship" data-user-id="${esc(u.id)}" ${u.can_ship ? 'checked' : ''}>`}</td><td data-mlabel="Freigabe">${u.role === 'admin' ? '<input type="checkbox" checked disabled title="Admins dürfen immer freigeben">' : `<input type="checkbox" data-action="toggle-release" data-user-id="${esc(u.id)}" ${u.can_release ? 'checked' : ''}>`}</td><td data-mlabel="Mischungen">${u.role === 'admin' ? '<input type="checkbox" checked disabled title="Admins dürfen immer Mischungen speichern">' : `<input type="checkbox" data-action="toggle-mix" data-user-id="${esc(u.id)}" ${u.can_mix ? 'checked' : ''}>`}</td><td data-mlabel="Created">${u.created ? fmtDt(u.created) : ''}</td><td class="us-actions">${u.username !== currentUser.username ? `<button class="btn btn-r fs-xs" style="padding:2px 8px" data-action="delete-user" data-user-id="${esc(u.id)}">Delete</button>` : ''}</td></tr>`
         )
         .join('') +
       '</tbody></table>';
@@ -33831,6 +33832,12 @@ function onUsersTableClick(e) {
   if (ship) {
     const sid = parseInt(ship.dataset.userId, 10);
     if (Number.isFinite(sid)) toggleUserShip(sid, ship.checked);
+    return;
+  }
+  const mix = e.target.closest('input[data-action="toggle-mix"]');
+  if (mix) {
+    const mid = parseInt(mix.dataset.userId, 10);
+    if (Number.isFinite(mid)) toggleUserMix(mid, mix.checked);
     return;
   }
   const rel = e.target.closest('input[data-action="toggle-release"]');
@@ -33872,6 +33879,24 @@ async function toggleUserRelease(id, canRelease) {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ canRelease })
+    });
+    if (!r.ok) {
+      const d = await r.json();
+      toast(d.error || 'Failed', 'err');
+    }
+  } catch (e) {
+    toast(e.message, 'err');
+  }
+  loadUsersTab();
+}
+
+// Grant/revoke saving substrate mixes. Same shape as toggleUserRelease.
+async function toggleUserMix(id, canMix) {
+  try {
+    const r = await authFetch('/api/users/' + id, {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ canMix })
     });
     if (!r.ok) {
       const d = await r.json();
@@ -41005,10 +41030,11 @@ function wkmWeichtAb(recipeId, mix) {
 function wkmMixAdjusted() {
   return wkmWeichtAb(WKM.recipeId, WKM.mix);
 }
-// Speichern darf ein Admin, wie beim MCP-Werkzeug: jede Mischung steht danach
-// jedem zur Auswahl, der ansetzt.
+// Speichern darf ein Admin, oder wem ein Admin das Recht gab (Admin › Benutzer,
+// Spalte "Mischungen"): jede Mischung steht danach jedem zur Auswahl, der
+// ansetzt. Der Server sagt es in /api/auth/me als canMix.
 function wkmDarfSichern() {
-  return !!(currentUser && currentUser.role === 'admin');
+  return !!(currentUser && (currentUser.role === 'admin' || currentUser.canMix === true));
 }
 
 // Dieselben Grenzen wie validateMixOverride() im Server. Hier geprüft, damit

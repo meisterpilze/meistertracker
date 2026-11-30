@@ -1794,6 +1794,16 @@ function requireAdmin(req, res) {
   }
   return false;
 }
+// Mischungen speichern, umbenennen, entfernen: Admins, oder wem ein Admin das
+// Recht can_mix gab (Admin › Benutzer). Entfernen gehört dazu, weil die Meldung
+// nach dem Speichern einen Rückweg anbietet, der genau das tut.
+function requireMixing(req, res) {
+  if (!db.mayMix(req.authUser)) {
+    jsonErr(res, 403, 'Mischungen speichern darf nur, wer das Recht dazu hat');
+    return true;
+  }
+  return false;
+}
 // Shipping guard — billable label purchase + customer-PII ship routes. Admins
 // always qualify; other users need the per-user can_ship capability (granted by
 // an admin). Prevents any logged-in non-admin from spending the owner's postage
@@ -7670,6 +7680,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         userId: session.user_id,
         username: session.username,
         role: session.role,
+        canMix: db.mayMix(session),
         tileOrder: db.getUserTileOrder(database, session.user_id)
       })
     );
@@ -7830,7 +7841,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     return;
   }
 
-  // PATCH /api/users/:id — admin sets per-user capabilities (can_ship, can_release)
+  // PATCH /api/users/:id — admin sets per-user capabilities (can_ship, can_release, can_mix)
   if (url.match(/^\/api\/users\/\d+$/) && req.method === 'PATCH') {
     if (requireAdmin(req, res)) return;
     const userId = parseInt(url.split('/').pop(), 10);
@@ -7846,6 +7857,14 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
             actor: req.authUser.username,
             userId,
             canShip: !!data.canShip
+          });
+        }
+        if (data && data.canMix !== undefined) {
+          db.setUserCanMix(database, userId, !!data.canMix);
+          log('info', 'User mixing permission updated', {
+            actor: req.authUser.username,
+            userId,
+            canMix: !!data.canMix
           });
         }
         if (data && data.canRelease !== undefined) {
@@ -8962,7 +8981,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   // MCP-Werkzeug manage_recipes: jede Mischung steht danach jedem zur Auswahl,
   // der ansetzt. Geprüft wird in createMixRecipe.
   if (req.method === 'POST' && req.url === '/api/recipes') {
-    if (requireAdmin(req, res)) return;
+    if (requireMixing(req, res)) return;
     jsonBody(req, res, (e, data) => {
       if (e) {
         jsonErr(res, 400, e.message);
@@ -8983,7 +9002,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   // schon nach ihr gemischt sind, behalten ihren Namen.
   const recipeNameMatch = req.url.match(/^\/api\/recipes\/(\d+)\/name$/);
   if (req.method === 'POST' && recipeNameMatch) {
-    if (requireAdmin(req, res)) return;
+    if (requireMixing(req, res)) return;
     jsonBody(req, res, (e, data) => {
       if (e) {
         jsonErr(res, 400, e.message);
@@ -9007,7 +9026,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   // Eine Mischung wieder entfernen: das Rückgängig nach dem Speichern.
   const recipeDelMatch = req.url.match(/^\/api\/recipes\/(\d+)$/);
   if (req.method === 'DELETE' && recipeDelMatch) {
-    if (requireAdmin(req, res)) return;
+    if (requireMixing(req, res)) return;
     try {
       const ok = db.removeMixRecipe(database, Number(recipeDelMatch[1]));
       if (!ok) {
