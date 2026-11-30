@@ -139,6 +139,7 @@ describe('der Ablauf im Browser', () => {
       'refreshSubstrateBatches',
       'wkbRecipe',
       'wkbShortfalls',
+      'newScanUuid',
       hebe('wkbMischen') + '\nreturn wkbMischen;'
     )(
       WKB,
@@ -158,7 +159,8 @@ describe('der Ablauf im Browser', () => {
       (a, b) => a * b,
       async () => {},
       () => ({ hw: 70, wb: 10, corn: 0, soy: 20, gyp: 1, ca: 2, hyd: 0, rh: 60, days: 30 }),
-      () => (kurz ? [{ label: 'x', need: 2, have: 1 }] : [])
+      () => (kurz ? [{ label: 'x', need: 2, have: 1 }] : []),
+      () => 'uuid-test-1'
     );
     return { fn, posts, fragen };
   }
@@ -171,6 +173,7 @@ describe('der Ablauf im Browser', () => {
     const anlegen = posts.find((x) => x.url === '/api/substrate-batches');
     assert.equal(anlegen.body.recipeStrainId, 7);
     assert.equal(anlegen.body.targetKg, 50);
+    assert.equal(anlegen.body.clientUuid, 'uuid-test-1', 'eine Kennung je Anfrage');
     assert.deepEqual(anlegen.body.mix, {
       branPct: 10,
       soyhullPct: 20,

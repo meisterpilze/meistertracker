@@ -3545,6 +3545,22 @@ const MIGRATIONS = [
         db.exec('ALTER TABLE users ADD COLUMN can_mix INTEGER DEFAULT 0');
       }
     }
+  },
+  {
+    version: 128,
+    description: 'Substrat-Ansatz: client_uuid, damit dieselbe Anfrage nur einen Ansatz anlegt',
+    fn(db) {
+      // Bis createSubstrateBatch eine freie Kennung nahm, wies die vergebene sub_id
+      // eine zweimal geschickte Anfrage ab. Jetzt trägt die Anfrage eine eigene
+      // Kennung, wie ein Scan; NULL bei allem, was vorher angelegt wurde.
+      const cols = db.prepare('PRAGMA table_info(substrate_batches)').all();
+      if (!cols.some((c) => c.name === 'client_uuid')) {
+        db.exec('ALTER TABLE substrate_batches ADD COLUMN client_uuid TEXT');
+      }
+      db.exec(
+        'CREATE UNIQUE INDEX IF NOT EXISTS idx_substrate_batches_client_uuid ON substrate_batches(client_uuid) WHERE client_uuid IS NOT NULL'
+      );
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -6073,6 +6089,13 @@ function createSubstrateBatch(db, b, userId) {
   const label = _subNameOf(b.name) || mixLabel(found.label, found.recipe, mix);
   const water = waterPlan(db, mix.waterL, found.opts.flowLmin);
   const created = b.created || new Date().toISOString();
+  // Dieselbe Anfrage noch einmal (doppelt geschickt, nach einem Zeitüberlauf
+  // wiederholt): der Ansatz steht schon, nichts wird ein zweites Mal gebucht.
+  const uuid = typeof b.clientUuid === 'string' && b.clientUuid ? b.clientUuid : null;
+  if (uuid) {
+    const da = db.prepare('SELECT sub_id, recipe_label FROM substrate_batches WHERE client_uuid=?').get(uuid);
+    if (da) return { subId: da.sub_id, label: da.recipe_label, mix, water, replay: true };
+  }
   db.exec('BEGIN');
   let subId = b.subId;
   try {
@@ -6083,8 +6106,8 @@ function createSubstrateBatch(db, b, userId) {
           hardwood_pct, wheatbran_pct, corn_pct, gypsum_pct, rh_pct,
           dry_kg, pellets_kg, bran_kg, corn_kg, gypsum_kg, water_l, moisture_pct,
           notes, created, status, water_now_l, calcium_pct, calcium_kg, steri_min,
-          soyhull_pct, soyhull_kg, hydroxide_pct, hydroxide_kg, mix_ph)
-       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          soyhull_pct, soyhull_kg, hydroxide_pct, hydroxide_kg, mix_ph, client_uuid)
+       VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?, 'open', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
     ).run(
       subId,
       found.strainId != null ? found.strainId : null,
@@ -6113,7 +6136,8 @@ function createSubstrateBatch(db, b, userId) {
       mix.soyhullKg,
       mix.hydroxidePct,
       mix.hydroxideKg,
-      _phOf(b.mixPh)
+      _phOf(b.mixPh),
+      uuid
     );
     for (const d of mix.deltas) {
       applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, 'mix', subId, userId || null);

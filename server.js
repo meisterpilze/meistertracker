@@ -8977,9 +8977,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     }
     return;
   }
-  // Eine neue Mischung aus dem Ansatz-Formular. Nur ein Admin, wie beim
-  // MCP-Werkzeug manage_recipes: jede Mischung steht danach jedem zur Auswahl,
-  // der ansetzt. Geprüft wird in createMixRecipe.
+  // Eine neue Mischung aus dem Ansatz-Formular. Ein Admin oder wer das Recht
+  // can_mix hat, wie beim MCP-Werkzeug manage_recipes: jede Mischung steht danach
+  // jedem zur Auswahl, der ansetzt. Geprüft wird in createMixRecipe.
   if (req.method === 'POST' && req.url === '/api/recipes') {
     if (requireMixing(req, res)) return;
     jsonBody(req, res, (e, data) => {
@@ -9359,7 +9359,8 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         recipeId: 'number',
         recipeStrainId: 'number',
         targetKg: 'number',
-        name: 'string'
+        name: 'string',
+        clientUuid: 'string'
       });
       if (vt) {
         jsonErr(res, 400, vt);
@@ -9370,7 +9371,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         jsonErr(res, 400, vrng);
         return;
       }
-      const vlen = validateLengths(data, { subId: 100, notes: 10000, name: 200 });
+      const vlen = validateLengths(data, { subId: 100, notes: 10000, name: 200, clientUuid: 100 });
       if (vlen) {
         jsonErr(res, 400, vlen);
         return;
