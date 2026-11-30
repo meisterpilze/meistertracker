@@ -1700,6 +1700,8 @@ window.LANG['pt'] = {
   'bagInfo.made': 'Preparado',
   'bagInfo.allBags': 'Todos os sacos',
   'bagInfo.moveElsewhere': 'Para outro lugar',
+  'bagInfo.addBlock': 'Mais um bloco',
+  'bagInfo.addBag': 'Mais um saco',
   'bagInfo.discard': 'Descartado',
   'bagInfo.used': 'Consumido',
   'bagInfo.usedUp': 'Consumido',
@@ -1925,6 +1927,8 @@ window.LANG['pt'] = {
   'batchAdd.title': 'Adicionar sacos ao lote',
   // Add bags modal
   'addBags.title': 'Adicionar sacos',
+  'addBags.addAndPrint': 'Adicionar e imprimir',
+  'addBags.addedAt': '{qty} adicionado(s) a {id} (agora {total} no total), em {loc}',
   'addBags.info': '{id} tem atualmente {n} sacos ({last} \u00e9 o \u00faltimo)',
   'addBags.enterQty': 'Insira pelo menos 1',
   'addBags.added': '{qty} adicionados a {id} (agora {total} no total)',
