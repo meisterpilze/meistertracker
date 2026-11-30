@@ -547,6 +547,14 @@ function createMcpServer(database, onWrite, printer) {
     return isAdminCaller() ? null : errResult('admin role required');
   }
 
+  // Mischungen speichern darf, wer es in der App darf: ein Admin, oder wem ein
+  // Admin can_mix gab. Dieselbe Rückgabe wie requireAdminRole: wahr heißt ablehnen.
+  function requireMixRole() {
+    if (isAdminCaller()) return null;
+    const u = auth.userId ? database.prepare('SELECT role, can_mix FROM users WHERE id=?').get(auth.userId) : null;
+    return db.mayMix(u) ? null : errResult('mixing permission required (admin or can_mix)');
+  }
+
   // ──────────────────────────────────────────────────────────
   // READ TOOLS
   // ──────────────────────────────────────────────────────────
@@ -2150,7 +2158,7 @@ function createMcpServer(database, onWrite, printer) {
   // Example: list_users()
   server.tool(
     'list_users',
-    'List users. Everyone gets id and username, which is what assigneeIds need. Admins additionally get role, the can_ship / can_release flags and creation dates. READ-ONLY.',
+    'List users. Everyone gets id and username, which is what assigneeIds need. Admins additionally get role, the can_ship / can_release / can_mix flags and creation dates. READ-ONLY.',
     {},
     async () => {
       // The web UI splits this on purpose: GET /api/usernames hands every
@@ -2209,7 +2217,7 @@ function createMcpServer(database, onWrite, printer) {
       notes: z.string().optional().describe('Notes')
     },
     async (params) => {
-      const adminErr = requireAdminRole();
+      const adminErr = requireMixRole();
       if (adminErr) return adminErr;
       try {
         switch (params.action) {

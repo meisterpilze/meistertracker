@@ -125,7 +125,7 @@ describe('der Weg vom Telefon zum Server', () => {
 
   it('fragt bei knappem Lager und legt nach dem Ja an', () => {
     const create = hebe('wkmCreate');
-    assert.match(create, /sbConfirmMix\(subId, menge, label, kurz\.length > 0, \(\) => wkmSubmit\(/);
+    assert.match(create, /sbConfirmMix\(subId, menge, label, kurz\.length > 0, \(\) =>\s+wkmSubmit\(/);
   });
 
   it('speichert die Mischung von der Quittung unter dem Namen des Ansatzes', () => {

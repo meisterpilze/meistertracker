@@ -659,7 +659,7 @@ window.LANG['en'] = {
   'sub.commentSaved': 'Comment saved',
   'sub.commentCleared': 'Comment cleared',
   'sub.confirmTitle': 'Create mix?',
-  'sub.confirmMsg': '{bags} bags of {bagKg} kg ({kg} kg) to {recipe} as {id}. The material comes off the shelf now.',
+  'sub.confirmMsg': '{bags} bags of {bagKg} kg ({kg} kg) to {recipe}. The material comes off the shelf now.',
   'sub.failed': 'Failed: {err}',
   'sub.fromMix': 'From substrate mix',
   'sub.selectNone': '— no mix (book substrate separately) —',

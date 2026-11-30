@@ -8978,7 +8978,8 @@ function goToBatch(batchId) {
     else renderBatches();
   }
   setTimeout(() => {
-    const row = document.querySelector('[data-find="batch:' + CSS.escape(batchId) + '"]');
+    const sel = '[data-find="batch:' + CSS.escape(batchId) + '"]';
+    const row = sichtbarFinden(sel) || document.querySelector(sel);
     if (row) {
       row.scrollIntoView({ behavior: 'smooth', block: 'center' });
       row.classList.add('batch-row-flash');
@@ -13166,6 +13167,13 @@ async function loadSubstrateRecipes(force) {
   _sbRecipes = r;
   _sbRecipesLoaded = true;
   renderMixRecipes();
+}
+// Die Standardmischung: die erste gespeicherte, so wie sie in der Auswahl
+// zuoberst steht (nach Namen). Mit ihr öffnet der Misch-Dialog, und eine Charge
+// ohne Ansatz übernimmt ihre Anteile. Welche es ist, steht in der Datenbank,
+// nicht hier.
+function sbStandardRecipe() {
+  return _sbRecipes.length ? _sbRecipes[0] : null;
 }
 function sbRecipeOptions(selectedId) {
   return _sbRecipes
@@ -37171,10 +37179,18 @@ const gsKey = (r) => (r ? r.type + ':' + (r.key != null ? r.key : r.id) : null);
 // arrival, so the row exists a round-trip after the navigation. Keep looking for
 // a second and a half, then stop without a word: the page is the right page
 // either way, and a missing flash is not worth a message.
+// Das erste sichtbare Element zu einem Selektor. Dieselbe Charge kann auf zwei
+// Seiten stehen (Körnerbrut unter Chargen und unter Labor); querySelector nähme
+// die erste im Dokument, auch wenn deren Seite gerade nicht zu sehen ist.
+function sichtbarFinden(sel) {
+  const alle = document.querySelectorAll ? [...document.querySelectorAll(sel)] : [];
+  return alle.find((x) => x.offsetParent !== null) || null;
+}
 function gsFlash(sel) {
   let tries = 0;
   const look = () => {
-    const el = document.querySelector(sel);
+    // Erst ein sichtbares; ist nach den Versuchen keins da, das erste überhaupt.
+    const el = sichtbarFinden(sel) || (tries >= 14 ? document.querySelector(sel) : null);
     if (!el) {
       if (++tries < 15) setTimeout(look, 100);
       return;
@@ -40269,7 +40285,11 @@ const WKB = {
   soy: null,
   gyp: null,
   ca: null,
-  hyd: null
+  hyd: null,
+  // Der Ansatz, den der Ablauf für diese Charge schon gemischt hat. Kam die
+  // Charge danach nicht zustande (Netz weg, Fehler), zieht der nächste Versuch
+  // aus ihm, statt ein zweites Mal zu mischen und abzubuchen.
+  gemischt: ''
 };
 
 function wkbStrain() {
@@ -40280,17 +40300,27 @@ function wkbStrain() {
 // auseinanderlaufen.
 function wkbRecipe() {
   const ms = wkbStrain();
+  // Mischt der Ablauf selbst, gelten die Anteile der Standardmischung (Kleie,
+  // Sojaschalen, Gips, Kalk) und die Feuchte der Sorte. Pellets sind dann immer
+  // der Rest: so rechnet der Server, und eine getippte Zahl, die nicht aufgeht,
+  // stünde sonst auf dem Schirm, während anders gebucht wird.
+  const selbst = wkbMischtSelbst();
+  const std = selbst ? sbStandardRecipe() : null;
+  const zahl = (v) => +v || 0;
+  const corn = (ms && ms.recCornPct) || 0;
+  const wb = WKB.wb != null ? WKB.wb : std ? zahl(std.wheatbranPct) : (ms && ms.recWheatbranPct) || 0;
+  const soy = WKB.soy != null ? WKB.soy : std ? zahl(std.soyhullPct) : 0;
+  const gypVorgabe = std ? zahl(std.gypsumPct) : ms && ms.recGypsumPct != null ? ms.recGypsumPct : 1;
   return {
-    hw: WKB.hw != null ? WKB.hw : (ms && ms.recHardwoodPct) || 0,
-    wb: WKB.wb != null ? WKB.wb : (ms && ms.recWheatbranPct) || 0,
+    hw: selbst ? Math.max(0, 100 - wb - soy - corn) : WKB.hw != null ? WKB.hw : (ms && ms.recHardwoodPct) || 0,
+    wb,
     rh: WKB.rh != null ? WKB.rh : (ms && ms.recRhPct) || 0,
     days: WKB.days != null ? WKB.days : (ms && ms.recIncDays) || 14,
-    // Das Rezept einer Sorte kennt Sojaschalen und Kalk nicht: dort 0.
-    corn: (ms && ms.recCornPct) || 0,
-    soy: WKB.soy != null ? WKB.soy : 0,
-    gyp: WKB.gyp != null ? WKB.gyp : ms && ms.recGypsumPct != null ? ms.recGypsumPct : 1,
-    ca: WKB.ca != null ? WKB.ca : 0,
-    hyd: WKB.hyd != null ? WKB.hyd : 0
+    corn,
+    soy,
+    gyp: WKB.gyp != null ? WKB.gyp : gypVorgabe,
+    ca: WKB.ca != null ? WKB.ca : std ? zahl(std.calciumPct) : 0,
+    hyd: WKB.hyd != null ? WKB.hyd : std ? zahl(std.hydroxidePct) : 0
   };
 }
 
@@ -40369,7 +40399,7 @@ async function wkbMischen(ms, batchId) {
   }
   const a = await apiPost(
     '/api/substrate-batches',
-    Object.assign({}, body, { subId: sbGenId(), notes: t('work.bMixedFor', { id: batchId }) })
+    Object.assign({}, body, { subId: sbGenId(), clientUuid: newScanUuid(), notes: t('work.bMixedFor', { id: batchId }) })
   );
   if (!a || a.error) {
     toast(t('sub.failed', { err: (a && a.error) || '?' }), 'err');
@@ -40421,6 +40451,13 @@ function wkbOpen() {
   WKB.custom = false;
   WKB.hw = WKB.wb = WKB.rh = WKB.days = null;
   WKB.soy = WKB.gyp = WKB.ca = WKB.hyd = null;
+  WKB.gemischt = '';
+  // Die Standardmischung kommt mit den gespeicherten Mischungen; sind die noch
+  // nicht geladen, wird nachgezeichnet, sobald sie da sind.
+  if (!_sbRecipesLoaded)
+    loadSubstrateRecipes().then(() => {
+      if (WKF.kind === 'batch') wkbRender();
+    });
   // Jede Charge fängt bei "ohne Stamm" und heute an — auch "Noch eine Charge".
   // Und ohne Beimpfmaterial: das der letzten ist verbraucht.
   stammReset('wkb');
@@ -40577,14 +40614,15 @@ function wkbRender() {
             ? (() => {
                 // Mit Komma, wie getippt wird; parseDecimal liest beides.
                 const zahl = (v) => String(Math.round((+v || 0) * 100) / 100).replace('.', ',');
-                const feld = (id, label, wert, mode) =>
-                  `<div class="wkf-field"><label>${esc(label)}</label><input type="text" inputmode="${mode || 'decimal'}" id="${id}" value="${zahl(wert)}" /></div>`;
+                const feld = (id, label, wert, mode, nurLesen) =>
+                  `<div class="wkf-field"><label>${esc(label)}</label><input type="text" inputmode="${mode || 'decimal'}" id="${id}" value="${zahl(wert)}"${nurLesen ? ' readonly tabindex="-1"' : ''} /></div>`;
                 // Alles, was beim Mischen geht, wenn die App für diese Charge
                 // mischt; sonst die drei Zahlen, die das Formular bucht.
                 const alle = wkbMischtSelbst();
                 return (
                   '<div class="wkf-two">' +
-                  feld('wkb-hw', t('sub.pellets') + ' %', r.hw) +
+                  // Pellets sind der Rest, wenn die App mischt: nur anzeigen.
+                  feld('wkb-hw', t('sub.pellets') + ' %', r.hw, 'decimal', alle) +
                   feld('wkb-wb', t('sub.bran') + ' %', r.wb) +
                   (alle
                     ? feld('wkb-soy', t('sub.soyhull') + ' %', r.soy) +
@@ -40824,13 +40862,20 @@ async function wkbCreate() {
   const r = wkbRecipe();
   const wann = anlageZeitpunkt(angesetzt);
   const batchId = genBatchId(ms.name, wann);
-  // Ohne Ansatz: erst genau diese Menge mischen, dann daraus ziehen.
+  // Ohne Ansatz: erst genau diese Menge mischen, dann daraus ziehen. Ist für
+  // diese Charge schon gemischt (der erste Versuch scheiterte danach), wird aus
+  // dem gezogen: das Substrat ist ja gemischt, und abgebucht ist es auch.
   let subId = mix ? mix.subId : null;
   if (!mix) {
-    if (knopf) knopf.disabled = true;
-    subId = await wkbMischen(ms, batchId);
-    if (knopf) knopf.disabled = false;
-    if (!subId) return;
+    const schon = WKB.gemischt ? wkOpenMixes().find((x) => x.subId === WKB.gemischt) : null;
+    if (schon) subId = schon.subId;
+    else {
+      if (knopf) knopf.disabled = true;
+      subId = await wkbMischen(ms, batchId);
+      if (knopf) knopf.disabled = false;
+      if (!subId) return;
+      WKB.gemischt = subId;
+    }
   }
   const kultur = inoc.find((x) => x.kind === 'culture');
   // Wie das lange Formular: der Stamm steht in beiden Spalten, und ohne ihn steht
@@ -40980,9 +41025,11 @@ async function wkbCreate() {
     };
     const v = parseDecimal(e.target.value);
     if (!Number.isFinite(v)) return;
+    // Mehr, als Platz ist, steht nicht stehen: das Feld zeigt, was gerechnet wird.
+    if (v > rest && id !== 'wkb-soy') setz(id, rest);
     if (id === 'wkb-hw') setz('wkb-wb', rest - Math.min(rest, v));
     else if (id === 'wkb-wb') setz('wkb-hw', rest - Math.min(rest, v));
-    else setz('wkb-hw', rest - (g('wkb-wb') ? parseDecimal(g('wkb-wb').value) || 0 : r.wb));
+    else setz('wkb-hw', rest - Math.min(rest, g('wkb-wb') ? parseDecimal(g('wkb-wb').value) || 0 : r.wb));
   });
   // Derselbe Weg aus der Karte heraus, wo das lange Formular steht: wer dort
   // landet, soll nicht erst auf die Startseite zurückmüssen, um geführt zu werden.
@@ -41140,6 +41187,9 @@ function wkmBlendEdited(which) {
       const teil = Math.min(rest, Math.max(0, v));
       WKM.mix.branPct = which === 'hw' ? rest - teil : teil;
       _sbSet(which === 'hw' ? 'wkm-wb' : 'wkm-hw', rest - teil);
+      // Mehr, als neben den Sojaschalen Platz ist: das Feld zeigt, was gerechnet
+      // wird, nicht die getippte Zahl.
+      if (v > rest) _sbSet('wkm-' + which, teil);
     }
   } else if (which === 'soy') {
     const v = wkmFeldLesen('soy');
@@ -41241,7 +41291,7 @@ async function wkmOpen() {
   // gespeichert hat, soll hier schon zur Auswahl stehen.
   await loadSubstrateRecipes(true);
   WKM.sichern = { name: '', fehler: '', laeuft: false };
-  WKM.recipeId = _sbRecipes.length ? _sbRecipes[0].id : null;
+  WKM.recipeId = sbStandardRecipe() ? sbStandardRecipe().id : null;
   wkmMixFromRecipe();
   WKM.steriMin = null;
   WKM.mixPh = null;
@@ -41538,7 +41588,10 @@ async function wkmSaveDone() {
   if (!d || !d.neu || d.sichert) return;
   d.sichert = true;
   const neu = d.neu;
-  const r = await sbSaveMixRecipe(d.name || '', neu);
+  let r = await sbSaveMixRecipe(d.name || '', neu);
+  // Heißt schon eine Mischung so wie der Ansatz, dann nach ihrem Verhältnis:
+  // gespeichert ist gespeichert, umbenennen geht in der Liste.
+  if ((!r || r.error) && d.name) r = await sbSaveMixRecipe('', neu);
   d.sichert = false;
   if (!r || r.error) {
     toast(t('sub.failed', { err: (r && r.error) || '?' }), 'err');
@@ -41593,10 +41646,15 @@ async function wkmCreate() {
   const mix = WKM.mix ? Object.assign({}, WKM.mix) : undefined;
   const steriMin = WKM.steriMin;
   const mixPh = WKM.mixPh;
-  sbConfirmMix(subId, menge, label, kurz.length > 0, () => wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name));
+  // Eine Kennung je bestätigtem Ansatz: kommt dieselbe Anfrage zweimal an,
+  // legt der Server nur einen an (createSubstrateBatch).
+  const clientUuid = newScanUuid();
+  sbConfirmMix(subId, menge, label, kurz.length > 0, () =>
+    wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name, clientUuid)
+  );
 }
 
-function wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name) {
+function wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name, clientUuid) {
   // Ebenso festgehalten: nach welcher Mischung, und ob die Zahlen von ihr
   // abweichen. Die Quittung bietet dann an, sie zu speichern.
   const recipeId = WKM.recipeId;
@@ -41615,6 +41673,7 @@ function wkmSubmit(subId, menge, label, mix, steriMin, mixPh, name) {
     steriMin,
     mixPh,
     name: name || undefined,
+    clientUuid,
     notes: WKM.notes.trim()
   })
     .then(async (r) => {

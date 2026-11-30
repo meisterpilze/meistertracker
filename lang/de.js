@@ -663,7 +663,7 @@ window.LANG['de'] = {
   'sub.commentSaved': 'Kommentar gespeichert',
   'sub.commentCleared': 'Kommentar gelöscht',
   'sub.confirmTitle': 'Ansatz anlegen?',
-  'sub.confirmMsg': '{bags} Beutel à {bagKg} kg ({kg} kg) nach {recipe} als {id}. Das Material wird jetzt vom Lager abgebucht.',
+  'sub.confirmMsg': '{bags} Beutel à {bagKg} kg ({kg} kg) nach {recipe}. Das Material wird jetzt vom Lager abgebucht.',
   'sub.failed': 'Fehlgeschlagen: {err}',
   'sub.fromMix': 'Aus Substrat-Ansatz',
   'sub.selectNone': '— kein Ansatz (Substrat einzeln buchen) —',

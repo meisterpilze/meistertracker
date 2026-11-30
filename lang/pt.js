@@ -1615,7 +1615,7 @@ window.LANG['pt'] = {
   'sub.commentSaved': 'Comentário guardado',
   'sub.commentCleared': 'Comentário apagado',
   'sub.confirmTitle': 'Criar preparação?',
-  'sub.confirmMsg': '{bags} sacos de {bagKg} kg ({kg} kg) segundo {recipe} como {id}. O material sai do stock agora.',
+  'sub.confirmMsg': '{bags} sacos de {bagKg} kg ({kg} kg) segundo {recipe}. O material sai do stock agora.',
   'sub.failed': 'Falhou: {err}',
   'sub.fromMix': 'Da preparação de substrato',
   'sub.selectNone': '— sem preparação (registar substrato à parte) —',

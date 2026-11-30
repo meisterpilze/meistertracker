@@ -39,6 +39,8 @@ const TEILE = [
   [/^function wkOpenMixes\(\) \{[\s\S]*?\r?\n\}/m, 'wkOpenMixes()'],
   [/^function wkbStrain\(\) \{[\s\S]*?\r?\n\}/m, 'wkbStrain()'],
   [/^function wkbRecipe\(\) \{[\s\S]*?\r?\n\}/m, 'wkbRecipe()'],
+  [/^function wkbMischtSelbst\(\) \{[\s\S]*?\r?\n\}/m, 'wkbMischtSelbst()'],
+  [/^function sbStandardRecipe\(\) \{[\s\S]*?\r?\n\}/m, 'sbStandardRecipe()'],
   [/^function wkbMix\(\) \{[\s\S]*?\r?\n\}/m, 'wkbMix()'],
   [/^function wkbMischung\(\) \{[\s\S]*?\r?\n\}/m, 'wkbMischung()'],
   [/^function wkmStock\(\) \{[\s\S]*?\r?\n\}/m, 'wkmStock()'],
@@ -60,13 +62,16 @@ function bauen({
   lang = 'de',
   flushOverride = null,
   strains = [],
-  wkb = {}
+  wkb = {},
+  recipes = []
 } = {}) {
   const quelle = `
     let currentLang = ${JSON.stringify(lang)};
     const harvests = ${JSON.stringify(harvests)};
     const _sbList = ${JSON.stringify(sbList)};
     const mushroomStrains = ${JSON.stringify(strains)};
+    const _sbRecipes = ${JSON.stringify(recipes)};
+    const anlageFrueher = () => false;
     const inventory = { stock: ${JSON.stringify(stock)} };
     const WKM = { preview: ${JSON.stringify(preview)} };
     const WKF = { flushOverride: ${JSON.stringify(flushOverride)} };
@@ -277,6 +282,16 @@ describe('Arbeitsgänge — woraus die Beutel wirklich bestehen', () => {
     const leer = { ...ANSATZ, remainingKg: 0 };
     const w = bauen({ strains: [SORTE], sbList: [leer], wkb: { strainId: 3, subId: 'SUB-260806-01' } });
     assert.deepEqual(w.wkbMischung(), { hw: 70, wb: 30, rh: 61, ausAnsatz: null });
+  });
+
+  it('übernimmt ohne Ansatz die Standardmischung, Pellets als Rest, die Feuchte der Sorte', () => {
+    const STANDARD = { id: 9, wheatbranPct: 12, soyhullPct: 33, gypsumPct: 2.5, calciumPct: 1.5, hydroxidePct: 0.3 };
+    const w = bauen({ strains: [SORTE], sbList: [], recipes: [STANDARD], wkb: { strainId: 3, subId: '' } });
+    const r = w.wkbRecipe();
+    assert.deepEqual([r.hw, r.wb, r.soy, r.gyp, r.ca, r.hyd, r.rh], [55, 12, 33, 2.5, 1.5, 0.3, 61]);
+    // Eine getippte Pellet-Zahl zählt nicht: Pellets sind der Rest.
+    const t = bauen({ strains: [SORTE], recipes: [STANDARD], wkb: { strainId: 3, subId: '', hw: 90, soy: 20, wb: 0 } });
+    assert.equal(t.wkbRecipe().hw, 80);
   });
 
   it('kommt mit einem Ansatz ohne Zusammensetzung klar', () => {
