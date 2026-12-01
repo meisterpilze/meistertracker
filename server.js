@@ -4889,42 +4889,66 @@ function autoSyncCalendarEvent(ev) {
   try {
     const cfg = db.readCaldavConfig(database);
     if (!cfg.enabled) return;
-    if (!ev.startDate && !ev.start_date) return;
-    const normalized = {
-      id: ev.id,
-      title: ev.title,
-      startDate: ev.startDate || ev.start_date,
-      endDate: ev.endDate || ev.end_date,
-      allDay: ev.allDay != null ? ev.allDay : ev.all_day,
-      startTime: ev.startTime || ev.start_time,
-      endTime: ev.endTime || ev.end_time,
-      category: ev.category,
-      description: ev.description,
-      caldavUid: ev.caldavUid || ev.caldav_uid,
-      // Both spellings arrive here: readAll() hands out camelCase, while the
-      // PATCH route re-reads the raw row and passes that.
-      locationId: ev.locationId != null ? ev.locationId : ev.location_id,
-      // The series, its exceptions, the SEQUENCE clients compare and the color.
-      // Left out, every edit through PATCH rewrote a recurring event as a
-      // single one, with SEQUENCE 0, in every subscribed calendar.
-      recurrence: ev.recurrence || null,
-      recurrenceUntil: ev.recurrenceUntil || ev.recurrence_until || null,
-      exceptionDates: ev.exceptionDates != null ? ev.exceptionDates : ev.exception_dates,
-      sequence: ev.sequence,
-      color: ev.color
-    };
-    const aMap = db.getAllCalendarEventAssignees(database);
-    normalized.assignees = aMap.get(ev.id) || [];
-    const calSlug = CALDAV_EVENT_CATEGORY_MAP[normalized.category] || 'eigene-termine';
-    const { uid, ics } = customEventToVEVENT(normalized);
-    writeIcsFile(calSlug, uid + '.ics', ics);
-    // Clean from other category calendars in case category changed
-    for (const other of ['eigene-termine', 'meetings', 'lieferungen', 'wartung', 'abholung', 'meisterpilze']) {
-      if (other !== calSlug) deleteIcsFile(other, uid + '.ics');
-    }
+    writeCalendarEventFiles(ev);
   } catch (e) {
     log('error', 'autoSyncCalendarEvent failed', { error: e.message });
   }
+}
+
+// The id a push-one / push-event body names: `{ id }`, or the id of the
+// `{ task }` / `{ event }` object a page loaded before the routes stopped
+// trusting the body still sends. Nothing else of the body is read.
+function pushedRecordId(body, key) {
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (parsed.id != null) return parsed.id;
+  const alt = parsed[key];
+  return alt && typeof alt === 'object' && alt.id != null ? alt.id : null;
+}
+
+// Write a custom calendar event into the calendar of its category, and take it
+// out of the others. Takes a stored row as well as the camelCase shape. Returns
+// the UID it wrote under, or null for an event without a start day.
+function writeCalendarEventFiles(ev) {
+  if (!ev.startDate && !ev.start_date) return null;
+  const normalized = {
+    id: ev.id,
+    title: ev.title,
+    startDate: ev.startDate || ev.start_date,
+    endDate: ev.endDate || ev.end_date,
+    allDay: ev.allDay != null ? ev.allDay : ev.all_day,
+    startTime: ev.startTime || ev.start_time,
+    endTime: ev.endTime || ev.end_time,
+    category: ev.category,
+    description: ev.description,
+    caldavUid: ev.caldavUid || ev.caldav_uid,
+    // Both spellings arrive here: readAll() hands out camelCase, while the
+    // PATCH route re-reads the raw row and passes that.
+    locationId: ev.locationId != null ? ev.locationId : ev.location_id,
+    // The series, its exceptions, the SEQUENCE clients compare and the color.
+    // Left out, every edit through PATCH rewrote a recurring event as a
+    // single one, with SEQUENCE 0, in every subscribed calendar.
+    recurrence: ev.recurrence || null,
+    recurrenceUntil: ev.recurrenceUntil || ev.recurrence_until || null,
+    exceptionDates: ev.exceptionDates != null ? ev.exceptionDates : ev.exception_dates,
+    sequence: ev.sequence,
+    color: ev.color
+  };
+  const aMap = db.getAllCalendarEventAssignees(database);
+  normalized.assignees = aMap.get(ev.id) || [];
+  const calSlug = CALDAV_EVENT_CATEGORY_MAP[normalized.category] || 'eigene-termine';
+  const { uid, ics } = customEventToVEVENT(normalized);
+  writeIcsFile(calSlug, uid + '.ics', ics);
+  // Clean from other category calendars in case category changed
+  for (const other of ['eigene-termine', 'meetings', 'lieferungen', 'wartung', 'abholung', 'meisterpilze']) {
+    if (other !== calSlug) deleteIcsFile(other, uid + '.ics');
+  }
+  return uid;
 }
 
 // Resolve a list of usernames to user IDs. Unknown names are dropped silently.
@@ -5999,7 +6023,24 @@ function handlePut(parts, body, req, res) {
     // S-24: asked before the write, not after it. The sync-back below is what
     // touches the row, but a refusal that still left the caller's .ics sitting
     // in a shared calendar would be a refusal in name only.
-    if (!caldavRecordAllowed(req, obj.uid)) {
+    //
+    // ⚠️ **And the record the replaced file belongs to.** The body's UID is not
+    // the only one this PUT touches: the write lands on the file the URL names,
+    // and whatever that file held is gone afterwards. Asked only about the body,
+    // a fresh UID nobody owns was enough to overwrite a colleague's VTODO in a
+    // calendar the caller may write into. The replaced file is read the way
+    // DELETE reads it; one that cannot be read is judged by its name, which is
+    // `uid + '.ics'` for every file the server writes itself.
+    let ersetzteUid = null;
+    if (existed) {
+      try {
+        const alt = readCalendarObject(unfoldIcs(fs.readFileSync(filePath, 'utf8')));
+        ersetzteUid = !alt.error && alt.uid ? alt.uid : fileName.slice(0, -4);
+      } catch {
+        ersetzteUid = fileName.slice(0, -4);
+      }
+    }
+    if (!caldavRecordAllowed(req, obj.uid) || !caldavRecordAllowed(req, ersetzteUid)) {
       log('warn', 'CalDAV PUT: refused a record the caller may not modify', {
         calendar: calName,
         file: fileName,
@@ -15125,6 +15166,16 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   }
 
   // POST /api/caldav/push-one — write a single task to calendar file
+  //
+  // ⚠️ **The task comes from the database, not from the body.** This route used
+  // to write whatever task the body described, into the shared calendar and
+  // into the personal calendar of whoever the body named as assignee, and then
+  // store the UID on the row the body's text and created matched. Any logged-in
+  // user could overwrite a colleague's VTODO that way. Now the body names the
+  // task by id, the session user has to be allowed to modify it — the rule of
+  // PATCH /api/tasks/:id — and the file is written from the stored row. The
+  // older body `{ task }` is still read for its id, so a page loaded before this
+  // change keeps working.
   if (req.method === 'POST' && req.url === '/api/caldav/push-one') {
     let body = '';
     let bodySize = 0;
@@ -15142,7 +15193,21 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     req.on('end', () => {
       if (aborted) return;
       try {
-        const { task } = JSON.parse(body);
+        const id = pushedRecordId(body, 'task');
+        if (!Number.isInteger(Number(id)) || Number(id) <= 0) {
+          jsonErr(res, 400, 'Which task? The request names none.');
+          return;
+        }
+        const task = db.readTaskById(database, Number(id));
+        if (!task) {
+          jsonErr(res, 404, 'task not found');
+          return;
+        }
+        const isAdmin = !!(req.authUser && req.authUser.role === 'admin');
+        if (!db.canUserModifyTask(database, req.authUser && req.authUser.username, task.id, isAdmin)) {
+          jsonErr(res, 403, 'You are not allowed to modify this task');
+          return;
+        }
         const isPrivate = task.private === 1 || task.private === true;
         let uid;
         // Shared calendar: all non-private tasks
@@ -15160,18 +15225,22 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
           uid = task.caldavUid;
         }
         const synced = task.caldavSynced || new Date().toISOString();
-        db.updateTaskCaldavUid(database, task.text, task.created, uid, synced);
+        db.updateTaskById(database, task.id, { caldavUid: uid, caldavSynced: synced });
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, uid }));
       } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: e.message }));
+        safeErr(res, e);
       }
     });
     return;
   }
 
   // POST /api/caldav/push-event — write a single custom event to calendar file
+  //
+  // ⚠️ Like push-one: the event is read from the database by id and written
+  // from the stored row, and only by someone PATCH /api/calendar-events/:id
+  // would let change it — everyone, except for a pickup window, which is the
+  // admins'. It is written where PATCH writes it, into its category's calendar.
   if (req.method === 'POST' && req.url === '/api/caldav/push-event') {
     let body = '';
     let bodySize = 0;
@@ -15189,14 +15258,30 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     req.on('end', () => {
       if (aborted) return;
       try {
-        const { event } = JSON.parse(body);
-        const { uid, ics } = customEventToVEVENT(event);
-        writeIcsFile('meisterpilze', uid + '.ics', ics);
+        const id = pushedRecordId(body, 'event');
+        if (typeof id !== 'string' || !id) {
+          jsonErr(res, 400, 'Which event? The request names none.');
+          return;
+        }
+        const stored = db.getCalendarEventById(database, id);
+        if (!stored) {
+          jsonErr(res, 404, 'event not found');
+          return;
+        }
+        const isAdmin = !!(req.authUser && req.authUser.role === 'admin');
+        if (stored.category === 'pickup' && !isAdmin) {
+          jsonErr(res, 403, 'Only an admin may change a pickup window');
+          return;
+        }
+        const uid = writeCalendarEventFiles(stored);
+        if (!uid) {
+          jsonErr(res, 400, 'The event has no start day.');
+          return;
+        }
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, uid }));
       } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: e.message }));
+        safeErr(res, e);
       }
     });
     return;
