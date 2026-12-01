@@ -70,7 +70,7 @@ describe('the auth gate exemptions', () => {
 
 describe('/api/health', () => {
   const handler = (() => {
-    const at = SRC.indexOf("if (req.method === 'GET' && req.url === '/api/health')");
+    const at = SRC.indexOf("if (req.method === 'GET' && url === '/api/health')");
     assert.ok(at > 0, 'the health route has moved');
     return SRC.slice(at, at + 3500);
   })();
