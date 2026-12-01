@@ -2465,8 +2465,12 @@ function readBackupStatus() {
 // redeliverable. While one is under way its id is held in memory only, so a
 // copy arriving meanwhile is refused as well.
 //
-// The id is a header, and GitHub's signature does not cover headers. This stops
-// a delivery sent again as it was captured, which is what a replay is.
+// The id is a header, and GitHub's signature does not cover headers: a captured
+// body sent with a new id passes this check. So the deploy itself is asked
+// for only when origin/main has moved past the commit this server runs
+// (onlyIfNew, the mode a resumed delivery uses). A replay of any push then
+// finds nothing new and deploys nothing, while a delivery whose deploy failed
+// still finds the server behind main, and a redelivery still recovers it.
 const WEBHOOK_DELIVERIES_KEEP = 200;
 const WEBHOOK_DELIVERY_ID_RE = /^[A-Za-z0-9-]{1,100}$/;
 let _webhookDeliveries = null; // ids, oldest first, read from disk once
@@ -14315,7 +14319,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         if (deliveryId) _webhookDeliveriesUnderWay.add(deliveryId);
         jsonOk(res, { ok: true, message: 'Restarting...' });
         setTimeout(() => {
-          const delivered = deploys.deliver({ sha: targetSha, sender });
+          const delivered = deploys.deliver({ sha: targetSha, sender, onlyIfNew: true });
           delivered
             .then((result) => {
               // 'stopped' is a deploy that failed before it started: that one

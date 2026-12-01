@@ -176,7 +176,9 @@ function createDeployRunner(deps) {
   }
 
   function queue(info) {
-    queued = { sha: info.sha, sender: info.sender };
+    // onlyIfNew travels with it: a webhook delivery that waited is still only
+    // a deploy when main has moved past what runs by the time it gets its turn.
+    queued = { sha: info.sha, sender: info.sender, onlyIfNew: !!info.onlyIfNew };
     d.log('info', 'Deploy queued behind ' + (busy ? 'the one running' : 'a restore'), { sha: info.sha });
     try {
       fs.mkdirSync(path.dirname(d.pendingFile), { recursive: true });
