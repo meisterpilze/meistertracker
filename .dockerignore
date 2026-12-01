@@ -6,7 +6,8 @@ certs
 backups
 calendars
 test
-scripts
+# Not scripts/: the Dockerfile copies it and server.js requires modules from
+# it at start-up. test/docker-image.test.js checks this file against both.
 .claude
 data.json
 DASHBOARD_REDESIGN_PROMPT.md
