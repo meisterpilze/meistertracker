@@ -13038,6 +13038,14 @@ async function createBatch() {
 // z-index, also läge beides hinter dem Ablauffenster — derselbe Fehler wie in
 // #592.
 function nbPlaceAndPrint(batchObj, bags) {
+  // Körnerbrut wird gar nicht eingelagert, auch nicht in einen Raum: sie muss
+  // erst durch die Prüfung. Wer sie danach ins Fach stellt, scannt ihr Fach und
+  // dann die Beutel (processScan lagert einen Beutel ohne Platz beim ersten Scan
+  // ein). Bis dahin steht sie nirgends, gedruckt wird sofort.
+  if (batchObj && batchObj.batchType === 'grain') {
+    nbEtikettenNachPlatz(batchObj, bags);
+    return;
+  }
   // Blöcke und Körnerbrut fragt die App nicht mehr nach dem Platz, sobald es
   // Regale mit Brettern gibt: wo Platz ist, sieht man erst davor. Sie kommen in
   // ihren Raum, auf keinem Brett, bis jemand ihr Brett scannt und Dazu tippt.
@@ -31059,7 +31067,7 @@ function goToPrintLabCulture() {
 // keinen Standort hat. Kommt von selbst hoch, egal wo man steht; die Seite mit
 // dem langen Formular ist seit dem Schnelldialog nur noch dessen Ablage.
 // korn: { batchObj, bagIds, saved } — Körnerbeutel, die mit diesen Kulturen
-// entstanden und schon eingelagert sind. Ihre Etiketten gehen im selben Druck
+// entstanden sind, noch ohne Platz. Ihre Etiketten gehen im selben Druck
 // mit (etikettenFuerAlles).
 let _cprKorn = null;
 function cprShow(ids, saved, korn) {
@@ -31112,16 +31120,16 @@ function cprClose() {
   if (m) m.classList.remove('open');
 }
 // Der Schluss, wenn Kulturen und Körnerbrut zusammen entstehen (Mehrere,
-// Beimpfen): erst die Körnerbeutel einlagern — die Zonenwahl ist ein Tor wie
-// bei jeder Charge —, dann ein Etiketten-Fenster für alles und ein Druck.
-// Vorher kamen zwei Fenster nacheinander, jedes mit seinem eigenen Druck.
+// Beimpfen): ein Etiketten-Fenster für alles und ein Druck. Nach dem Platz
+// fragt keiner der beiden: Kulturen haben keinen, und die Körnerbeutel kommen
+// erst nach der Prüfung per Scan in ihr Fach (nbPlaceAndPrint).
 function etikettenFuerAlles(ids, saved, korn) {
   if (korn && !ids.length) return nbPlaceAndPrint(korn.batchObj, korn.bagIds);
   if (!korn) {
     if (ids.length) cprShow(ids, saved);
     return;
   }
-  openZonePickModal(korn.batchObj, korn.bagIds, () => cprShow(ids, saved, korn));
+  cprShow(ids, saved, korn);
 }
 async function printCultureLabelsInline() {
   if (!lastCreatedCultureIds.length) {
@@ -33104,8 +33112,11 @@ function processScan(raw, opts) {
         // die Reihe blieb an diesem Beutel hängen. Jetzt reicht derselbe Beutel
         // ein zweites Mal, dann wird er am Ziel eingelagert; ein einzelner
         // versehentlicher Scan bucht nichts.
+        // Ein Beutel, der noch nie einen Platz hatte, ist seit dem Druck ohne
+        // Platz der Normalfall (neue Körnerbrut nach der Prüfung): er kommt beim
+        // ersten Scan hin. Nur ein als entfernt gebuchter braucht den zweiten.
         const key = val + '>' + scan.to;
-        if (_pendingPlace !== key) {
+        if (bagLast && _pendingPlace !== key) {
           _pendingPlace = key;
           clearTimeout(_pendingPlaceTimer);
           _pendingPlaceTimer = setTimeout(() => {
@@ -33114,7 +33125,7 @@ function processScan(raw, opts) {
           _scanBeep(300, 150);
           setFb(
             'warn',
-            t(bagLast ? 'scanFb.bagRemovedPlace' : 'scanFb.bagNotPlacedPlace', {
+            t('scanFb.bagRemovedPlace', {
               bag: val,
               loc: zoneDisplayName(scan.to)
             })
