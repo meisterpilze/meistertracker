@@ -122,7 +122,7 @@ backup_data() {
             echo "  ABORTED: no snapshot of meistertracker.db could be written (see above)."
             echo "  The new version is not started without one. The server is still"
             echo "  running the previous code; fix the cause and run this again."
-            exit 1
+            abort_update
         fi
     else
         echo "  -> No meistertracker.db found, skipping backup."
@@ -184,6 +184,13 @@ check_duckdns_fallback() {
 # (which does not write to the source), runs the pending migrations there, checks
 # no table lost rows, and loads every module the server loads. A failure here
 # costs nothing — the old server is still running and still serving.
+#
+# It does have to put the tree back, though. From the reset on, the working
+# tree and node_modules are the new version, and the old process reads
+# index.html, app.js and the rest from disk per request: left there, it served
+# the refused frontend against its own old API, and the next crash or reboot
+# started the refused backend and ran the migrations the preflight had just
+# refused. scripts/deploy-chain.js does the same for the webhook deploy.
 run_preflight() {
     if [ ! -f scripts/preflight.js ]; then
         echo "  -> No preflight script in this version; skipping."
@@ -194,31 +201,79 @@ run_preflight() {
     fi
     echo ""
     echo "  ABORTED: the new version did not pass the preflight."
-    echo "  Nothing was changed. The server is still running the previous code."
-    echo "  The working tree is now at the new commit — to go back:"
-    echo "      git reset --hard stable && npm install --production"
+    echo "  The server is still running the previous code."
+    abort_update
+}
+
+# The commit that was running before this update, read before the fetch. The
+# one to go back to when the update fails, and the one a crash rolls back to.
+PREV_HEAD=""
+
+# Put the tree back on PREV_HEAD and reinstall its dependencies. Returns 1 when
+# the reset failed (the tree is not that commit), 2 when only the install did.
+put_back_previous() {
+    if [ "$IS_WORKTREE" = true ]; then return 0; fi
+    if [ -z "$PREV_HEAD" ]; then
+        echo "  The commit that was running is not known; leaving the tree as it is."
+        echo "  Recover by hand with: git reset --hard <a working commit> && npm install --production"
+        return 1
+    fi
+    echo "  -> Putting back the commit that was running: $PREV_HEAD"
+    if ! git reset --hard "$PREV_HEAD"; then
+        echo "  Putting it back failed. Recover by hand with:"
+        echo "      git reset --hard $PREV_HEAD && npm install --production"
+        return 1
+    fi
+    if ! npm install --production; then
+        echo "  The commit is back, but npm install failed. Run by hand:"
+        echo "      npm install --production"
+        return 2
+    fi
+    return 0
+}
+
+# A step before the restart failed: the old server is still running. Put the
+# tree back under it so what it serves from disk, and what the next restart
+# starts, is the code that was running. Then stop.
+abort_update() {
+    local rc=0
+    put_back_previous || rc=$?
+    if [ "$rc" -eq 0 ]; then
+        echo "  The working tree is back on that commit, so a restart starts it again."
+    else
+        echo "  WARNING: the working tree is NOT back on the running commit. Do not"
+        echo "  restart the server until it is (see above)."
+    fi
     exit 1
 }
 
-# Put production back on the last commit that was known to start, and start it.
+# Put production back on the commit that was running before this update, and
+# start it.
 #
 # The crash was already being detected; what was missing is that anything
 # happened next. Printing a log and exiting left the server down until somebody
 # read it, which for an unattended update at night means until morning.
-rollback_to_stable() {
+#
+# This used to go back to the 'stable' tag. Only this script and START.bat move
+# it, and most deploys come through the webhook, which does not, so 'stable'
+# could be weeks behind: a rollback ran old code against a database the newer
+# versions had migrated since. The commit that was running a minute ago is the
+# one known to work with this database.
+rollback_to_previous() {
     if [ "$IS_WORKTREE" = true ]; then return 0; fi
-    if ! git rev-parse --verify stable >/dev/null 2>&1; then
-        echo "  No 'stable' tag to fall back to — leaving the tree as it is."
-        echo "  Recover by hand with: git reset --hard <a working commit>"
+    if [ -n "$PREV_HEAD" ] && [ "$(git rev-parse HEAD 2>/dev/null)" = "$PREV_HEAD" ]; then
+        echo "  The commit that crashed is the one that was running before this"
+        echo "  update; there is no other version to go back to. This needs a person."
         return 1
     fi
     echo ""
-    echo "  Rolling back to the last version that started ('stable')..."
-    if ! git reset --hard stable; then
+    echo "  Rolling back to the commit that was running before this update..."
+    local rc=0
+    put_back_previous || rc=$?
+    if [ "$rc" -eq 1 ]; then
         echo "  Rollback failed. The tree is still on the new commit."
         return 1
     fi
-    npm install --production || true
     pm2 delete "$PM2_PROCESS_NAME" >/dev/null 2>&1 || true
     pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env
     pm2 save
@@ -241,18 +296,24 @@ do_update() {
         echo "[1/6] Skipping git pull (worktree mode)."
     else
         echo "[1/6] Updating code from git (reset to origin/main)..."
+        PREV_HEAD="$(git rev-parse --verify 'HEAD^{commit}' 2>/dev/null || true)"
         if ! git fetch origin; then
             echo "Error: git fetch failed."
             exit 1
         fi
+        # A reset that fails halfway (a locked file) leaves a tree that is
+        # neither version.
         if ! git reset --hard origin/main; then
             echo "Error: git reset --hard origin/main failed."
-            exit 1
+            abort_update
         fi
     fi
 
     echo "[2/6] Installing dependencies..."
-    npm install --production
+    if ! npm install --production; then
+        echo "Error: npm install failed."
+        abort_update
+    fi
 
     echo "[3/6] Backing up data..."
     backup_data
@@ -281,7 +342,7 @@ do_update() {
         echo "  ERROR: Server process crashed on startup."
         echo "  Recent error log:"
         pm2 logs "$PM2_PROCESS_NAME" --lines 15 --nostream --err 2>/dev/null || true
-        rollback_to_stable
+        rollback_to_previous || true
         exit 1
     fi
     if [ "$IS_WORKTREE" != true ] && command -v git &>/dev/null; then

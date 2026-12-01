@@ -310,17 +310,17 @@ describe('the deploy uses it, and can undo itself', () => {
     assert.match(fn, /exit 1/);
   });
 
-  it('rolls back to the last known-good commit when the new code will not start', () => {
+  it('rolls back to the commit that was running when the new code will not start', () => {
     // The crash was already detected; what was missing is that anything
     // happened afterwards. Leaving production down until somebody reads the
-    // log is not a deploy strategy.
+    // log is not a deploy strategy. test/update-server-rollback.test.js pins
+    // which commit it goes back to.
     const crash = sh.slice(sh.indexOf('ERROR: Server process crashed on startup'));
-    assert.match(crash, /rollback_to_stable/, 'a detected crash must do something, not just report');
+    assert.match(crash, /rollback_to_previous/, 'a detected crash must do something, not just report');
 
-    const fn = sh.slice(sh.indexOf('rollback_to_stable() {'), sh.indexOf('do_update() {'));
-    assert.match(fn, /git reset --hard stable/, 'restore the commit last known to have started');
+    const fn = sh.slice(sh.indexOf('rollback_to_previous() {'), sh.indexOf('do_update() {'));
+    assert.match(fn, /put_back_previous/, 'restore the commit that was running');
     assert.match(fn, /pm2 start/, 'and bring the old version back up');
-    assert.match(fn, /rev-parse --verify stable/, 'and say so plainly if there is no such commit');
-    assert.match(fn, /IS_WORKTREE/, 'a worktree must never rewrite its own tree from a prod tag');
+    assert.match(fn, /IS_WORKTREE/, 'a worktree must never rewrite its own tree');
   });
 });

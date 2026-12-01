@@ -182,9 +182,14 @@ tries the new version against **a copy of your real database**:
   deploy usually dies;
 - it arms and disarms the DuckDNS updater against the copy, without a network.
 
-If any of that fails, **nothing is changed**: the old server is still running,
-still serving, and the script tells you what broke and how to get the working
-tree back. You can also run it yourself at any time:
+If any of that fails, the old server is still running and still serving, and
+the script puts the working tree back on the commit that was running before
+the update and reinstalls its dependencies. Without that, the old server would
+serve the refused version's frontend from disk, and the next restart would
+start the refused code. The same happens when the update reset, the install or
+the snapshot fails. If putting the commit back fails as well, the script says
+so and tells you not to restart until the tree is fixed. You can also run the
+preflight yourself at any time:
 
 ```bash
 node scripts/preflight.js
@@ -204,17 +209,20 @@ a mix of two versions and says so.
 ### And if the new version still will not start
 
 The script waits for the restarted process and checks it stayed up. If it did
-not, it now rolls back to the `stable` tag — the last commit that was known to
-start — reinstalls dependencies and brings that version up again, rather than
+not, it rolls back to the commit that was running before the update,
+reinstalls dependencies and brings that version up again, rather than
 leaving the server down until somebody reads the log. A rollback across a
 migration is safe: an older build ignores columns it does not know about. One
 trace stays: history entries an older build writes have no link in the lab
 history's hash chain, and the next newer start links them and records that
 (Section 9).
 
-The `stable` tag is written by this script after every update whose restarted
-server stayed up, so it only exists once one update has succeeded.
-`bash update_server.sh start` never writes it.
+It used to go back to the `stable` tag instead. That tag is written by this
+script and by `START.bat` after an update whose restarted server stayed up, but
+not by the webhook deploy, which is how most updates arrive. So it could be
+weeks old, and a rollback to it ran old code against a database that newer
+versions had migrated since. The tag is still written as a marker of the last
+update this script saw start. `bash update_server.sh start` never writes it.
 
 ### Enable PM2 Startup on Boot
 
@@ -942,8 +950,8 @@ The script runs six steps, numbered like the `[n/6]` lines it prints:
 2. Install dependencies (`npm install --production`).
 3. Snapshot the database into `backups/` as `meistertracker_YYYYMMDD_HHMMSS.db` (Section 9).
 4. Generate a self-signed TLS certificate if `certs/server.key` or `certs/server.crt` is missing (Section 4).
-5. Check the new version against a copy of the database with `scripts/preflight.js`. If that fails, the update stops here and the old server keeps running (Section 5).
-6. Restart the server via PM2 and check that it stayed up. If it did, the commit is tagged `stable`; if it crashed, the script rolls back to `stable`, the last commit that started (Section 5).
+5. Check the new version against a copy of the database with `scripts/preflight.js`. If that fails, the update stops here, the old server keeps running, and the working tree goes back to the commit that was running (Section 5).
+6. Restart the server via PM2 and check that it stayed up. If it did, the commit is tagged `stable`; if it crashed, the script rolls back to the commit that was running before the update (Section 5).
 
 On a server that uses DuckDNS, a successful update ends with a reminder if the DuckDNS fallback timer is not running (Section 6).
 
