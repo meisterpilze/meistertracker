@@ -12914,6 +12914,15 @@ function updateCameraCalibration(db, patch) {
   db.prepare('UPDATE camera_calibration SET ' + sets.join(', ') + ' WHERE id=1').run(...vals);
 }
 
+// A camera address carries its login (rtsp://user:pass@host/…). The list goes
+// to the browser, so it leaves with the login replaced by "***"; the edit form
+// sends that back unchanged, and updateCamera then keeps the stored login.
+const RTSP_LOGIN_RE = /^([a-z][a-z0-9+.-]*:\/\/)([^@/]+)@/i;
+const RTSP_HIDDEN_RE = /^([a-z][a-z0-9+.-]*:\/\/)\*\*\*@/i;
+function redactRtspUrl(url) {
+  return String(url || '').replace(RTSP_LOGIN_RE, '$1***@');
+}
+
 function listCameras(db) {
   return db
     .prepare(
@@ -12921,12 +12930,13 @@ function listCameras(db) {
        FROM camera_cameras ORDER BY name COLLATE NOCASE`
     )
     .all()
-    .map((r) => ({ ...r, enabled: r.enabled === 1 }));
+    .map((r) => ({ ...r, rtspUrl: redactRtspUrl(r.rtspUrl), enabled: r.enabled === 1 }));
 }
 
 function insertCamera(db, { name, rtspUrl, zoneId, enabled }) {
   if (!name || !name.trim()) throw new Error('Camera name is required');
   if (!rtspUrl || !rtspUrl.trim()) throw new Error('RTSP URL is required');
+  if (RTSP_HIDDEN_RE.test(rtspUrl.trim())) throw new Error('Enter the camera login in the RTSP URL, not ***');
   if (zoneId) {
     const z = db.prepare('SELECT id FROM zones WHERE id=?').get(zoneId);
     if (!z) throw new Error('Unknown zone: ' + zoneId);
@@ -12941,7 +12951,7 @@ function insertCamera(db, { name, rtspUrl, zoneId, enabled }) {
 }
 
 function updateCamera(db, id, patch) {
-  const cam = db.prepare('SELECT id FROM camera_cameras WHERE id=?').get(id);
+  const cam = db.prepare('SELECT id, rtsp_url FROM camera_cameras WHERE id=?').get(id);
   if (!cam) throw new Error('Camera not found: ' + id);
   const sets = [];
   const vals = [];
@@ -12952,8 +12962,16 @@ function updateCamera(db, id, patch) {
   }
   if (patch.rtspUrl !== undefined) {
     if (!patch.rtspUrl || !patch.rtspUrl.trim()) throw new Error('RTSP URL is required');
+    let url = patch.rtspUrl.trim();
+    // "***" is the hidden login the list sent out: keep the stored one, with
+    // whatever host and path the form now has.
+    const hidden = RTSP_HIDDEN_RE.exec(url);
+    if (hidden) {
+      const stored = RTSP_LOGIN_RE.exec(cam.rtsp_url || '');
+      url = hidden[1] + (stored ? stored[2] + '@' : '') + url.slice(hidden[0].length);
+    }
     sets.push('rtsp_url=?');
-    vals.push(patch.rtspUrl.trim());
+    vals.push(url);
   }
   if (patch.zoneId !== undefined) {
     if (patch.zoneId) {
