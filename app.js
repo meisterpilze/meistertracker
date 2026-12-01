@@ -35196,9 +35196,12 @@ function handleCalendarDrop(type, id, newDateStr) {
     b.due = newDue.toISOString();
     const created = new Date(b.created);
     b.days = Math.max(1, Math.round((newDue - created) / MS_PER_DAY));
-    apiPatch('/api/batches/' + encodeURIComponent(id), { due: b.due, days: b.days });
+    // The push writes the stored due date, so it goes once the change is stored.
+    const saved = apiPatch('/api/batches/' + encodeURIComponent(id), { due: b.due, days: b.days });
     renderCalendar();
-    pushBatchCaldav(b);
+    saved.then((r) => {
+      if (!(r && r.error)) pushBatchCaldav(b);
+    });
   } else if (type === 'task-due') {
     const t = manualTasks.find((x) => x.created === id);
     if (!t) return;
@@ -35718,9 +35721,11 @@ function saveBatchDueFromDetail(id) {
   b.due = newDue.toISOString();
   const created = new Date(b.created);
   b.days = Math.max(1, Math.round((newDue - created) / MS_PER_DAY));
-  apiPatch('/api/batches/' + encodeURIComponent(id), { due: b.due, days: b.days });
+  const saved = apiPatch('/api/batches/' + encodeURIComponent(id), { due: b.due, days: b.days });
   renderCalendar();
-  pushBatchCaldav(b);
+  saved.then((r) => {
+    if (!(r && r.error)) pushBatchCaldav(b);
+  });
   closeEventDetail();
 }
 
@@ -36547,13 +36552,15 @@ async function loadCalDAVImports() {
 // appearing in the shared calendar with no error and no failed request to notice.
 // Declared normally it hoists, so the call sites can just call it — and ESLint can
 // now see the binding, which is how this was found.
+//
+// Only the id goes: the server writes the due date the batch has stored.
 async function pushBatchCaldav(batch) {
-  if (!caldav.enabled) return;
+  if (!caldav.enabled || !batch || !batch.batchId) return;
   try {
     await authFetch('/api/caldav/push-batch', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ batch })
+      body: JSON.stringify({ id: batch.batchId })
     });
   } catch (e) {
     console.warn('CalDAV push failed:', e.message);
