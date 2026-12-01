@@ -17,7 +17,7 @@
 // laufen. Der Browser steht nicht unter Test, die Zahlen schon.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
-const { hebe } = require('./helpers/quelle');
+const { hebe, quelle } = require('./helpers/quelle');
 
 // Benannt, damit ein Fehlschlag sagt, welche Funktion umgezogen ist, statt
 // "unexpected token".
@@ -31,6 +31,7 @@ const { hebe } = require('./helpers/quelle');
 const TEILE = [
   [/^const LOCALE_MAP = .*$/m, 'LOCALE_MAP'],
   [/^const fmtKg = .*$/m, 'fmtKg'],
+  [/^const fmtDez = [\s\S]*?\);$/m, 'fmtDez'],
   [/^function wkBagHarvested\(bagId\) \{[\s\S]*?\r?\n\}/m, 'wkBagHarvested()'],
   [/^function wkBagFlush\(bag\) \{[\s\S]*?\r?\n\}/m, 'wkBagFlush()'],
   [/^function wkfBagFlush\(bag, lastFlush\) \{[\s\S]*?\r?\n\}/m, 'wkfBagFlush()'],
@@ -78,7 +79,7 @@ function bauen({
     const WKB = Object.assign({ strainId: null, subId: '', hw: null, wb: null, rh: null, days: null }, ${JSON.stringify(wkb)});
     const t = (k, p) => (p ? k + ' ' + JSON.stringify(p) : k);
     ${TEILE_SRC}
-    return { fmtKg, wkBagHarvested, wkBagFlush, wkfBagFlush, wkfHarvestReceiptText, wkIstApple, wkOpenMixes, wkbMischung, wkbRecipe, wkmShortfalls, WKF };
+    return { fmtKg, fmtDez, wkBagHarvested, wkBagFlush, wkfBagFlush, wkfHarvestReceiptText, wkIstApple, wkOpenMixes, wkbMischung, wkbRecipe, wkmShortfalls, WKF };
   `;
   return new Function(quelle)();
 }
@@ -378,5 +379,29 @@ describe('Arbeitsgänge — Kilo in der Sprache des Benutzers', () => {
     assert.equal(DE.fmtKg(100, 0), '100');
     assert.equal(DE.fmtKg(56.5, 1), '56,5');
     assert.equal(DE.fmtKg(2, 2), '2,00');
+  });
+
+  it('ohne verlangte Stellen so viele, wie die Zahl hat', () => {
+    assert.equal(DE.fmtKg(3.8), '3,8');
+    assert.equal(EN.fmtKg(3.8), '3.8');
+    assert.equal(EN.fmtKg(5), '5');
+  });
+
+  // Der umgekehrte Fehler: ein von Hand gesetztes Komma ist in jeder Sprache
+  // Deutsch. So standen "3,8 kg" auf den Beutelgrößen der englischen
+  // Arbeitsgänge und "2,5kg" auf den Etiketten.
+  it('setzt nirgends ein Komma von Hand in eine Zahl', () => {
+    assert.doesNotMatch(quelle(), /\.replace\('\.', ','\)/);
+  });
+
+  // Was in einem Eingabefeld steht, liest parseDecimal zurück. Ein englischer
+  // Tausendertrenner ("1,234.5") käme dort als 1,2345 an, also keiner.
+  it('schreibt Zahlen für Eingabefelder ohne Tausendertrenner', () => {
+    assert.equal(DE.fmtDez(3.8), '3,8');
+    assert.equal(EN.fmtDez(3.8), '3.8');
+    assert.equal(DE.fmtDez(1234.5), '1234,5');
+    assert.equal(EN.fmtDez(1234.5), '1234.5');
+    assert.equal(EN.fmtDez(2.345, 2), '2.35');
+    assert.equal(DE.fmtDez(5), '5');
   });
 });

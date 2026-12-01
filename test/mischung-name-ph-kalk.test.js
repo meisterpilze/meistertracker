@@ -14,7 +14,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const db = require('../db.js');
-const { quelle, hebeFunktion, hebeKonstante } = require('./helpers/quelle');
+const { quelle, hebeFunktion, hebeKonstante, zahlen } = require('./helpers/quelle');
 
 const APP = quelle();
 const SERVER = quelle('server.js');
@@ -334,9 +334,12 @@ describe('Name und Verhältnis in der Auswahl', () => {
     't',
     '_sbRecipes',
     'esc',
-    ['sbZahl', 'sbRecipeRatio', 'sbRecipeTitle', 'subBlendText', 'sbRecipeLine', 'sbRecipeOptions', 'sbMixAutoName']
-      .map(hebe)
-      .join('\n') + '\nreturn { sbRecipeRatio, sbRecipeTitle, sbRecipeLine, sbRecipeOptions, sbMixAutoName };'
+    zahlen(APP) +
+      '\n' +
+      ['sbZahl', 'sbRecipeRatio', 'sbRecipeTitle', 'subBlendText', 'sbRecipeLine', 'sbRecipeOptions', 'sbMixAutoName']
+        .map(hebe)
+        .join('\n') +
+      '\nreturn { sbRecipeRatio, sbRecipeTitle, sbRecipeLine, sbRecipeOptions, sbMixAutoName };'
   )(
     (k) => namen[k] || k,
     REZEPTE,
@@ -401,7 +404,9 @@ describe('speichern in einem Tipp, mit Rückweg', () => {
       'showUndoBar',
       'toast',
       'loadSubstrateRecipes',
-      ['sbZahl', 'sbRecipeRatio', 'sbMixAutoName', 'sbSaveMixRecipe', 'sbMixSavedToast'].map(hebe).join('\n') +
+      zahlen(APP) +
+        '\n' +
+        ['sbZahl', 'sbRecipeRatio', 'sbMixAutoName', 'sbSaveMixRecipe', 'sbMixSavedToast'].map(hebe).join('\n') +
         '\nreturn { sbSaveMixRecipe, sbMixSavedToast };'
     )(
       (k, p) => k + (p ? JSON.stringify(p) : ''),
@@ -596,7 +601,9 @@ describe('die Liste der gespeicherten Mischungen', () => {
       '_sbRecipes',
       't',
       'esc',
-      ['sbZahl', 'subBlendText', 'sbRecipeLine', 'wkmDarfSichern', 'renderMixRecipes'].map(hebe).join('\n') +
+      zahlen(APP) +
+        '\n' +
+        ['sbZahl', 'subBlendText', 'sbRecipeLine', 'wkmDarfSichern', 'renderMixRecipes'].map(hebe).join('\n') +
         '\nrenderMixRecipes();'
     )(
       { getElementById: (id) => els[id] || null },

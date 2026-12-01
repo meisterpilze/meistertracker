@@ -8,7 +8,7 @@ const path = require('path');
 const fs = require('fs');
 const os = require('os');
 const db = require('../db.js');
-const { quelle, hebeFunktion: _hf } = require('./helpers/quelle');
+const { quelle, hebeFunktion: _hf, zahlen } = require('./helpers/quelle');
 
 const APP = quelle();
 const HTML = quelle('index.html');
@@ -93,6 +93,7 @@ describe('Etikett: Labor und Regal', () => {
         'f',
         `const t = (k) => ({ 'lf.label.LC': 'FK-Glas', 'lf.label.PD': 'Petri', 'lf.label.SYall': 'Spritzen', 'lf.label.KB': 'Körnerbrut' })[k];
         ${APP.match(/^const LF_BILD = .*;$/m)[0]}
+        ${zahlen(APP)}
         ${hebe('_lfLabelItem')}
         return _lfLabelItem(f);`
       )(f);
