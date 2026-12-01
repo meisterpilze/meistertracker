@@ -6904,25 +6904,61 @@ function renameBatch(db, oldId, newId, wer) {
     if (!existing) throw new Error('Batch not found: ' + oldId);
     const conflict = db.prepare('SELECT batch_id FROM batches WHERE batch_id=?').get(newId);
     if (conflict) throw new Error('A batch with ID "' + newId + '" already exists');
-    db.prepare('UPDATE bags SET bag_id=REPLACE(bag_id,?,?) WHERE batch_id=?').run(oldId, newId, oldId);
-    db.prepare('UPDATE scan_log SET bag=REPLACE(bag,?,?),batch=? WHERE batch=?').run(oldId, newId, newId, oldId);
+    // A bag id is the Charge id, a dash and a suffix. Only that prefix is
+    // rewritten, and only where it matches exactly (LIKE alone ignores case):
+    // REPLACE would also rewrite the old id where it recurs in the suffix
+    // ("1" in "1-11"), and the barcodes, which are rebuilt by prefix, would
+    // then name a bag that no longer exists.
+    const prefix = oldId + '-';
+    const cut = prefix.length;
+    const like = escapeLikePattern(oldId) + '-%';
+    const newBagId = (bagId) => newId + bagId.slice(oldId.length);
+    // Every bag of this Charge, old id to new. Tables without a batch column
+    // are renamed through this list, so a bag of "C-1-2" (id "C-1-2-1") is
+    // never taken for one of "C-1".
+    const bagIds = db
+      .prepare(`SELECT bag_id FROM bags WHERE batch_id=? AND bag_id LIKE ? ESCAPE '\\' AND substr(bag_id, 1, ?)=?`)
+      .all(oldId, like, cut, prefix)
+      .map((r) => r.bag_id);
+    // Prefix rename for a table that names the Charge in its own column.
+    const renameBagsIn = (table, bagCol, batchCol) =>
+      db
+        .prepare(
+          `UPDATE ${table} SET ${bagCol} = ? || substr(${bagCol}, ?)
+            WHERE ${batchCol}=? AND ${bagCol} LIKE ? ESCAPE '\\' AND substr(${bagCol}, 1, ?)=?`
+        )
+        .run(newId, oldId.length + 1, oldId, like, cut, prefix);
+    // Per-bag rename for a table that only has the bag id.
+    const renameBagRows = (sql) => {
+      const stmt = db.prepare(sql);
+      for (const id of bagIds) stmt.run(newBagId(id), id);
+    };
+    renameBagsIn('bags', 'bag_id', 'batch_id');
+    renameBagsIn('scan_log', 'bag', 'batch');
+    db.prepare('UPDATE scan_log SET batch=? WHERE batch=?').run(newId, oldId);
     // P-06: bag IDs were renamed in scan_log — invalidate the cache.
     invalidateBagZoneCache(db);
-    db.prepare('UPDATE harvests SET bag=REPLACE(bag,?,?),batch=? WHERE batch=?').run(oldId, newId, newId, oldId);
+    renameBagsIn('harvests', 'bag', 'batch');
+    db.prepare('UPDATE harvests SET batch=? WHERE batch=?').run(newId, oldId);
+    // Side tables without a foreign key, so nothing else would carry them
+    // over: the Blockbuch (block_comments points at block_notes, checked at
+    // COMMIT), "Noch da", the automatic book-outs, and what the Charge drew
+    // from the shelf. Left behind, the 15-minute shelf sync would credit the
+    // bags back under the old id and draw them again under the new one.
+    renameBagRows('UPDATE block_comments SET bag_id=? WHERE bag_id=?');
+    renameBagsIn('block_notes', 'bag_id', 'batch_id');
+    db.prepare('UPDATE block_notes SET batch_id=? WHERE batch_id=?').run(newId, oldId);
+    renameBagRows('UPDATE bag_still_there SET bag_id=? WHERE bag_id=?');
+    renameBagRows('UPDATE auto_bookouts SET bag_id=? WHERE bag_id=?');
+    db.prepare('UPDATE shelf_spawn_booked SET batch_id=? WHERE batch_id=?').run(newId, oldId);
+    db.prepare("UPDATE shelf_log SET ref=? WHERE kind='spawn' AND ref=?").run(newId, oldId);
     db.prepare('UPDATE inventory_log SET ref=? WHERE ref=?').run(newId, oldId);
     // I-06: contamination reports also reference batch_id and bag_id; without these
     // updates the reports would orphan and the contamination history for the batch would
     // disappear from the UI after a rename.
+    // Bag ids first, while batch_id still names the old Charge.
+    renameBagsIn('contamination_reports', 'bag_id', 'batch_id');
     db.prepare('UPDATE contamination_reports SET batch_id=? WHERE batch_id=?').run(newId, oldId);
-    // Rewrite the batch prefix of bag_id for THIS batch's bags only. Match
-    // `oldId-%` (with wildcards in oldId escaped) so a rename of "B-1" cannot
-    // touch "B-10"'s reports, and rebuild via substr so a recurring id
-    // fragment in the suffix isn't double-replaced.
-    db.prepare("UPDATE contamination_reports SET bag_id = ? || substr(bag_id, ?) WHERE bag_id LIKE ? ESCAPE '\\'").run(
-      newId,
-      oldId.length + 1,
-      escapeLikePattern(oldId) + '-%'
-    );
     db.prepare('UPDATE batches SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     db.prepare('UPDATE bags SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     // Reservierungen aus Bestellungen zeigen auch auf die Charge. Ohne diese
@@ -6930,9 +6966,7 @@ function renameBatch(db, oldId, newId, wer) {
     db.prepare('UPDATE order_allocations SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     _verknuepfungUmbenannt(db, 'batchId', oldId, newId, wer);
     // Update barcode registry: rename entity_id for bags that were renamed
-    db.prepare(
-      "UPDATE barcodes SET entity_id = ? || substr(entity_id, ?) WHERE entity_type='bag' AND entity_id LIKE ? ESCAPE '\\'"
-    ).run(newId, oldId.length + 1, escapeLikePattern(oldId) + '-%');
+    renameBagRows("UPDATE barcodes SET entity_id=? WHERE entity_type='bag' AND entity_id=?");
     incrementDataVersion(db);
     db.exec('COMMIT');
   } catch (e) {
