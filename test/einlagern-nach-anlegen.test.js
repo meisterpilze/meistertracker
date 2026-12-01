@@ -57,8 +57,10 @@ describe('Einlagern nach dem Anlegen', () => {
     // Die Reihenfolge ist der Punkt: gedruckt wird nach dem Platz, auf beiden
     // Wegen. Ein Etikett ohne Standort ist ein Etikett auf einem Beutel, den die
     // App nicht kennt.
+    // (Körnerbrut druckt davor schon, ohne Platz: siehe den Test unten.)
+    const add = f.indexOf('addBagsToLocation(');
     assert.ok(
-      f.indexOf('addBagsToLocation(') < f.indexOf('nbEtikettenNachPlatz('),
+      add > -1 && f.indexOf('nbEtikettenNachPlatz(', add) > add,
       'beim Raum ohne Frage steht der Druck vor dem Einlagern'
     );
     assert.ok(
@@ -66,6 +68,23 @@ describe('Einlagern nach dem Anlegen', () => {
       'der Etikettendialog steht vor der Zonenwahl statt in deren Rückruf'
     );
     assert.match(hebeFunktion('nbEtikettenNachPlatz', SRC), /nbpOpen\(\)/, 'ohne Etikettendialog druckt niemand');
+  });
+
+  it('Körnerbrut fragt nicht nach dem Platz und wird nicht eingelagert', () => {
+    // Sie muss erst durch die Prüfung; danach kommt sie per Scan in ihr Fach.
+    const r = new Function(`
+      const log = [];
+      const brettStartZone = () => 'SPAWN';
+      const addBagsToLocation = () => log.push('add');
+      const openZonePickModal = () => log.push('frage');
+      const nbEtikettenNachPlatz = () => log.push('etiketten');
+      const updateSD = () => {};
+      const renderBatches = () => {};
+      ${hebeFunktion('nbPlaceAndPrint', SRC)}
+      nbPlaceAndPrint({ batchId: 'G-1', batchType: 'grain' }, ['G-1-01']);
+      return log;
+    `)();
+    assert.deepEqual(r, ['etiketten']);
   });
 
   it('der geführte Ablauf schließt sein Fenster, bevor er einlagert', () => {

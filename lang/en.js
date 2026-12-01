@@ -2130,7 +2130,6 @@ window.LANG['en'] = {
   'scanFb.locNotNeeded':
     '"{loc}" is a location label, but "{action}" is running — that needs no place. To move bags, cancel first with ✕.',
   'scanFb.moveNeedsBag': '{batch} is a whole batch — to move, scan the labels of the single bags.',
-  'scanFb.bagNotPlacedPlace': '{bag} has no place in the system yet. Scan it again to put it in {loc}.',
   'scanFb.bagRemovedPlace': '{bag} is booked as removed. Still here? Scan it again to put it in {loc}.',
   'scanFb.moveLogged': '{bag}: {from} → {to} · no. {n}',
   'scanFb.placedLogged': '{bag} placed in {to} · no. {n}',

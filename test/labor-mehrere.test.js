@@ -260,7 +260,7 @@ describe('Mehrere Arten: anlegen', () => {
 });
 
 describe('Ein Etiketten-Fenster, ein Druck', () => {
-  it('mit Körnerbrut: erst einlagern, dann ein Fenster für Kulturen und Beutel', () => {
+  it('mit Körnerbrut: ein Fenster für Kulturen und Beutel, ohne nach dem Platz zu fragen', () => {
     const r = new Function(`
       const fenster = [];
       const korn = { batchObj: { batchId: 'G-1' }, bagIds: ['G-1-01', 'G-1-02'] };
@@ -274,7 +274,6 @@ describe('Ein Etiketten-Fenster, ein Druck', () => {
       return fenster;
     `)();
     assert.deepEqual(r, [
-      ['zone', 'G-1', 2],
       ['etiketten', 2, 2],
       ['etiketten', 1, 0],
       ['nur-korn', 'G-1']

@@ -2140,7 +2140,6 @@ window.LANG['de'] = {
   'scanFb.locNotNeeded':
     '„{loc}" ist ein Platz-Etikett, aber gerade läuft „{action}" — das braucht keinen Platz. Zum Umziehen erst mit ✕ abbrechen.',
   'scanFb.moveNeedsBag': '{batch} ist eine ganze Charge — zum Umziehen die Etiketten der einzelnen Beutel scannen.',
-  'scanFb.bagNotPlacedPlace': '{bag} hat im System noch keinen Platz. Nochmal scannen, dann kommt er nach {loc}.',
   'scanFb.bagRemovedPlace': '{bag} ist als entfernt gebucht. Doch noch da? Nochmal scannen, dann kommt er nach {loc}.',
   'scanFb.moveLogged': '{bag}: {from} → {to} · Nr. {n}',
   'scanFb.placedLogged': '{bag} in {to} eingelagert · Nr. {n}',

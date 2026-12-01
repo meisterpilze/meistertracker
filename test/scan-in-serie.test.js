@@ -182,14 +182,11 @@ describe('Umziehen — der Scan', () => {
     assert.match(w.letzte().msg, /^scanFb\.bagAlreadyAt .*"loc":"Zelt 1"/);
   });
 
-  it('lagert einen Beutel ohne Platz beim zweiten Scan am Ziel ein', () => {
-    // Vorher: "erst mit ADD platzieren" — einen Weg, den es am Telefon nicht
-    // gibt, und die Reihe blieb an diesem Beutel hängen.
+  it('lagert einen Beutel, der noch nie einen Platz hatte, beim ersten Scan am Ziel ein', () => {
+    // Neue Körnerbrut steht nach dem Druck nirgends und kommt erst nach der
+    // Prüfung per Scan in ihr Fach. Ein zweiter Scan je Beutel wäre dort die
+    // Regel, nicht die Ausnahme.
     const w = werkbank({ scan: umzug('TENT1'), batches: [CHARGE], scanLog: [] });
-    w.scan('LM-160926-01-03');
-    assert.equal(w.gepostet.length, 0, 'ein einzelner Scan bucht nichts');
-    assert.equal(w.letzte().type, 'warn');
-    assert.match(w.letzte().msg, /^scanFb\.bagNotPlacedPlace .*"loc":"Zelt 1"/);
     w.scan('LM-160926-01-03');
     assert.equal(w.gepostet.length, 1);
     assert.equal(w.gepostet[0].action, 'ADD');

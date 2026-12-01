@@ -1889,7 +1889,6 @@ window.LANG['pt'] = {
   'scanFb.locNotNeeded':
     '"{loc}" é uma etiqueta de local, mas "{action}" está ativo — isso não precisa de local. Para mover, cancele primeiro com ✕.',
   'scanFb.moveNeedsBag': '{batch} é um lote inteiro — para mover, escaneie as etiquetas de cada saco.',
-  'scanFb.bagNotPlacedPlace': '{bag} ainda não tem lugar no sistema. Escaneie de novo para colocá-lo em {loc}.',
   'scanFb.bagRemovedPlace':
     '{bag} está registrado como removido. Ainda está aqui? Escaneie de novo para colocá-lo em {loc}.',
   'scanFb.moveLogged': '{bag}: {from} → {to} · nº {n}',
