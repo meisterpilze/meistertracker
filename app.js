@@ -6748,7 +6748,7 @@ function buildWeekPlan() {
   }
   for (const mt of manualTasks) {
     if (!mt || mt.done || !mt.dueDate) continue;
-    const due = new Date(mt.dueDate);
+    const due = dayFromYmd(mt.dueDate);
     if (isNaN(due)) continue;
     due.setHours(0, 0, 0, 0);
     const off = Math.round((due - midnight) / 864e5);
@@ -12117,11 +12117,15 @@ async function locRemoveSelected() {
 // name dropped every one of them: the confirmation came out as bare text on the
 // page, and because the hiding rule is `.scan-toast-inline` too, removing
 // `visible` five seconds later hid nothing and it stayed there.
+//
+// The message is text, not markup: it carries a place name (toLoc) that comes
+// from the data, and through innerHTML a name with a tag in it ran as page
+// markup. esc() on the whole message, since every caller passes plain text.
 function setLocFb(msg) {
   const el = document.getElementById('scan-toast');
   el.className = 'scan-toast-inline fb-ok visible';
   el.innerHTML =
-    msg +
+    esc(msg) +
     ' <button class="fs-xs" onclick="locUndo()" style="margin-left:8px;padding:2px 10px;border:1px solid var(--c-border);border-radius:4px;background:var(--c-surface);cursor:pointer;font-weight:600;pointer-events:auto">' +
     esc(t('dash.undo')) +
     '</button>';
@@ -34095,6 +34099,13 @@ function fmtDate(y, m, d) {
 function localDateStr(d) {
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
+// A stored day (YYYY-MM-DD) as that day here. new Date('2026-12-01') reads a
+// bare date as midnight UTC, which west of Greenwich is the evening before: a
+// task due on the 1st showed and was sorted as due on the 30th. Anything that
+// is not a bare day (a full timestamp) is read as before.
+function dayFromYmd(s) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(s)) ? new Date(s + 'T00:00:00') : new Date(s);
+}
 function parseDateStr(s) {
   const p = s.split('-');
   return new Date(+p[0], +p[1] - 1, +p[2]);
@@ -35416,7 +35427,7 @@ function openEventDetail(ev) {
     if (!ce) return;
     titleEl.textContent = ce.title;
     const occDate = ev.date || ce.startDate;
-    let meta = new Date(occDate).toLocaleDateString(loc(), {
+    let meta = dayFromYmd(occDate).toLocaleDateString(loc(), {
       weekday: 'long',
       day: 'numeric',
       month: 'long',
@@ -35428,7 +35439,7 @@ function openEventDetail(ev) {
         ' ' +
         t('calEntry.until') +
         ' ' +
-        new Date(ce.endDate).toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
+        dayFromYmd(ce.endDate).toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
     const place = ce.locationId ? pickupLocations.find((l) => l.id === ce.locationId) : null;
     if (place) meta += ' · ' + place.name;
     metaEl.textContent = meta;
@@ -35496,7 +35507,7 @@ function openEventDetail(ev) {
         ' — ' +
         t('calDetail.dueLabel') +
         ': ' +
-        new Date(tk.dueDate).toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
+        dayFromYmd(tk.dueDate).toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
     if (tk.dueTime) meta += ', ' + tk.dueTime + (tk.dueEndTime ? ' — ' + tk.dueEndTime : '');
     metaEl.textContent = meta;
     const prioLabels = {
@@ -35588,7 +35599,7 @@ function openEventDetail(ev) {
     titleEl.textContent = ev.label;
     let meta = t('calDetail.external');
     if (ev.date)
-      meta += ' — ' + new Date(ev.date).toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
+      meta += ' — ' + dayFromYmd(ev.date).toLocaleDateString(loc(), { day: 'numeric', month: 'long', year: 'numeric' });
     if (ev.startTime) meta += ', ' + ev.startTime + (ev.endTime ? ' — ' + ev.endTime : '');
     metaEl.textContent = meta;
     badgesEl.innerHTML =
