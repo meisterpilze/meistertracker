@@ -4028,12 +4028,9 @@ function confirmBatchAdd() {
     scan.count++;
     entries.push(entry);
   });
-  apiPost('/api/scan-log', { entries }).then(function (r) {
-    if (r && r.ids)
-      entries.forEach((e, i) => {
-        setEntryServerId(e, r.ids[i]);
-      });
-  });
+  // The shared path: retry, rollback and a plain message on failure, and the
+  // queued mark offline. ADD has no expected zone, so no zone check.
+  postScanEntries(entries, { zoneCheck: false });
   updateSD();
   setFb('ok', `Batch ADD: ${batch.bags.length} bags → ${loc}`);
   closeBatchAdd();
@@ -12100,12 +12097,10 @@ async function locRemoveSelected() {
   });
   lastLocUndoEntries = entries;
   selectedLocBags.clear();
-  apiPost('/api/scan-log', { entries }).then(function (r) {
-    if (r && r.ids)
-      entries.forEach((e, i) => {
-        setEntryServerId(e, r.ids[i]);
-      });
-  });
+  // Same path as moving: on failure the bags go back where they were and the
+  // message says so; offline the entries are marked queued, which is what lets
+  // locUndo pull them out of the queue. REMOVE has no expected zone.
+  postScanEntries(entries, { zoneCheck: false });
   updateSD();
   renderBatches();
   renderZones();
@@ -12148,10 +12143,24 @@ function locUndo() {
   // admin-only DELETE /scan-log/last/N, which 403'd for workers (yet still
   // showed "success") and for admins deleted the globally-newest N rows —
   // possibly another user's scans. Report the real outcome.
+  //
+  // An entry without a _serverId is not a failure: its POST is in flight or
+  // waits offline in the service worker's queue, and it would reach the server
+  // after this undo. Same as every other undo: pull a queued one out of the
+  // queue, and mark one in flight so setEntryServerId deletes it the moment
+  // its id arrives.
   Promise.all(
-    toUndo.map((e) =>
-      e._serverId ? apiDelete('/api/scan-log/' + e._serverId).then((r) => !!r && !r.error) : Promise.resolve(false)
-    )
+    toUndo.map((e) => {
+      if (e._serverId) return apiDelete('/api/scan-log/' + e._serverId).then((r) => !!r && !r.error);
+      if (e._queued && dropQueuedScanEntry(e)) {
+        e._queued = false;
+        return Promise.resolve(true);
+      }
+      e._undoPending = true;
+      // Queued, but the queue cannot be reached: nothing will ever bring an id
+      // to delete by, so this one is not undone.
+      return Promise.resolve(!e._queued);
+    })
   ).then((results) => {
     if (results.length && results.every(Boolean)) {
       setFb('ok', t('scanFb.undoOk'));
@@ -14245,11 +14254,18 @@ function postScanEntries(entries, opts) {
     // scan replayed on reconnect and the "undone" entry came back on the next
     // poll. Mark it so the undo path can pull it out of the queue instead.
     if (r && r.queued) {
-      entries.forEach((e) => (e._queued = true));
+      // Undone while the POST was on its way: no id will come to delete by, so
+      // take it out of the queue now, as the undo would have done.
+      entries.forEach((e) => {
+        if (e._undoPending && dropQueuedScanEntry(e)) return;
+        e._queued = true;
+      });
       return;
     }
     if (r && r.error) {
       if (isRetry) {
+        // Undone while in flight, and now not stored either: what was wanted.
+        if (entries.every((e) => e._undoPending)) return;
         // Nicht gespeichert. Hier stand "Scan gespeichert lokal" — das stimmte
         // nie: einen Speicher dafür gibt es nur in der Warteschlange des Service
         // Workers, und die hätte mit {queued:true} geantwortet. Der Eintrag auf
@@ -14260,12 +14276,17 @@ function postScanEntries(entries, opts) {
           if (i >= 0) scanLog.splice(i, 1);
           const j = movements.lastIndexOf(e);
           if (j >= 0) movements.splice(j, 1);
+          const k = sessionEntries.lastIndexOf(e);
+          if (k >= 0) sessionEntries.splice(k, 1);
           modeRunUntally(e);
         }
         const was =
           entries.length === 1 ? entries[0].bag || entries[0].batch : t('scanFb.nBags', { n: entries.length });
         setFb('err', t('scanFb.notSaved', { what: was, reason: r.error }));
         if (typeof renderBatches === 'function') renderBatches();
+        // The location view shows the bags too; without this a removal the
+        // server refused still looked done there until the next sync.
+        if (typeof renderZones === 'function') renderZones();
         updateSD();
         return;
       }
