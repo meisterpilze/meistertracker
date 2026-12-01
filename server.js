@@ -2257,6 +2257,9 @@ const OFFSITE_MARKER_FILE = path.join(BACKUP_DIR, '.offsite-sync.json');
 // the step it stopped at (fetch, snapshot, prepare, update, install,
 // preflight, restart). See scripts/deploy-runner.js and deploy-chain.js.
 const DEPLOY_STATE_FILE = path.join(DIR, 'data', 'deploy-state.json');
+// The GitHub deliveries that already deployed, so a replay does not deploy
+// again. See webhookDeliverySeen.
+const WEBHOOK_DELIVERIES_FILE = path.join(DIR, 'data', 'webhook-deliveries.json');
 const deployRunner = require('./scripts/deploy-runner.js');
 // R-01: auto-backup rotation only touches files matching its own pattern, so
 // the pre-update snapshots (`meistertracker_YYYYMMDD_HHMMSS.db`) are never
@@ -2432,6 +2435,69 @@ function readBackupStatus() {
   } catch (e) {
     log('warn', 'Could not read backup status file', { error: e.message });
     return {};
+  }
+}
+
+// ── Replayed webhook deliveries ─────────────────────────────
+// The webhook checks GitHub's HMAC over the body, and a signed body stays valid
+// for ever: whoever captured one delivery could send it again and again, and
+// each one ran a full deploy, with a pre-update snapshot that pushes a good one
+// out of the rotation. So the X-GitHub-Delivery id of every delivery that
+// deployed is remembered, the last WEBHOOK_DELIVERIES_KEEP of them, on disk so
+// a restart (which every deploy is) does not forget them, and a repeat is
+// answered without deploying.
+//
+// ⚠️ **An id counts as seen only once its delivery got somewhere**: the deploy
+// chain started, or the deploy was queued behind another one (queued to disk,
+// so it runs), or the push was ignored because it was not to main. GitHub's
+// "Redeliver" sends the same id again, and that is how a deploy is recovered
+// whose first delivery failed, typically because the server was restarting and
+// answered 502. A delivery that stopped before its deploy started stays
+// redeliverable. While one is under way its id is held in memory only, so a
+// copy arriving meanwhile is refused as well.
+//
+// The id is a header, and GitHub's signature does not cover headers. This stops
+// a delivery sent again as it was captured, which is what a replay is.
+const WEBHOOK_DELIVERIES_KEEP = 200;
+const WEBHOOK_DELIVERY_ID_RE = /^[A-Za-z0-9-]{1,100}$/;
+let _webhookDeliveries = null; // ids, oldest first, read from disk once
+const _webhookDeliveriesUnderWay = new Set();
+
+function _webhookDeliveryList() {
+  if (_webhookDeliveries) return _webhookDeliveries;
+  _webhookDeliveries = [];
+  try {
+    const list = JSON.parse(fs.readFileSync(WEBHOOK_DELIVERIES_FILE, 'utf8'));
+    if (Array.isArray(list)) {
+      _webhookDeliveries = list.filter((id) => typeof id === 'string').slice(-WEBHOOK_DELIVERIES_KEEP);
+    }
+  } catch (e) {
+    if (e.code !== 'ENOENT') log('warn', 'Webhook delivery list unreadable, starting empty', { error: e.message });
+  }
+  return _webhookDeliveries;
+}
+
+/** The delivery id from the request headers, or null when there is none usable. */
+function webhookDeliveryId(req) {
+  const id = req.headers['x-github-delivery'];
+  return typeof id === 'string' && WEBHOOK_DELIVERY_ID_RE.test(id) ? id : null;
+}
+
+function webhookDeliverySeen(id) {
+  return _webhookDeliveriesUnderWay.has(id) || _webhookDeliveryList().includes(id);
+}
+
+function rememberWebhookDelivery(id) {
+  const list = _webhookDeliveryList();
+  if (!list.includes(id)) list.push(id);
+  if (list.length > WEBHOOK_DELIVERIES_KEEP) list.splice(0, list.length - WEBHOOK_DELIVERIES_KEEP);
+  try {
+    fs.mkdirSync(path.dirname(WEBHOOK_DELIVERIES_FILE), { recursive: true });
+    const tmp = WEBHOOK_DELIVERIES_FILE + '.tmp.' + crypto.randomBytes(4).toString('hex');
+    fs.writeFileSync(tmp, JSON.stringify(list));
+    fs.renameSync(tmp, WEBHOOK_DELIVERIES_FILE);
+  } catch (e) {
+    log('warn', 'Could not write the webhook delivery list', { error: e.message });
   }
 }
 
@@ -14131,6 +14197,14 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
           jsonErr(res, 401, 'bad signature');
           return;
         }
+        // A delivery that already deployed is not deployed again. Checked
+        // after the signature, so an unsigned request learns nothing.
+        const deliveryId = webhookDeliveryId(req);
+        if (deliveryId && webhookDeliverySeen(deliveryId)) {
+          log('warn', 'GitHub webhook: repeated delivery, not deployed', { delivery: deliveryId });
+          jsonOk(res, { ok: true, msg: 'duplicate delivery' });
+          return;
+        }
         const event = req.headers['x-github-event'];
         if (event === 'ping') {
           jsonOk(res, { ok: true, msg: 'pong' });
@@ -14148,6 +14222,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
           return;
         }
         if (body.ref !== 'refs/heads/main') {
+          if (deliveryId) rememberWebhookDelivery(deliveryId);
           jsonOk(res, { ok: true, msg: 'ignored ref: ' + body.ref });
           return;
         }
@@ -14159,11 +14234,22 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         const targetSha = /^[a-f0-9]{7,40}$/i.test(rawSha) ? rawSha.slice(0, 40) : 'unknown';
         const sender = body.sender && body.sender.login;
         log('info', 'GitHub webhook: push to main, deploying', { sender });
+        if (deliveryId) _webhookDeliveriesUnderWay.add(deliveryId);
         jsonOk(res, { ok: true, message: 'Restarting...' });
         setTimeout(() => {
-          deploys.deliver({ sha: targetSha, sender }).catch((e) => {
-            log('error', 'Deploy runner failed', { error: e.message, sha: targetSha });
-          });
+          const delivered = deploys.deliver({ sha: targetSha, sender });
+          delivered
+            .then((result) => {
+              // 'stopped' is a deploy that failed before it started: that one
+              // stays redeliverable. See webhookDeliverySeen.
+              if (deliveryId && result !== 'stopped') rememberWebhookDelivery(deliveryId);
+            })
+            .catch((e) => {
+              log('error', 'Deploy runner failed', { error: e.message, sha: targetSha });
+            })
+            .finally(() => {
+              if (deliveryId) _webhookDeliveriesUnderWay.delete(deliveryId);
+            });
         }, 500);
       } catch (err) {
         log('error', 'GitHub webhook handler crashed', { error: err.message });
