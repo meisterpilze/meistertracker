@@ -1,5 +1,5 @@
 'use strict';
-// Kein Weg, der Beutel anlegt, endet ohne Einlagern.
+// Kein Weg, der Beutel anlegt, endet ohne Etikettenfenster.
 //
 // Es konnten Chargen in der Datenbank landen, die kein einziger
 // ADD-Scan je berührt hatte, etwa eine Charge mit ein paar
@@ -13,7 +13,7 @@
 // nbPlaceAndPrint(), und dieser Test hält fest, dass alle Wege ihn nehmen.
 //
 // Gelesen wird die Quelle, nicht ein durchgespielter Klick: die Zusage lautet
-// "kein Erzeugungsweg ohne Einlagern", und das ist eine Aussage über alle Wege,
+// "kein Erzeugungsweg ohne Etiketten", und das ist eine Aussage über alle Wege,
 // nicht über einen.
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
@@ -34,57 +34,31 @@ const WEGE = [
 
 describe('Einlagern nach dem Anlegen', () => {
   for (const [name, ruft] of WEGE) {
-    it(name + '() lagert ein, bevor es fertig ist', () => {
+    it(name + '() öffnet das Etikettenfenster', () => {
       assert.match(
         hebeFunktion(name, SRC),
         new RegExp('\\b' + ruft + '\\('),
-        name + '() legt Beutel an, ohne ' + ruft + '() zu rufen — die Charge bliebe ohne Standort'
+        name + '() legt Beutel an, ohne ' + ruft + '() zu rufen — die Beutel bekämen keine Etiketten'
       );
     });
   }
 
-  it('nbPlaceAndPrint macht beides: Platz, dann Etiketten', () => {
-    // Seit es Regalbretter gibt (v122), fragt die App Blöcke und Körnerbrut
-    // nicht mehr nach dem Platz: wo Platz ist, sieht man erst vor dem Regal.
-    // Sie kommen ohne Frage in ihren Raum (brettStartZone), auf keinem Brett,
-    // und bekommen ihr Brett beim Scannen. Gibt es noch keine Bretter, fragt die
-    // App wie bisher. Ohne Platz bleibt keine Charge: einer der beiden Wege
-    // bucht immer ein ADD.
-    const f = hebeFunktion('nbPlaceAndPrint', SRC);
-    assert.match(f, /brettStartZone\(/, 'ohne den Raum für Bretter fragt die App jedes Mal');
-    assert.match(f, /addBagsToLocation\(/, 'ohne Frage gestellt wird mit einem ADD in den Raum');
-    assert.match(f, /openZonePickModal\(/, 'ohne Bretter hat die Charge sonst keinen Standort');
-    // Die Reihenfolge ist der Punkt: gedruckt wird nach dem Platz, auf beiden
-    // Wegen. Ein Etikett ohne Standort ist ein Etikett auf einem Beutel, den die
-    // App nicht kennt.
-    // (Körnerbrut druckt davor schon, ohne Platz: siehe den Test unten.)
-    const add = f.indexOf('addBagsToLocation(');
-    assert.ok(
-      add > -1 && f.indexOf('nbEtikettenNachPlatz(', add) > add,
-      'beim Raum ohne Frage steht der Druck vor dem Einlagern'
-    );
-    assert.ok(
-      f.indexOf('openZonePickModal(') < f.lastIndexOf('nbEtikettenNachPlatz('),
-      'der Etikettendialog steht vor der Zonenwahl statt in deren Rückruf'
-    );
-    assert.match(hebeFunktion('nbEtikettenNachPlatz', SRC), /nbpOpen\(\)/, 'ohne Etikettendialog druckt niemand');
-  });
-
-  it('Körnerbrut fragt nicht nach dem Platz und wird nicht eingelagert', () => {
-    // Sie muss erst durch die Prüfung; danach kommt sie per Scan in ihr Fach.
+  it('nbPlaceAndPrint druckt nur: kein Platz, keine Frage', () => {
+    // Blöcke und Körnerbrut kommen per Scan in ihr Fach, wenn sie dort stehen.
+    // Weder fragt die App beim Anlegen nach dem Platz, noch lagert sie von
+    // selbst in einen Raum ein.
     const r = new Function(`
       const log = [];
-      const brettStartZone = () => 'SPAWN';
       const addBagsToLocation = () => log.push('add');
-      const openZonePickModal = () => log.push('frage');
-      const nbEtikettenNachPlatz = () => log.push('etiketten');
-      const updateSD = () => {};
-      const renderBatches = () => {};
+      const _openZonePicker = () => log.push('frage');
+      const nbEtikettenNachPlatz = (b) => log.push('etiketten ' + b.batchId);
       ${hebeFunktion('nbPlaceAndPrint', SRC)}
+      nbPlaceAndPrint({ batchId: 'B-1', batchType: 'block' }, ['B-1-01']);
       nbPlaceAndPrint({ batchId: 'G-1', batchType: 'grain' }, ['G-1-01']);
       return log;
     `)();
-    assert.deepEqual(r, ['etiketten']);
+    assert.deepEqual(r, ['etiketten B-1', 'etiketten G-1']);
+    assert.match(hebeFunktion('nbEtikettenNachPlatz', SRC), /nbpOpen\(\)/, 'ohne Etikettendialog druckt niemand');
   });
 
   it('der geführte Ablauf schließt sein Fenster, bevor er einlagert', () => {

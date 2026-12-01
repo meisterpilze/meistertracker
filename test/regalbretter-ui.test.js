@@ -178,36 +178,6 @@ describe('Regalbretter im Browser: Plätze', () => {
   });
 });
 
-describe('Regalbretter im Browser: neue Beutel ohne Frage', () => {
-  const zone = (id, role, racks, sortOrder) => ({ id, role, racks, sortOrder });
-  const laden = (zones) =>
-    new Function(
-      'zones',
-      hebeFunktion('brettZoneMitBrettern', SRC) + hebeFunktion('brettStartZone', SRC) + '; return brettStartZone;'
-    )(zones);
-
-  it('ohne Bretter fragt die App wie bisher', () => {
-    const f = laden([zone('INC', 'incubation', [{ id: 'INC_R1', levels: 0, strainId: 1 }], 1)]);
-    assert.equal(f({ batchType: 'block', strainId: 1 }), null);
-  });
-
-  it('Blöcke kommen in den Raum mit einem Regal ihrer Art', () => {
-    const f = laden([
-      zone('INC', 'incubation', [{ id: 'INC_R1', levels: 3, strainId: 1 }], 1),
-      zone('WARM', 'incubation', [{ id: 'WARM_R1', levels: 2, strainId: 2 }], 2),
-      zone('SPAWN', 'spawn', [{ id: 'SPAWN_R1', levels: 2, strainId: 2 }], 0)
-    ]);
-    assert.equal(f({ batchType: 'block', strainId: 2 }), 'WARM');
-    assert.equal(f({ batchType: 'grain', strainId: 2 }), 'SPAWN', 'Körnerbrut zuerst in den Raum der Körnerbrut');
-    assert.equal(f({ batchType: 'block', strainId: 9 }), 'INC', 'eine Art ohne Regal: der erste Raum der Inkubation');
-  });
-
-  it('das Anlegen nimmt diesen Weg, gedruckt wird danach', () => {
-    const f = hebeFunktion('nbPlaceAndPrint', SRC);
-    assert.ok(f.indexOf('brettStartZone(') < f.indexOf('openZonePickModal('));
-  });
-});
-
 describe('Regalbretter im Browser: Fenster und Knöpfe', () => {
   it('das Brett-Etikett öffnet sein Blatt, egal welcher Vorgang steht', () => {
     assert.match(hebeFunktion('processScan', SRC), /entry\.type === 'brett'\)\s*\{[\s\S]*?brettScanned\(entry\.id\)/);
