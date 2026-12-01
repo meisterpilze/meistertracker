@@ -13,6 +13,7 @@ const ABSCHNITT = {
   helfer: [
     'jsonOk',
     'jsonErr',
+    'refuseOtherUsersQueue',
     'safeErr',
     'validateRequired',
     'validateTypes',

@@ -2791,6 +2791,8 @@ window.LANG['de'] = {
   'sw.scanQueueOverflow': 'Offline-Scan-Warteschlange voll ({max}). {dropped} älteste Einträge verworfen.',
   'sw.scanReplayRejected': 'Ein offline gespeicherter Scan wurde vom Server abgelehnt und nicht übernommen.',
   'sw.contamReplayRejected': 'Ein offline gespeicherter Kontaminationsbericht wurde vom Server abgelehnt und nicht übernommen.',
+  'sw.scanReplayHeld': '{n} offline gespeicherte Scan-Sendung(en) stammen von einem anderen Benutzer an diesem Telefon. Sie werden gesendet, sobald diese Person sich wieder anmeldet.',
+  'sw.contamReplayHeld': '{n} offline gespeicherte(r) Kontaminationsbericht(e) stammen von einem anderen Benutzer an diesem Telefon. Sie werden gesendet, sobald diese Person sich wieder anmeldet.',
   // Task delete
   // No bags to move
   'batch.noBagsToMove': 'Keine Beutel umzuziehen',
