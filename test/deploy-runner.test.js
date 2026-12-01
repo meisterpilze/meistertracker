@@ -546,3 +546,61 @@ describe('why a deploy stopped', () => {
     }
   });
 });
+
+// A webhook delivery is a deploy only when origin/main has moved past the
+// running commit. GitHub signs the body, not the delivery id header, so a
+// captured push sent again under a new id must find nothing to do, while a
+// delivery whose deploy failed (the server still behind main) still deploys.
+describe('webhook deliveries deploy only what is new', () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  const SRC_SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+
+  it('the webhook asks the runner for onlyIfNew', () => {
+    assert.match(SRC_SERVER, /deploys\.deliver\(\{ sha: targetSha, sender, onlyIfNew: true \}\)/);
+  });
+
+  it('a replay of the push that is already running deploys nothing', async () => {
+    const t = setup({ runningCommit: TARGET.slice(0, 7) });
+    try {
+      assert.equal(await t.runner.deliver({ sha: TARGET, onlyIfNew: true }), 'up to date');
+      assert.equal(t.spawned.length, 0, 'a chain was started for nothing new');
+      assert.equal(t.states.length, 0, 'the deploy state was touched');
+      assert.equal(
+        t.seq.some((s) => s.startsWith('snapshot')),
+        false,
+        'a snapshot was taken for nothing new'
+      );
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('a server behind main still deploys (the redelivery that recovers a failed deploy)', async () => {
+    const t = setup({ runningCommit: '1234567' });
+    try {
+      assert.equal(await t.runner.deliver({ sha: TARGET, onlyIfNew: true }), 'started');
+      assert.equal(t.spawned.length, 1);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('a delivery that had to wait keeps onlyIfNew', async () => {
+    const opts = { runningCommit: '1234567' };
+    const t = setup(opts);
+    try {
+      assert.equal(await t.runner.deliver({ sha: 'aaaaaaa' }), 'started');
+      assert.equal(await t.runner.deliver({ sha: TARGET, onlyIfNew: true }), 'queued');
+      // By the time it gets its turn, the server already runs origin/main.
+      opts.runningCommit = TARGET.slice(0, 7);
+      t.setState({ status: 'failed', step: 'preflight', sha: TARGET, started: NOON().toISOString() });
+      t.advance(60_000);
+      t.spawned[0].child.emit('exit', 1, null);
+      await tick();
+      await tick();
+      assert.equal(t.spawned.length, 1, 'the waiting replay ran a second chain');
+    } finally {
+      t.cleanup();
+    }
+  });
+});
