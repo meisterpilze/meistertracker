@@ -32,17 +32,28 @@ const AUTO_BACKUP_FILENAME = new RegExp('^' + _escapeRegex(BACKUP_PREFIX) + '\\d
 // where rotation runs AFTER writing today's file (the original R-01 bug).
 const MIN_FILE_AGE_MS = 60_000;
 
-// Rotate auto-backups in `dir`, keeping only files whose age is within
-// `retentionDays`. Returns { kept, deleted, skipped, error? } so the caller
-// can log the decision and tests can assert on it.
+// How many auto-backups are always kept, whatever their age. Age alone is not
+// enough: a clock that jumps further ahead than the retention window makes
+// every backup look expired at once, and a nightly backup that keeps failing
+// would otherwise watch the last good ones expire one by one.
+const AUTO_BACKUP_KEEP = 7;
+
+// Rotate auto-backups in `dir`, keeping files whose age is within
+// `retentionDays`. Returns { kept, deleted, skipped, stale?, error? } so the
+// caller can log the decision and tests can assert on it.
 //
-// Three guardrails:
+// Guardrails:
 //   1. Filter on AUTO_BACKUP_FILENAME so manual backups stay put.
 //   2. Sort by mtime (newest first) — alphabetic sort happens to work for
 //      the current ISO-date filename pattern but couples behaviour to the
 //      filename, which is fragile.
-//   3. Refuse to delete files whose mtime is < 60 seconds old.
-function rotateAutoBackups(dir, retentionDays = 30) {
+//   3. The newest `keep` files are always kept, and at least one, whatever
+//      `keep` says, as in rotatePreUpdateSnapshots.
+//   4. When even the newest backup is older than the retention window,
+//      nothing is deleted: either backups have stopped being written or the
+//      clock jumped. `stale` in the result says so, for the caller to log.
+//   5. Refuse to delete files whose mtime is < 60 seconds old.
+function rotateAutoBackups(dir, retentionDays = 30, keep = AUTO_BACKUP_KEEP) {
   const result = { kept: [], deleted: [], skipped: [] };
   let entries;
   try {
@@ -52,6 +63,7 @@ function rotateAutoBackups(dir, retentionDays = 30) {
   }
   const now = Date.now();
   const cutoffMs = retentionDays * 24 * 60 * 60 * 1000;
+  const limit = Math.max(1, Math.floor(Number(keep)) || 1);
   const candidates = [];
   for (const f of entries) {
     if (!AUTO_BACKUP_FILENAME.test(f)) continue;
@@ -66,15 +78,28 @@ function rotateAutoBackups(dir, retentionDays = 30) {
     candidates.push({ file: f, full, mtimeMs: stat.mtimeMs });
   }
   candidates.sort((a, b) => b.mtimeMs - a.mtimeMs);
-  for (const c of candidates) {
+  if (candidates.length > 0 && now - candidates[0].mtimeMs > cutoffMs) {
+    const newestDays = Math.floor((now - candidates[0].mtimeMs) / (24 * 60 * 60 * 1000));
+    result.stale =
+      'newest auto-backup ' +
+      candidates[0].file +
+      ' is ' +
+      newestDays +
+      ' days old, beyond the ' +
+      retentionDays +
+      '-day retention: backups are failing or the clock jumped; nothing deleted';
+    for (const c of candidates) result.kept.push(c.file);
+    return result;
+  }
+  candidates.forEach((c, i) => {
     const ageMs = now - c.mtimeMs;
-    if (ageMs <= cutoffMs) {
+    if (i < limit || ageMs <= cutoffMs) {
       result.kept.push(c.file);
-      continue;
+      return;
     }
     if (ageMs < MIN_FILE_AGE_MS) {
       result.skipped.push({ file: c.file, reason: 'mtime too recent (' + ageMs + 'ms ago)' });
-      continue;
+      return;
     }
     try {
       fs.unlinkSync(c.full);
@@ -82,7 +107,7 @@ function rotateAutoBackups(dir, retentionDays = 30) {
     } catch (e) {
       result.skipped.push({ file: c.file, reason: 'unlink failed: ' + e.message });
     }
-  }
+  });
   return result;
 }
 
@@ -263,6 +288,7 @@ function rotatePreUpdateSnapshots(dir, keep = PRE_UPDATE_SNAPSHOT_KEEP) {
 
 module.exports = {
   AUTO_BACKUP_FILENAME,
+  AUTO_BACKUP_KEEP,
   BACKUP_PREFIX,
   MIN_FILE_AGE_MS,
   PRE_UPDATE_LEDGER,

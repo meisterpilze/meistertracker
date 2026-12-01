@@ -80,7 +80,9 @@ describe('R-01 — auto-backup rotation', () => {
     // A non-backup file that must not be touched.
     fs.writeFileSync(path.join(dir, '.backup-status.json'), '{}');
 
-    const result = rotateAutoBackups(dir, 30);
+    // keep = 2: the minimum below is covered by its own tests; here the
+    // two newest are also the two inside the window.
+    const result = rotateAutoBackups(dir, 30, 2);
     assert.equal(result.error, undefined, 'rotation should succeed');
     assert.equal(result.deleted.length, 3, 'three auto-backups (35d, 100d, 200d) should be deleted');
     assert.deepEqual(
@@ -118,11 +120,18 @@ describe('R-01 — auto-backup rotation', () => {
       const stale = path.join(dir2, 'meisterpilze_backup_2025-01-01.db');
       fs.writeFileSync(stale, 'fake');
       ageBackdate(stale, 200);
+      // A newer one still, stamped a minute ahead (a clock that ran fast),
+      // so the newest file is inside even a 0-day window and is the one
+      // the keep-minimum holds on to.
+      const ahead = path.join(dir2, 'meisterpilze_backup_2026-05-01.db');
+      fs.writeFileSync(ahead, 'fake');
+      const aMinuteAhead = (Date.now() + 60_000) / 1000;
+      fs.utimesSync(ahead, aMinuteAhead, aMinuteAhead);
 
-      // Pretend we're running rotation with a 0-day retention so the new
-      // file would normally be a candidate. The 60s guard should still
-      // refuse to delete it.
-      const result = rotateAutoBackups(dir2, 0);
+      // Pretend we're running rotation with a 0-day retention and keep = 1
+      // so the 5-second-old file would normally be a candidate. The 60s
+      // guard should still refuse to delete it.
+      const result = rotateAutoBackups(dir2, 0, 1);
       assert.ok(fs.existsSync(today), 'fresh file deleted in spite of 60s guard');
       // The 60s-young file is reported in `skipped`, not `deleted`.
       const skippedNames = result.skipped.map((s) => s.file);
@@ -135,6 +144,68 @@ describe('R-01 — auto-backup rotation', () => {
       assert.ok(result.deleted.includes('meisterpilze_backup_2025-01-01.db'));
     } finally {
       fs.rmSync(dir2, { recursive: true, force: true });
+    }
+  });
+
+  // Writes one auto-backup per age (in days) into a fresh directory and
+  // returns it with the names, newest first.
+  function autoBackups(ages) {
+    const d = tmpDir();
+    const names = ages.map((ageDays, i) => {
+      const name = 'meisterpilze_backup_2026-01-' + String(i + 1).padStart(2, '0') + '.db';
+      const p = path.join(d, name);
+      fs.writeFileSync(p, 'fake');
+      ageBackdate(p, ageDays);
+      return name;
+    });
+    return { d, names };
+  }
+
+  it('always keeps the newest AUTO_BACKUP_KEEP backups, however old', () => {
+    const { AUTO_BACKUP_KEEP } = require('../scripts/rotate-backups.js');
+    assert.ok(AUTO_BACKUP_KEEP >= 1);
+    // One fresh backup, then a gap of failed nights, then ten old ones.
+    const ages = [1];
+    for (let i = 0; i < 10; i++) ages.push(40 + i);
+    const { d, names } = autoBackups(ages);
+    try {
+      const result = rotateAutoBackups(d, 30);
+      assert.equal(result.error, undefined);
+      assert.equal(result.stale, undefined);
+      assert.deepEqual(result.kept, names.slice(0, AUTO_BACKUP_KEEP));
+      assert.deepEqual(result.deleted.sort(), names.slice(AUTO_BACKUP_KEEP).sort());
+      for (const name of names.slice(0, AUTO_BACKUP_KEEP)) assert.ok(fs.existsSync(path.join(d, name)));
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('keeps at least one backup, whatever keep says', () => {
+    const { d, names } = autoBackups([1, 40, 50]);
+    try {
+      const result = rotateAutoBackups(d, 30, 0);
+      assert.deepEqual(result.kept, [names[0]]);
+      assert.deepEqual(result.deleted.sort(), names.slice(1).sort());
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  it('deletes nothing when even the newest backup is past the window (clock jump or failing backups)', () => {
+    // Every backup looks older than 30 days: the clock jumped ahead, or no
+    // backup has been written for a month. Either way these are the last
+    // good copies.
+    const { d, names } = autoBackups([31, 32, 33, 34, 35, 36, 37, 38, 39, 40]);
+    try {
+      const result = rotateAutoBackups(d, 30);
+      assert.equal(result.error, undefined);
+      assert.deepEqual(result.deleted, []);
+      assert.match(result.stale || '', /nothing deleted/);
+      assert.match(result.stale, new RegExp(names[0].replace(/\./g, '\\.')));
+      assert.equal(result.kept.length, names.length);
+      for (const name of names) assert.ok(fs.existsSync(path.join(d, name)), name + ' deleted');
+    } finally {
+      fs.rmSync(d, { recursive: true, force: true });
     }
   });
 

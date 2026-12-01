@@ -2629,6 +2629,7 @@ function runDailyBackup() {
     // regression.
     try {
       const rot = rotateAutoBackups(BACKUP_DIR, AUTO_BACKUP_RETENTION_DAYS);
+      if (rot.stale) log('warn', 'Auto-backup rotation held back', { reason: rot.stale });
       log('info', 'Auto-backup rotation', {
         kept: rot.kept.length,
         deleted: rot.deleted,
