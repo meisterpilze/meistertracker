@@ -314,11 +314,33 @@ REM ============================================================
 echo.
 echo [3/5] Backing up data...
 if not exist "backups" mkdir "backups"
+set "TIMESTAMP="
 for /f "tokens=*" %%T in ('powershell -NoProfile -Command "Get-Date -Format yyyyMMdd_HHmmss"') do set "TIMESTAMP=%%T"
+REM Without PowerShell the name used to be the fixed meistertracker_backup.db.
+REM backup-db.js refuses a file that exists, so from the second such run on
+REM every attempt failed and the raw copy overwrote the snapshot before it.
+REM DATE and TIME are the fallback. Their format depends on the locale, so the
+REM separators and spaces come out before the value goes into a file name.
+if not defined TIMESTAMP set "TIMESTAMP=!DATE!_!TIME!"
+set "TIMESTAMP=!TIMESTAMP:/=!"
+set "TIMESTAMP=!TIMESTAMP:\=!"
+set "TIMESTAMP=!TIMESTAMP::=!"
+set "TIMESTAMP=!TIMESTAMP:.=!"
+set "TIMESTAMP=!TIMESTAMP:,=!"
+set "TIMESTAMP=!TIMESTAMP:-=!"
+set "TIMESTAMP=!TIMESTAMP: =0!"
 if not defined TIMESTAMP set "TIMESTAMP=backup"
-if exist "meistertracker.db" (
-    set "BACKUP_FILE=backups\meistertracker_!TIMESTAMP!.db"
-    set "BACKUP_OK=0"
+REM Never write over a snapshot that is already there: a name that is taken
+REM gets a counter. The rotation (scripts\rotate-backups.js) only deletes
+REM names of the plain yyyyMMdd_HHmmss form, so these are kept, not lost.
+set "BACKUP_FILE=backups\meistertracker_!TIMESTAMP!.db"
+for /l %%N in (1,1,99) do if exist "!BACKUP_FILE!" set "BACKUP_FILE=backups\meistertracker_!TIMESTAMP!_%%N.db"
+set "BACKUP_OK=0"
+if not exist "meistertracker.db" (
+    echo  -^> No meistertracker.db found, skipping backup.
+) else if exist "!BACKUP_FILE!" (
+    echo  -^> WARNING: no free snapshot name left for !TIMESTAMP!, no snapshot taken.
+) else (
     REM node runs the server, so it is always here. The sqlite3 CLI is not:
     REM Git for Windows does not ship it, so the raw-copy branch below was not
     REM a fallback at all, it was the path that always ran. And `copy` takes
@@ -341,12 +363,25 @@ if exist "meistertracker.db" (
         )
     )
     if "!BACKUP_OK!"=="0" (
+        REM The last resort, taken while the old server is still running in WAL
+        REM mode. meistertracker.db alone is only as current as the last
+        REM checkpoint; what was committed since is in meistertracker.db-wal, so
+        REM that goes beside the copy and SQLite applies it when the copy is
+        REM opened. -shm too, though SQLite rebuilds it. The name was free a
+        REM moment ago, so what /y can replace is only a half-written file from
+        REM the attempts above. A raw copy of a live database is still not
+        REM guaranteed to be consistent, and says so.
+        if exist "meistertracker.db-wal" copy /y "meistertracker.db-wal" "!BACKUP_FILE!-wal" >nul
+        if exist "meistertracker.db-shm" copy /y "meistertracker.db-shm" "!BACKUP_FILE!-shm" >nul
         copy /y "meistertracker.db" "!BACKUP_FILE!" >nul
-        echo  -^> WARNING: raw file copy only. Anything still in meistertracker.db-wal
-        echo     is NOT in this snapshot. Check that scripts\backup-db.js is present.
+        echo.
+        echo  -^> WARNING: scripts\backup-db.js failed. This snapshot is a RAW COPY of the
+        echo     live files, taken while the server was running:
+        echo         !BACKUP_FILE!  ^(with -wal and -shm beside it^)
+        echo     It may not be consistent. Keep the three files together; do not rely
+        echo     on this one alone. Check that scripts\backup-db.js is present.
+        echo.
     )
-) else (
-    echo  -^> No meistertracker.db found, skipping backup.
 )
 REM The photos are not zipped here any more. Every start zipped all of
 REM data\photos again, onto this same disk, and no zip was ever deleted:

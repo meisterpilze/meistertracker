@@ -203,8 +203,10 @@ function writeLedger(file, ledger) {
 // Guardrails:
 //   1. Only names that match PRE_UPDATE_SNAPSHOT_FILENAME exactly, and only
 //      files. Auto-backups, .enc downloads, photo archives,
-//      `meistertracker_backup.db` (START.bat's name when it cannot read the
-//      clock) and anything renamed by hand are not candidates.
+//      START.bat's names when PowerShell cannot read the clock (DATE and TIME
+//      in the locale's format, formerly `meistertracker_backup.db`) or the
+//      name was taken (a `_<n>` suffix), and anything renamed by hand are not
+//      candidates.
 //   2. Snapshots that were there before the first run are left alone for good.
 //      They used to be kept forever, and the docs said so; nothing deletes
 //      them now without someone deciding to. A ledger that cannot be read
