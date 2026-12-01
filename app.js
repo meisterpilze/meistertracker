@@ -37748,8 +37748,16 @@ if ('serviceWorker' in navigator) {
     // Surface a toast so the user knows their MOVE didn't apply.
     if (e.data && e.data.type === 'scan-replay-rejected') {
       try {
+        // Only a 409 means "moved meanwhile". Any other refusal (a bad entry,
+        // a contamination report too large) used to show that text as well,
+        // with an empty bag name.
         if (typeof setFb === 'function') {
-          setFb('err', movedMeanwhileMsg(e.data.bag, e.data.current_zone));
+          setFb(
+            'err',
+            e.data.reason === 'zone_mismatch'
+              ? movedMeanwhileMsg(e.data.bag, e.data.current_zone)
+              : t(e.data.queue === 'contam' ? 'sw.contamReplayRejected' : 'sw.scanReplayRejected')
+          );
         }
       } catch {
         /* setFb not yet wired — drop silently */

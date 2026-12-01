@@ -146,13 +146,30 @@ const queuePendingContam = (body) => _idbAdd(STORE_CONTAM, body);
 const getPendingContams = () => _idbGetAll(STORE_CONTAM);
 const deletePendingContam = (id) => _idbDelete(STORE_CONTAM, id);
 
+// The entries of a queued scan POST minus the one a 409 named: the MOVE of that
+// bag that expected the zone the server reports as stale. Returns the whole list
+// when the 409 names nothing it can match, so the caller drops the record.
+function _withoutConflict(entries, detail) {
+  if (!detail || !detail.bag) return entries;
+  return entries.filter(
+    (x) =>
+      !(
+        x &&
+        x.bag === detail.bag &&
+        (x.action === 'MOVE' || x.action === 'MOVE_BATCH') &&
+        x.expected_current_zone === detail.expected
+      )
+  );
+}
+
 async function _replayQueue(store, getAll, del, url) {
   const pending = await getAll();
   // R-22: track whether we hit a server-side failure (5xx) so the caller
   // can apply exponential backoff. Network errors and 401s are NOT server
   // failures — they don't deserve a long cooldown.
   let serverFailure = false;
-  for (const item of pending) {
+  for (let i = 0; i < pending.length; i++) {
+    const item = pending[i];
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -170,18 +187,40 @@ async function _replayQueue(store, getAll, del, url) {
         // Conflict (I-12): server rejected the entry because state
         // changed since it was queued (e.g. an admin moved the bag to a
         // different zone via the web UI before this offline scan replayed).
-        // Retrying can't help — drop the entry and surface the rejection so
+        // Retrying that one can't help — drop it and surface the rejection so
         // the user can reconcile manually.
+        //
+        // One record is a whole POST, often many scans moved together, and the
+        // server refuses all of it for one stale entry before writing anything.
+        // So only the entry the server named goes; the rest of the record is
+        // kept and sent again at once. Dropping the record lost every other
+        // move in it.
         let detail = null;
         try {
           detail = await resp.json();
         } catch {
           /* ignore body parse errors */
         }
-        await del(item.id);
+        const list = (item.body && item.body.entries) || [];
+        const keep = _withoutConflict(list, detail);
+        if (keep.length > 0 && keep.length < list.length) {
+          item.body = Object.assign({}, item.body, { entries: keep });
+          await _idbPut(store, item);
+          i--; // the same record again, without the stale entry
+        } else {
+          await del(item.id);
+        }
+        const bag = detail ? detail.bag : null;
+        const currentZone = detail ? detail.current_zone : null;
         self.clients.matchAll().then((clients) => {
           for (const c of clients) {
-            c.postMessage({ type: 'scan-replay-rejected', reason: 'zone_mismatch', detail });
+            c.postMessage({
+              type: 'scan-replay-rejected',
+              reason: 'zone_mismatch',
+              bag,
+              current_zone: currentZone,
+              detail
+            });
           }
         });
       } else if (resp.status >= 500) {
@@ -212,7 +251,12 @@ async function _replayQueue(store, getAll, del, url) {
         await del(item.id);
         self.clients.matchAll().then((clients) => {
           for (const c of clients) {
-            c.postMessage({ type: 'scan-replay-rejected', reason: 'rejected_' + resp.status, detail });
+            c.postMessage({
+              type: 'scan-replay-rejected',
+              reason: 'rejected_' + resp.status,
+              queue: store === STORE_CONTAM ? 'contam' : 'scan',
+              detail
+            });
           }
         });
       }
