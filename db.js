@@ -7470,6 +7470,11 @@ function resetOperationalData(db, opts, wer) {
       wipe('scan_log');
       wipe('bags');
       wipe('batches');
+      // What each grain Charge drew from the shelf. It has no key on batches on
+      // purpose, so the 15-minute sync can return the bags of a deleted Charge.
+      // After a reset those bags are not coming back: left in place, the sync
+      // would put every bag ever drawn back on the shelf.
+      wipe('shelf_spawn_booked');
       // The mixes go with the bags: what is left of a mix is a physical thing
       // on a shelf, and a clean slate means that shelf was emptied too.
       wipe('substrate_batches');
@@ -7517,12 +7522,19 @@ function resetOperationalData(db, opts, wer) {
       // carried over from deleted batches is exactly the drift this is meant to
       // clear out.
       wipe('inventory_log');
-      const info = db
-        .prepare(
-          'UPDATE inventory SET stock_hardwood=0, stock_wheatbran=0, stock_gypsum=0, stock_grain=0, stock_coir=0 WHERE id=1'
-        )
-        .run();
-      if (info.changes) counts.inventory = info.changes;
+      // Every material column, read from the table, so one added later is not
+      // left holding a figure the cleared ledger no longer explains.
+      const stockCols = db
+        .prepare('PRAGMA table_info(inventory)')
+        .all()
+        .map((c) => c.name)
+        .filter((n) => /^stock_[a-z0-9_]+$/.test(n));
+      if (stockCols.length) {
+        const info = db
+          .prepare('UPDATE inventory SET ' + stockCols.map((n) => n + '=0').join(', ') + ' WHERE id=1')
+          .run();
+        if (info.changes) counts.inventory = info.changes;
+      }
     }
     invalidateBagZoneCache(db);
     incrementDataVersion(db);
