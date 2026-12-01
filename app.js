@@ -530,6 +530,18 @@ function _apiCall(method, path, body) {
   _mutEpoch++;
   setSyncStatus('busy', 'Saving...');
   const opts = { method, headers: {} };
+  // The two POSTs the service worker queues offline carry who made them. A
+  // queue replayed later under someone else's login (shared phone) is then
+  // refused by the server and kept for its owner (refuseOtherUsersQueue).
+  if (
+    body &&
+    method === 'POST' &&
+    currentUser &&
+    currentUser.userId != null &&
+    (path === '/api/scan-log' || path === '/api/contamination-reports')
+  ) {
+    body = Object.assign({}, body, { queuedBy: currentUser.userId });
+  }
   if (body) {
     opts.headers['Content-Type'] = 'application/json';
     opts.body = JSON.stringify(body);
@@ -597,6 +609,12 @@ async function loadCurrentUser() {
   try {
     const r = await authFetch('/api/auth/me');
     currentUser = await r.json();
+    // Der Service Worker sendet aus der Offline-Warteschlange nur, was dieser
+    // Benutzer gescannt hat; was ein anderer am selben Telefon gescannt hat,
+    // wartet auf dessen Anmeldung.
+    if (navigator.serviceWorker && navigator.serviceWorker.controller && currentUser) {
+      navigator.serviceWorker.controller.postMessage({ type: 'session-user', userId: currentUser.userId });
+    }
     // Die Kachel-Reihenfolge hängt am Benutzer; vorher galt die ohne Namen.
     syncWkTileOrderUp();
     applyWkTileOrder();
@@ -37758,6 +37776,16 @@ if ('serviceWorker' in navigator) {
               ? movedMeanwhileMsg(e.data.bag, e.data.current_zone)
               : t(e.data.queue === 'contam' ? 'sw.contamReplayRejected' : 'sw.scanReplayRejected')
           );
+        }
+      } catch {
+        /* setFb not yet wired — drop silently */
+      }
+    }
+    // Offline entries another user made on this phone: kept, sent when they log in.
+    if (e.data && e.data.type === 'replay-held') {
+      try {
+        if (typeof setFb === 'function') {
+          setFb('warn', t(e.data.queue === 'contam' ? 'sw.contamReplayHeld' : 'sw.scanReplayHeld', { n: e.data.n }));
         }
       } catch {
         /* setFb not yet wired — drop silently */

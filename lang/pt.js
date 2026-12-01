@@ -2784,6 +2784,8 @@ window.LANG['pt'] = {
   'sw.scanQueueOverflow': 'Fila de scans offline cheia ({max}). Descartadas {dropped} entradas mais antigas.',
   'sw.scanReplayRejected': 'Um scan guardado offline foi recusado pelo servidor e não foi registado.',
   'sw.contamReplayRejected': 'Um relatório de contaminação guardado offline foi recusado pelo servidor e não foi registado.',
+  'sw.scanReplayHeld': '{n} envio(s) de scans guardados offline pertencem a outro utilizador neste telemóvel. São enviados quando esse utilizador voltar a entrar.',
+  'sw.contamReplayHeld': '{n} relatório(s) de contaminação guardados offline pertencem a outro utilizador neste telemóvel. São enviados quando esse utilizador voltar a entrar.',
   // Task delete
   // No bags to move
   'batch.noBagsToMove': 'Sem sacos para mover',

@@ -884,6 +884,22 @@ function jsonErr(res, code, msg) {
   res.end(JSON.stringify({ error: msg }));
 }
 /**
+ * A scan or report queued offline is replayed by the service worker under
+ * whoever is logged in when the phone reconnects. On a shared phone that is
+ * not always the person who scanned. The page stamps `queuedBy` with its user;
+ * a POST stamped for someone else is refused (409 other_user) and stays queued
+ * until that person logs in again. Unstamped posts (older pages) pass.
+ * Returns true when it answered.
+ */
+function refuseOtherUsersQueue(res, data, sessionUserId) {
+  const by = data ? data.queuedBy : undefined;
+  if (by === undefined || by === null) return false;
+  if (by === sessionUserId) return false;
+  res.writeHead(409, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify({ error: 'other_user' }));
+  return true;
+}
+/**
  * A whole number inside a range, with a fallback for anything unusable.
  *
  * Clamping rather than rejecting: these are interval and window settings from a
@@ -9743,6 +9759,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         return;
       }
       try {
+        if (refuseOtherUsersQueue(res, data, userId)) return;
         const entries = data.entries || [];
         const ve = validateScanEntries(entries);
         if (ve) {
@@ -9932,6 +9949,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         jsonErr(res, 400, e.message);
         return;
       }
+      if (refuseOtherUsersQueue(res, data, req.authUser ? req.authUser.user_id : null)) return;
       // Der Typ ist freiwillig. Am Regal sieht man, dass ein Beutel hin ist,
       // nicht immer, woran; wer ihn nicht wählt, meldet unter "Unbekannt /
       // Sonstiges" — die Spalte bleibt NOT NULL, und die Liste zeigt das so.

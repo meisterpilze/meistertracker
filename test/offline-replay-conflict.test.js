@@ -57,6 +57,8 @@ function harness(records, staleBag) {
     notifyClients: () => {},
     _idbPut: async (_s, rec) => store.set(rec.id, JSON.parse(JSON.stringify(rec))),
     _withoutConflict: withoutConflict,
+    _tellHeld: () => {},
+    _sessionUserId: null,
     STORE_CONTAM: 'pending-contam-reports'
   });
   const run = () =>

@@ -162,14 +162,41 @@ function _withoutConflict(entries, detail) {
   );
 }
 
+// The user the page last said is logged in (message 'session-user'); null until
+// it says. A restarted worker forgets it, and the server check still holds.
+let _sessionUserId = null;
+
+// Tell the page how many records wait for another user, once per change: a
+// replay runs after every asset fetch, and the same notice each second is noise.
+const _heldShown = {};
+function _tellHeld(store, n) {
+  if (_heldShown[store] === n) return;
+  _heldShown[store] = n;
+  if (!n) return;
+  self.clients.matchAll().then((clients) => {
+    for (const c of clients) {
+      c.postMessage({ type: 'replay-held', queue: store === STORE_CONTAM ? 'contam' : 'scan', n });
+    }
+  });
+}
+
 async function _replayQueue(store, getAll, del, url) {
   const pending = await getAll();
   // R-22: track whether we hit a server-side failure (5xx) so the caller
   // can apply exponential backoff. Network errors and 401s are NOT server
   // failures — they don't deserve a long cooldown.
   let serverFailure = false;
+  // Records another user queued on this phone: kept for when they log in again.
+  let held = 0;
   for (let i = 0; i < pending.length; i++) {
     const item = pending[i];
+    // Skip them without asking when the page has said who is logged in; the
+    // server refuses them anyway (409 other_user), this only saves the trip.
+    const by = item.body ? item.body.queuedBy : undefined;
+    if (by !== undefined && by !== null && _sessionUserId !== null && by !== _sessionUserId) {
+      held++;
+      continue;
+    }
     try {
       const resp = await fetch(url, {
         method: 'POST',
@@ -200,6 +227,12 @@ async function _replayQueue(store, getAll, del, url) {
           detail = await resp.json();
         } catch {
           /* ignore body parse errors */
+        }
+        if (detail && detail.error === 'other_user') {
+          // Queued by someone else on this phone: not this login's to send,
+          // and not to be thrown away either.
+          held++;
+          continue;
         }
         const list = (item.body && item.body.entries) || [];
         const keep = _withoutConflict(list, detail);
@@ -264,6 +297,7 @@ async function _replayQueue(store, getAll, del, url) {
       break; // Still offline — stop replay (no backoff; network errors retry naturally)
     }
   }
+  _tellHeld(store, held);
   notifyClients();
   if (serverFailure) {
     throw new Error('replay-server-failure');
@@ -368,6 +402,12 @@ self.addEventListener('message', (e) => {
   }
   if (e.data && e.data.type === 'get-pending-count') {
     notifyClients();
+  }
+  // Who the page is logged in as. A new login replays what that person queued
+  // and leaves what someone else queued (see _replayQueue).
+  if (e.data && e.data.type === 'session-user') {
+    _sessionUserId = e.data.userId == null ? null : e.data.userId;
+    scheduleReplay();
   }
   // Undo of a scan that is still sitting in the offline queue. The page cannot
   // DELETE it server-side — the server has never seen it — so the only way to
