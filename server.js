@@ -1105,6 +1105,32 @@ const OAUTH_MAX_CLIENT_NAME = 128;
 const OAUTH_MAX_REDIRECT_URIS = 5;
 const OAUTH_MAX_URI_LENGTH = 512;
 
+// Where the consent page says access goes, and whether the app is new.
+//
+// POST /oauth/register is open to anyone and takes any client_name, so the name
+// on the consent page proves nothing: "Meistertracker iPhone" with a redirect
+// to a stranger's server reads exactly like the real thing. What the person
+// clicking Allow actually hands access to is the redirect URI's host, so that
+// is what the page shows, together with a warning while the registration is
+// less than a day old. A loopback redirect stays on the reader's own computer
+// and is said so. Returns the strings unescaped; the page escapes them.
+const OAUTH_NEW_CLIENT_MS = 24 * 60 * 60 * 1000;
+function oauthConsentTarget(redirectUri, created, now) {
+  let host = '';
+  let local = false;
+  try {
+    const u = new URL(redirectUri);
+    host = u.host;
+    local = ['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname);
+  } catch {
+    /* not a URL: shown as it is */
+  }
+  const registered = Date.parse(created || '');
+  const isNew =
+    !Number.isFinite(registered) || (now === undefined ? Date.now() : now) - registered < OAUTH_NEW_CLIENT_MS;
+  return { host: host || String(redirectUri || ''), local, isNew };
+}
+
 const USERNAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
 // S-22: there was a minimum (8) and no maximum anywhere, so MAX_BODY_SIZE was
 // the only bound on what reached scrypt — five megabytes of it. Set where the
@@ -7276,6 +7302,7 @@ code{background:#f1f5f9;border-radius:4px;padding:1px 5px;font-size:13px;font-fa
 
         const esc = (s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
         const clientName = client.clientName || clientId;
+        const ziel = oauthConsentTarget(redirectUri, client.created);
         // Getting an authenticated person as far as this screen is what makes a
         // registration real, so it counts as use. Marked here and not only when
         // a code or a token is issued, because the gap between the two is where
@@ -7300,6 +7327,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
 .client{font-weight:600;color:#1e293b}
 .perms{background:#f0fdf4;border:1px solid #bbf7d0;border-radius:8px;padding:12px 16px;margin-bottom:24px;font-size:13px;color:#166534}
 .perms li{margin:4px 0;list-style:disc inside}
+.dest{border:1px solid #e2e8f0;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#475569;text-align:center}
+.dest-host{display:block;font-size:17px;font-weight:700;color:#1e293b;margin:4px 0;word-break:break-all;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.new{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:12px 16px;margin-bottom:16px;font-size:13px;color:#92400e}
 .btns{display:flex;gap:12px}
 .btn{flex:1;padding:12px;border:none;border-radius:8px;font-size:14px;font-weight:600;cursor:pointer;font-family:inherit;transition:background .15s}
 .btn-allow{background:#16a34a;color:#fff}.btn-allow:hover{background:#15803d}
@@ -7309,6 +7339,11 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   <div class="logo"><svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><circle cx="12" cy="8" r="5"/><path d="M12 13v5M8 21h8M9 3c0 0-2-2-2-3M15 3c0 0 2-2 2-3"/></svg></div>
   <h1>Authorize Access</h1>
   <p class="sub"><span class="client">${esc(clientName)}</span> wants to access<br>Meistertracker</p>
+  <div class="dest">If you allow this, access goes to
+    <span class="dest-host">${esc(ziel.host)}</span>
+    ${ziel.local ? 'That is an app on this computer.' : 'Allow only if you know this address. The name above is chosen by whoever registered the app and proves nothing.'}
+  </div>
+  ${ziel.isNew ? '<div class="new"><strong>New app:</strong> registered in the last 24 hours. If you did not just connect it yourself, choose Deny.</div>' : ''}
   <ul class="perms">
     <li>Read batches, tasks, calendar, inventory</li>
     <li>Create and update batches, tasks, events</li>
