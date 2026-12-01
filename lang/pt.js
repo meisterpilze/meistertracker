@@ -3144,6 +3144,7 @@ window.LANG['pt'] = {
   'shelf.log.cancel': '+{n} cancelada {ref} → {stock}',
   'shelf.log.spawn': '−{n} inoculado {ref} → {stock}',
   'shelf.log.spawnBack': '+{n} devolvido, lote {ref} apagado → {stock}',
+  'shelf.log.floor': '+{n} nunca registados, prateleira a 0 → {stock}',
   'shelf.spawnTitle': 'Retirar ao inocular',
   'shelf.spawnHelp': 'Um novo lote de spawn de grão neste tamanho de saco tira os sacos desta prateleira.',
   'shelf.spawnNone': 'Nenhum',

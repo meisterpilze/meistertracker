@@ -1653,6 +1653,10 @@ function checkShelf() {
     // was an diesen Wegen vorbei geaendert wurde. Meist null.
     const spawnMoves = db.syncShelfSpawn(database);
     if (spawnMoves) log('info', 'Shelf stock booked from grain spawn', { moves: spawnMoves });
+    // Gepackt oder beimpft mit Beuteln, die nie eingebucht waren: das Fach
+    // steht dann bei 0, nicht darunter (db.floorShelfStock).
+    const floorMoves = db.floorShelfStock(database);
+    if (floorMoves) log('info', 'Shelf stock lifted to an empty slot', { moves: floorMoves });
     const low = db.shelfLowAlerts(database);
     if (low.length) {
       const users = db.listUsers(database);
@@ -1672,7 +1676,7 @@ function checkShelf() {
     }
     // Nur wenn sich etwas bewegt hat, damit offene Seiten die neue Zahl holen.
     // Der nächste Lauf bucht nichts mehr, also kein Kreis.
-    if (moves || spawnMoves || low.length) broadcastSSE();
+    if (moves || spawnMoves || floorMoves || low.length) broadcastSSE();
   } catch (e) {
     log('warn', 'Shelf check failed', { error: e.message });
   }
