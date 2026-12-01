@@ -8010,21 +8010,58 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         jsonErr(res, 404, 'User not found');
         return;
       }
-      if (!db.verifyPassword(user.hash, user.salt, data.currentPassword)) {
-        jsonErr(res, 401, 'Current password is incorrect');
+      // ⚠️ The current password is guessed here as well as at the login, by
+      // anyone holding a stolen session, so it goes through the login's
+      // throttles: the per-source lock, the per-account wait, and this
+      // address's hashing budget. A wrong one counts as a failed login for the
+      // same account and address, and a right one clears them, as there.
+      const userKey = String(user.username || session.username).toLowerCase();
+      const throttleKey = userKey + '@' + clientIP;
+      if (!checkLoginAllowed(throttleKey)) {
+        res.writeHead(429, {
+          'Content-Type': 'application/json',
+          'Retry-After': String(Math.max(1, Math.ceil(loginLockRemainingMs(throttleKey) / 1000)))
+        });
+        res.end(JSON.stringify({ error: loginLockMessage(throttleKey) }));
         return;
       }
-      const { salt, hash } = db.hashPassword(data.newPassword);
-      db.updateUserPassword(database, user.id, hash, salt);
-      // S-11: kill every credential that speaks for this user, not just the
-      // browser sessions — an OAuth refresh token outlives a password change by
-      // 30 days otherwise, and /mcp honours it with the user's live role. Then
-      // issue a fresh session so the person who just changed it stays logged in.
-      db.revokeUserCredentials(database, user.id);
-      clearCaldavAuthCache();
-      const newToken = db.createSession(database, user.id);
-      setSessionCookie(res, newToken);
-      jsonOk(res);
+      if (!takeLoginKdfToken(clientIP)) {
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '2' });
+        res.end(JSON.stringify({ error: 'Too many attempts. Try again shortly.' }));
+        return;
+      }
+      const accepted = afterLoginDelay(userKey, () => {
+        try {
+          if (!db.verifyPassword(user.hash, user.salt, data.currentPassword)) {
+            recordLoginFailure(throttleKey);
+            recordLoginFailurePerUser(userKey);
+            jsonErr(res, 401, 'Current password is incorrect');
+            return;
+          }
+          clearLoginAttempts(throttleKey);
+          clearLoginAttemptsPerUser(userKey);
+          refundLoginKdfToken(clientIP);
+          const { salt, hash } = db.hashPassword(data.newPassword);
+          db.updateUserPassword(database, user.id, hash, salt);
+          // S-11: kill every credential that speaks for this user, not just the
+          // browser sessions — an OAuth refresh token outlives a password change by
+          // 30 days otherwise, and /mcp honours it with the user's live role. Then
+          // issue a fresh session so the person who just changed it stays logged in.
+          db.revokeUserCredentials(database, user.id);
+          clearCaldavAuthCache();
+          const newToken = db.createSession(database, user.id);
+          setSessionCookie(res, newToken);
+          jsonOk(res);
+        } catch (err) {
+          safeErr(res, err);
+        }
+      });
+      if (!accepted) {
+        // Nothing was hashed, so the reservation goes back.
+        refundLoginKdfToken(clientIP);
+        res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '2' });
+        res.end(JSON.stringify({ error: 'Too many attempts. Try again shortly.' }));
+      }
     });
     return;
   }
