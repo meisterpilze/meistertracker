@@ -2713,6 +2713,8 @@ window.LANG['de'] = {
   'batch.fillQty': 'Bitte eine Anzahl gr\u00f6\u00dfer 0 eingeben',
   'batch.saveFailed': 'Charge konnte nicht gespeichert werden: ',
   'note.prefix': 'Notiz \u2014 ',
+  'note.saveFailed': 'Notiz nicht gespeichert: der Server ist nicht erreichbar. Der Text steht noch da. Prüfe das WLAN und tippe noch einmal auf Speichern.',
+  'tasks.toggleFailed': 'Aufgabe nicht geändert: der Server ist nicht erreichbar. Prüfe das WLAN und tippe noch einmal.',
   // Sync relative time
   'time.justNow': 'gerade eben',
   'time.secsAgo': 'vor {n}s',
