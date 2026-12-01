@@ -11483,26 +11483,6 @@ function rackEditWire() {
   });
 }
 
-// Neue Blöcke und Körnerbrut: in welchen Raum sie ohne Frage kommen. Der Raum,
-// der ein Regal ihrer Art hat (Körnerbrut zuerst in der Körnerbrut, Blöcke in
-// der Inkubation), sonst der erste Raum dieser Art. null, solange noch kein Regal
-// Bretter hat: dann fragt die App wie bisher.
-function brettStartZone(batch) {
-  if (!zones.some(brettZoneMitBrettern)) return null;
-  const rollen = batch && batch.batchType === 'grain' ? ['spawn', 'incubation'] : ['incubation', 'spawn'];
-  const sid = batch ? batch.strainId : null;
-  for (const role of rollen) {
-    const z = zones.find((x) => x.role === role && x.racks.some((r) => sid && r.strainId === sid));
-    if (z) return z.id;
-  }
-  for (const role of rollen) {
-    const z = zones
-      .filter((x) => x.role === role)
-      .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))[0];
-    if (z) return z.id;
-  }
-  return null;
-}
 // ─── LOCATION BAG INTERACTIONS ──────────────────────────────
 const selectedLocBags = new Map(); // bagId → {batchId, loc}
 function getZoneBags(zone) {
@@ -13019,49 +12999,24 @@ async function createBatch() {
   document.getElementById('nb-mat-preview').style.display = 'none';
   nbPreview();
   updateTodoBadge();
-  // Show zone picker — required before print
   nbPlaceAndPrint(batchObj, bags);
 }
 
-// Der Schluss jedes Weges, der Beutel anlegt: erst einlagern, dann Etiketten.
+// Der Schluss jedes Weges, der Beutel anlegt: das Etikettenfenster. Alle Wege
+// (createBatch, der geführte Ablauf, Körnerbrut) kommen hier vorbei.
 //
-// Das stand als Rumpf am Ende von createBatch, und der geführte Ablauf kam gar
-// nicht hier vorbei — er zieht über createBatchFromSubstrate und endete mit
-// seiner Quittung. So konnten Chargen entstehen, die kein einziger ADD-Scan
-// je berührt hat: für getStatus sind sie EMPTY, das Dashboard zeigt sie nicht,
-// jeder Umzug überspringt sie, und Etiketten hat auch niemand gedruckt. Die
-// Zonenwahl ist ein Tor, kein Angebot — deshalb liegt sie jetzt an einer
-// Stelle, die alle Wege durchlaufen, statt an einer, die einer davon umgeht.
+// Nach dem Platz fragt die App nicht mehr, und sie lagert auch nichts von
+// selbst ein, weder Blöcke noch Körnerbrut. Neue Beutel stehen nirgends, bis
+// jemand ihr Fach scannt und dann die Beutel (processScan lagert einen Beutel
+// ohne Platz beim ersten Scan ein). Bis dahin zeigt sie das Dashboard nicht,
+// und sie zählen nicht zum Bestand eines Raums.
 //
 // Der Aufrufer muss vorher sein eigenes Fenster schließen. m-move-batch und
 // m-batch-print stehen in index.html VOR m-work-flow und teilen sich dessen
 // z-index, also läge beides hinter dem Ablauffenster — derselbe Fehler wie in
 // #592.
 function nbPlaceAndPrint(batchObj, bags) {
-  // Körnerbrut wird gar nicht eingelagert, auch nicht in einen Raum: sie muss
-  // erst durch die Prüfung. Wer sie danach ins Fach stellt, scannt ihr Fach und
-  // dann die Beutel (processScan lagert einen Beutel ohne Platz beim ersten Scan
-  // ein). Bis dahin steht sie nirgends, gedruckt wird sofort.
-  if (batchObj && batchObj.batchType === 'grain') {
-    nbEtikettenNachPlatz(batchObj, bags);
-    return;
-  }
-  // Blöcke und Körnerbrut fragt die App nicht mehr nach dem Platz, sobald es
-  // Regale mit Brettern gibt: wo Platz ist, sieht man erst davor. Sie kommen in
-  // ihren Raum, auf keinem Brett, bis jemand ihr Brett scannt und Dazu tippt.
-  // Gedruckt wird wie immer gleich danach.
-  const raum = brettStartZone(batchObj);
-  if (raum) {
-    addBagsToLocation(batchObj, bags, raum, function () {
-      updateSD();
-      renderBatches();
-    });
-    nbEtikettenNachPlatz(batchObj, bags);
-    return;
-  }
-  openZonePickModal(batchObj, bags, function () {
-    nbEtikettenNachPlatz(batchObj, bags);
-  });
+  nbEtikettenNachPlatz(batchObj, bags);
 }
 // Der zweite Teil: das Etikettenfenster für die neuen Beutel.
 function nbEtikettenNachPlatz(batchObj, bags) {
@@ -14477,28 +14432,6 @@ function addBagsToLocation(batch, bagIds, dest, cb) {
   // ADD never triggers a zone_mismatch (from=null), so no 409 handling here.
   postScanEntries(entries, { zoneCheck: false });
   if (cb) cb(entries.length);
-}
-
-// Zone picker modal — shown after batch creation, user must pick a destination.
-// onDone() is called after a zone is picked so the caller can show print panel.
-// After batch creation: pick where the new bags go. Delegates to the shared
-// zone picker so placement uses the exact same flat zone/rack list as moving,
-// with placement (ADD) history as the shortcut row (new batches nearly always
-// go to Inkubation). Replaces the old bespoke zone-buttons + rack-dropdown UI;
-// the m-zone-pick modal is now unused.
-function openZonePickModal(batch, bags, onDone) {
-  _openZonePicker(
-    t('batch.whereGoInfo', { id: batch.batchId, n: bags.length }),
-    function (dest) {
-      addBagsToLocation(batch, bags, dest, function (added) {
-        setFb('ok', batch.batchId + ': ' + added + ' Bags \u2192 ' + zoneDisplayName(dest), { noModal: true });
-        updateSD();
-        renderBatches();
-      });
-      if (onDone) onDone();
-    },
-    { recentOpts: { actions: ['ADD'], lastKey: null }, mandatory: true }
-  );
 }
 
 // True while the zone picker is up as a mandatory placement gate — the cancel
@@ -31122,7 +31055,7 @@ function cprClose() {
 // Der Schluss, wenn Kulturen und Körnerbrut zusammen entstehen (Mehrere,
 // Beimpfen): ein Etiketten-Fenster für alles und ein Druck. Nach dem Platz
 // fragt keiner der beiden: Kulturen haben keinen, und die Körnerbeutel kommen
-// erst nach der Prüfung per Scan in ihr Fach (nbPlaceAndPrint).
+// erst per Scan in ihr Fach (nbPlaceAndPrint).
 function etikettenFuerAlles(ids, saved, korn) {
   if (korn && !ids.length) return nbPlaceAndPrint(korn.batchObj, korn.bagIds);
   if (!korn) {

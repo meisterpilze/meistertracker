@@ -264,7 +264,6 @@ describe('Ein Etiketten-Fenster, ein Druck', () => {
     const r = new Function(`
       const fenster = [];
       const korn = { batchObj: { batchId: 'G-1' }, bagIds: ['G-1-01', 'G-1-02'] };
-      const openZonePickModal = (b, bags, fertig) => { fenster.push(['zone', b.batchId, bags.length]); fertig(); };
       const nbPlaceAndPrint = (b) => fenster.push(['nur-korn', b.batchId]);
       const cprShow = (ids, saved, k) => fenster.push(['etiketten', ids.length, k ? k.bagIds.length : 0]);
       ${hebe('etikettenFuerAlles')}
