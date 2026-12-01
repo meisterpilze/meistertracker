@@ -3127,6 +3127,7 @@ window.LANG['en'] = {
   'shelf.log.cancel': '+{n} cancelled {ref} → {stock}',
   'shelf.log.spawn': '−{n} inoculated {ref} → {stock}',
   'shelf.log.spawnBack': '+{n} back, batch {ref} deleted → {stock}',
+  'shelf.log.floor': '+{n} never booked in, slot set to 0 → {stock}',
   'shelf.spawnTitle': 'Take when inoculating',
   'shelf.spawnHelp': 'A new grain spawn batch in this bag size takes its bags from this shelf.',
   'shelf.spawnNone': 'None',

@@ -251,6 +251,32 @@ describe('Regal und Bestellungen', () => {
     assert.equal(db.moveShelfStock(d, a.id, { count: 2 }, null).item.stock, -2);
   });
 
+  // Gepackt mit Beuteln, die nie eingebucht waren: das Fach steht bei 0, nicht
+  // darunter, und frei sagt nur, was die offenen Bestellungen noch brauchen.
+  it('lässt das Fach nie unter 0 fallen, frei zeigt nur, was offene Bestellungen fehlt', () => {
+    const a = db.createShelfItem(d, 'Testbeutel Boden');
+    db.setShelfSku(d, a.id, 'TEST-BODEN', 1);
+    const gepackt = bestellung([{ channelSku: 'TEST-BODEN', qty: 8 }]);
+    bestellung([{ channelSku: 'TEST-BODEN', qty: 3 }]);
+    db.syncShelfOrders(d);
+    let x = db.getShelfItem(d, a.id);
+    assert.deepEqual([x.stock, x.held], [-11, 11], 'leeres Fach, 11 verkauft: im Regal 0');
+    db.setOrderMark(d, gepackt, 'packed', true, 'erika');
+    x = db.getShelfItem(d, a.id);
+    assert.deepEqual([x.stock, x.held], [-3, 3], 'gepackt ohne Einbuchen: im Regal 0, nicht -8');
+    const e = db.listShelfLog(d, a.id, 1)[0];
+    assert.deepEqual([e.kind, e.delta, e.running], ['floor', 8, -3]);
+    assert.equal(db.floorShelfStock(d), 0, 'ein zweiter Lauf tut nichts');
+    assert.equal(db.moveShelfStock(d, a.id, { delta: 2 }, null).item.stock, -1, 'Add geht auch auf ein Minus');
+    assert.equal(db.moveShelfStock(d, a.id, { count: 2 }, null).item.stock, -1, '2 gezählt, 3 verkauft');
+    // Schon vorher darunter (vor dieser Regel): das nächste Add hebt erst an.
+    d.prepare('UPDATE shelf_items SET stock=-20 WHERE id=?').run(a.id);
+    assert.equal(db.moveShelfStock(d, a.id, { delta: 1 }, null).item.stock, -2);
+    d.prepare('UPDATE shelf_items SET stock=-20 WHERE id=?').run(a.id);
+    assert.equal(db.floorShelfStock(d), 1);
+    assert.equal(db.getShelfItem(d, a.id).stock, -3);
+  });
+
   it('hält nichts für stornierte, Reklamationen und Bestellungen außerhalb der Packliste', () => {
     const a = db.createShelfItem(d, 'Testbeutel Halten');
     db.setShelfSku(d, a.id, 'TEST-HALTEN', 1);

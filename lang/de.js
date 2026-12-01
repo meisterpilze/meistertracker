@@ -3150,6 +3150,7 @@ window.LANG['de'] = {
   'shelf.log.cancel': '+{n} storniert {ref} → {stock}',
   'shelf.log.spawn': '−{n} beimpft {ref} → {stock}',
   'shelf.log.spawnBack': '+{n} zurück, Charge {ref} gelöscht → {stock}',
+  'shelf.log.floor': '+{n} nie eingebucht, Fach auf 0 → {stock}',
   'shelf.spawnTitle': 'Beim Beimpfen abziehen',
   'shelf.spawnHelp': 'Eine neue Charge Körnerbrut in dieser Beutelgröße nimmt ihre Beutel aus diesem Fach.',
   'shelf.spawnNone': 'Keine',

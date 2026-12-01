@@ -3973,6 +3973,38 @@ function _shelfEtikett(v) {
   return t;
 }
 
+// Im Regal (frei + held) steht nie weniger als 0 Beutel: ein Fach kann nicht
+// leerer als leer sein. Darunter faellt es, wenn eine Bestellung gepackt oder
+// Koernerbrut beimpft wurde mit Beuteln, die nie eingebucht waren (gemacht,
+// aber kein Add, kein Zaehlen). Die waren also da; das holt sie nach, so dass
+// das Fach bei 0 steht und frei nur noch sagt, was offenen Bestellungen fehlt.
+// Ohne eigene Transaktion: laeuft auch innerhalb einer fremden. itemId engt
+// auf einen Artikel ein. Gibt die Zahl der Korrekturen zurueck.
+function floorShelfStock(db, itemId) {
+  const one = itemId == null ? null : Number(itemId);
+  const rows = db.prepare('SELECT id, stock FROM shelf_items WHERE stock < 0 AND (? IS NULL OR id = ?)').all(one, one);
+  if (!rows.length) return 0;
+  const heldMap = _shelfHeld(db, one);
+  const now = new Date().toISOString();
+  let moves = 0;
+  for (const r of rows) {
+    const held = (heldMap.get(r.id) || []).reduce((s, o) => s + o.qty, 0);
+    if (r.stock + held >= 0) continue;
+    const running = -held;
+    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, r.id);
+    db.prepare("INSERT INTO shelf_log(time, item_id, kind, delta, running, held) VALUES(?,?,'floor',?,?,?)").run(
+      now,
+      r.id,
+      running - r.stock,
+      running,
+      held
+    );
+    moves++;
+  }
+  if (moves) incrementDataVersion(db);
+  return moves;
+}
+
 function listShelfItems(db) {
   const held = _shelfHeld(db);
   return db
@@ -4077,6 +4109,8 @@ function updateShelfItem(db, id, patch) {
 // Raus darf nicht mehr nehmen, als frei ist: dann stimmt die Zahl schon nicht,
 // und das soll gezaehlt werden statt stumm auf 0 zu fallen.
 function moveShelfStock(db, id, change, userId) {
+  // Erst auf "im Regal 0" heben, sonst verschwindet ein Add im alten Loch.
+  floorShelfStock(db, id);
   const cur = db.prepare('SELECT * FROM shelf_items WHERE id=?').get(Number(id));
   if (!cur) throw new Error('Den Artikel gibt es nicht mehr. Lade die Seite neu.');
   if (!cur.active) throw new Error('„' + cur.name + '“ ist aus der Regal-Liste genommen. Erst wieder aufnehmen.');
@@ -4094,7 +4128,8 @@ function moveShelfStock(db, id, change, userId) {
     const d = Number(change && change.delta);
     if (!Number.isInteger(d) || d === 0 || Math.abs(d) > SHELF_STEP_MAX)
       throw new Error('Wie viele? Eine ganze Zahl größer als 0.');
-    if (cur.stock + d < 0)
+    // Nur Raus: ein Add auf ein Minus (offene Bestellungen) muss immer gehen.
+    if (d < 0 && cur.stock + d < 0)
       throw new Error(
         'Frei sind nur ' +
           Math.max(0, cur.stock) +
@@ -15794,6 +15829,9 @@ function setOrderMark(db, orderId, kind, on, user) {
       kind
     );
   }
+  // Gepackt: die Beutel sind aus dem Fach. Waren sie nie eingebucht, faellt das
+  // Fach sonst unter 0.
+  if (kind === 'packed' && on) floorShelfStock(db);
   incrementDataVersion(db);
   return true;
 }
@@ -18110,6 +18148,7 @@ module.exports = {
   setShelfSku,
   syncShelfOrders,
   syncShelfSpawn,
+  floorShelfStock,
   shelfLowAlerts,
   ETIKETT_BILDER,
   labFachText,
