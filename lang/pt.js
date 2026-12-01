@@ -2706,6 +2706,8 @@ window.LANG['pt'] = {
   'batch.fillQty': 'Introduza uma quantidade maior que 0',
   'batch.saveFailed': 'N\u00e3o foi poss\u00edvel guardar o lote: ',
   'note.prefix': 'Nota \u2014 ',
+  'note.saveFailed': 'Nota não guardada: o servidor não está acessível. O texto continua aqui. Verifique o Wi-Fi e toque novamente em Guardar.',
+  'tasks.toggleFailed': 'Tarefa não alterada: o servidor não está acessível. Verifique o Wi-Fi e toque novamente.',
   // Sync relative time
   'time.justNow': 'agora mesmo',
   'time.secsAgo': 'h\u00e1 {n}s',

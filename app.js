@@ -3947,14 +3947,37 @@ function closeNote() {
   document.getElementById('m-note').classList.remove('open');
   noteId = null;
 }
+// The note is taken as saved only once the server has it. apiPatch does not
+// throw, it answers { error } (offline, server gone, refused), and a note that
+// was closed on a failed save looked stored until the next sync brought the old
+// text back: what was typed was gone. So the window stays open with the text
+// in it until the answer is in, and on a failure it stays (or comes back) open
+// with the text and says so. b.notes keeps what the server has until then.
+let _noteSaving = false;
 function saveNote() {
-  const b = batches.find((x) => x.batchId === noteId);
-  if (b) {
-    b.notes = document.getElementById('m-note-text').value.trim();
-    apiPatch('/api/batches/' + encodeURIComponent(noteId), { notes: b.notes });
+  const id = noteId;
+  const b = batches.find((x) => x.batchId === id);
+  if (!b) return closeNote();
+  if (_noteSaving) return;
+  const text = document.getElementById('m-note-text').value.trim();
+  _noteSaving = true;
+  return apiPatch('/api/batches/' + encodeURIComponent(id), { notes: text }).then((r) => {
+    _noteSaving = false;
+    if (r && r.error) {
+      // Closed meanwhile, or opened on another bag: bring this one back with
+      // the typed text, so it can be sent again rather than typed again.
+      if (noteId !== id) {
+        openNote(id);
+        document.getElementById('m-note-text').value = text;
+      }
+      fieldError('m-note-text', t('note.saveFailed'));
+      return r;
+    }
+    b.notes = text;
     renderBatches();
-  }
-  closeNote();
+    if (noteId === id) closeNote();
+    return r;
+  });
 }
 document.getElementById('m-note').addEventListener('click', (e) => {
   if (e.target.id === 'm-note') closeNote();
@@ -15970,15 +15993,29 @@ function buildAutoTasks() {
   return tasks;
 }
 function toggleTask(id) {
-  const t = manualTasks.find((x) => x.id === id);
-  if (!t) return;
-  t.done = !t.done;
-  t.caldavSynced = null;
+  const task = manualTasks.find((x) => x.id === id);
+  if (!task) return;
+  const was = { done: task.done, caldavSynced: task.caldavSynced };
+  task.done = !task.done;
+  task.caldavSynced = null;
   // The push writes the stored row, so it goes once the change is stored.
-  const saved = apiPatch('/api/tasks/' + id, { done: t.done, caldavSynced: null });
+  const saved = apiPatch('/api/tasks/' + id, { done: task.done, caldavSynced: null });
   renderCalendar();
   updateTodoBadge();
-  if (caldav.enabled && t.caldavUid) saved.then(() => pushTaskCaldav(t));
+  return saved.then((r) => {
+    if (r && r.error) {
+      // apiPatch does not throw. A tick the server did not take is taken back
+      // here, or the box shows done until the next sync quietly unticks it.
+      task.done = was.done;
+      task.caldavSynced = was.caldavSynced;
+      renderCalendar();
+      updateTodoBadge();
+      toast(t('tasks.toggleFailed'), 'err');
+      return r;
+    }
+    if (caldav.enabled && task.caldavUid) pushTaskCaldav(task);
+    return r;
+  });
 }
 function updateTodoBadge() {
   const n = manualTasks.filter((t) => !t.done).length;

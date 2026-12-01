@@ -2690,6 +2690,8 @@ window.LANG['en'] = {
   'batch.fillQty': 'Please fill in quantity greater than 0',
   'batch.saveFailed': 'Batch could not be saved: ',
   'note.prefix': 'Note \u2014 ',
+  'note.saveFailed': 'Note not saved: the server cannot be reached. Your text is still here. Check the Wi-Fi and tap Save again.',
+  'tasks.toggleFailed': 'Task not changed: the server cannot be reached. Check the Wi-Fi and tap again.',
   // Sync relative time
   'time.justNow': 'just now',
   'time.secsAgo': '{n}s ago',
