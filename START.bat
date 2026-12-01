@@ -17,6 +17,8 @@ if not "%~1"=="--relaunched" (
     echo.
     echo [1/5] Updating code from git...
     set "IS_WORKTREE=0"
+    set "PREV_HEAD="
+    set "UPDATE_BROKEN="
     where git >nul 2>&1
     if !errorlevel! equ 0 (
         set "GIT_DIR_VAL="
@@ -50,11 +52,28 @@ if not "%~1"=="--relaunched" (
             echo   -^> PM2 name: !PM2_PROCESS_NAME!
             echo   -^> Production on port 3000 will NOT be touched.
         ) else if exist ".git" (
+            REM The commit running before this update. Phase 2 puts it back
+            REM when the new one fails the preflight, and so does a reset that
+            REM fails halfway: git reset --hard can stop with some files
+            REM rewritten and others not ^(a locked file^), and a tree like that
+            REM is neither version. Phase 2 inherits PREV_HEAD through cmd /c.
+            REM No `call :label` in here: the reset may just have rewritten
+            REM this very file, and cmd looks a label up in the file on disk.
+            REM This whole block was read before it started, so it is safe.
+            set "PREV_HEAD="
+            for /f "tokens=*" %%H in ('git rev-parse HEAD 2^>nul') do set "PREV_HEAD=%%H"
             git fetch origin >nul 2>&1
             if !errorlevel! equ 0 (
                 git reset --hard origin/main <nul 2>&1
                 if !errorlevel! neq 0 (
-                    echo  WARNING: git reset had errors ^(locked files?^). Continuing with local code.
+                    echo  WARNING: git reset had errors ^(locked files?^).
+                    if defined PREV_HEAD (
+                        echo  -^> Putting back the commit that was running: !PREV_HEAD!
+                        git reset --hard !PREV_HEAD! <nul 2>&1
+                        if !errorlevel! neq 0 set "UPDATE_BROKEN=1"
+                    ) else (
+                        set "UPDATE_BROKEN=1"
+                    )
                 )
             ) else (
                 echo  WARNING: git fetch failed. Continuing with local code.
@@ -66,12 +85,24 @@ if not "%~1"=="--relaunched" (
     ) else (
         echo  WARNING: Git not found, skipping code update.
     )
-    REM Now copy the (possibly updated) START.bat to temp and run from there
-    set "TMPBAT=%TEMP%\meisterpilze_start_%RANDOM%.bat"
-    copy /y "%~f0" "!TMPBAT!" >nul
-    cmd /c ""!TMPBAT!" --relaunched "%~dp0""
-    set "RC=!errorlevel!"
-    del "!TMPBAT!" >nul 2>&1
+    REM A failed update that could not be put back either leaves a tree that
+    REM is neither version. Starting that would run code nobody wrote.
+    if "!UPDATE_BROKEN!"=="1" (
+        echo.
+        echo  ERROR: the update stopped halfway and the previous commit could not
+        echo  be put back. The files are a mix of two versions; not starting them.
+        echo  Close whatever holds files in this folder ^(an editor, a second
+        echo  window^) and run START.bat again, or by hand:
+        echo      git reset --hard origin/main
+        set "RC=1"
+    ) else (
+        REM Now copy the (possibly updated) START.bat to temp and run from there
+        set "TMPBAT=%TEMP%\meisterpilze_start_%RANDOM%.bat"
+        copy /y "%~f0" "!TMPBAT!" >nul
+        cmd /c ""!TMPBAT!" --relaunched "%~dp0""
+        set "RC=!errorlevel!"
+        del "!TMPBAT!" >nul 2>&1
+    )
     if !RC! neq 0 ( pause )
     exit /b !RC!
 )
@@ -323,6 +354,57 @@ REM the same pictures piling up until the disk is full. The server keeps a
 REM second copy under backups\photos as hard links, which cost no space, and
 REM the USB stick backup copies each photo once. An update does not touch
 REM photo files anyway; what it changes is the database, saved above.
+
+REM ---- Preflight: the new version against a copy of the real data ----
+REM
+REM The webhook deploy (scripts\deploy-chain.js) and update_server.sh both run
+REM scripts\preflight.js before they start new code; this script did not. A
+REM commit the webhook's preflight had refused, and rolled back, was then
+REM pulled and started here at the next reboot, migrations and all.
+REM
+REM So when Phase 1 moved the tree to a new commit, run the same check the
+REM webhook runs, against the snapshot just taken. If it fails, put back the
+REM commit that was running before the update ^(PREV_HEAD, from Phase 1^),
+REM reinstall its dependencies and start that instead. When the commit did not
+REM change there is nothing to go back to, and this is the code that already
+REM ran; like the webhook, the check is for an update.
+REM
+REM Flags and goto rather than exit /b inside nested blocks: see the note on
+REM `exit /b` above.
+set "PREFLIGHT_RC=0"
+set "HEAD_NOW="
+if defined PREV_HEAD for /f "tokens=*" %%H in ('git rev-parse HEAD 2^>nul') do set "HEAD_NOW=%%H"
+set "PREFLIGHT_DB=meistertracker.db"
+if "!BACKUP_OK!"=="1" set "PREFLIGHT_DB=!BACKUP_FILE!"
+if not defined PREV_HEAD goto :preflight_done
+if "!HEAD_NOW!"=="!PREV_HEAD!" goto :preflight_done
+if not exist "scripts\preflight.js" goto :preflight_done
+if not exist "meistertracker.db" goto :preflight_done
+echo  -^> Checking the new version against your data ^(preflight^)...
+node "scripts\preflight.js" --quiet --db "!PREFLIGHT_DB!"
+set "PREFLIGHT_RC=!errorlevel!"
+if "!PREFLIGHT_RC!"=="0" (
+    echo  -^> Preflight passed.
+    goto :preflight_done
+)
+echo.
+echo  WARNING: the new version did not pass the preflight ^(exit !PREFLIGHT_RC!^).
+echo  -^> Rolling back to the commit that was running: !PREV_HEAD!
+git reset --hard !PREV_HEAD! <nul
+if !errorlevel! neq 0 (
+    echo  ERROR: rollback failed; the files may be a mix of two versions.
+    echo  Not starting them. Close whatever holds files in this folder and run
+    echo  START.bat again, or by hand: git reset --hard !PREV_HEAD!
+    exit /b 1
+)
+call npm install --omit=dev
+if !errorlevel! neq 0 (
+    echo  ERROR: npm install failed after the rollback.
+    exit /b 1
+)
+echo  -^> Rolled back. Starting the previous version; the refused commit is
+echo     still on origin/main and is tried again at the next start.
+:preflight_done
 
 REM ============================================================
 REM  Step 4: Ensure TLS certificates

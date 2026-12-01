@@ -193,6 +193,14 @@ node scripts/preflight.js
 The GitHub webhook auto-deploy runs the same preflight, against the snapshot
 of the database it takes first. See Section 9.
 
+On Windows, `START.bat` (which also runs at every boot) runs it too, against
+the snapshot it has just taken, whenever its update moved the checkout to a
+new commit. If the preflight fails, it resets back to the commit that was
+checked out before the update, reinstalls dependencies and starts that one.
+The same happens when `git reset --hard origin/main` itself fails halfway (a
+locked file); if even the reset back fails, it does not start a tree that is
+a mix of two versions and says so.
+
 ### And if the new version still will not start
 
 The script waits for the restarted process and checks it stayed up. If it did
