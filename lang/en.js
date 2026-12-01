@@ -2692,6 +2692,7 @@ window.LANG['en'] = {
   'note.prefix': 'Note \u2014 ',
   'note.saveFailed': 'Note not saved: the server cannot be reached. Your text is still here. Check the Wi-Fi and tap Save again.',
   'tasks.toggleFailed': 'Task not changed: the server cannot be reached. Check the Wi-Fi and tap again.',
+  'calendar.moveFailed': 'Not moved: the server did not save the change. Check the Wi-Fi and drag again.',
   // Sync relative time
   'time.justNow': 'just now',
   'time.secsAgo': '{n}s ago',
