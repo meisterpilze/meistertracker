@@ -204,6 +204,22 @@ describe('Etikett scannen', () => {
     assert.equal(board.glsParcelNumber('99000000001'), null, 'nur ein GLS-Tracking-Code wird umgerechnet');
   });
 
+  it('findet ein Auslandspaket aus dem GLS-Portal über den Tracking-Code im quadratischen Code', () => {
+    // Das Portal-Etikett hat keinen Strichcode; sein großer Code trägt den
+    // Tracking-Code, Billbee die Paketnummer. Beide erfunden.
+    const track = (41200000004 + 2721109907456).toString(36).toUpperCase();
+    assert.equal(board.glsTrackCode('41200000004'), track);
+    const id = bestellung({ labels: ['41200000004'] });
+    const portalCode = 'ADE 410DE00X0000000000000x00xxxI' + track + 'CCxx        0XXX000000000  00000000000000000000';
+    const r = db.scanShippingLabel(d, portalCode, null);
+    assert.equal(r.via, 'label');
+    assert.deepEqual(
+      r.orders.map((o) => [o.id, o.packed]),
+      [[id, true]]
+    );
+    assert.equal(board.glsTrackCode('Z8ZT0000'), null, 'nur eine Paketnummer wird umgerechnet');
+  });
+
   it('hält den Scan nicht fest: in der Datenbank steht nur die Paketnummer', () => {
     bestellung({ name: 'Erika Spurlos', labels: ['99000000061'] });
     db.scanShippingLabel(d, grossCode('99000000061'), null);

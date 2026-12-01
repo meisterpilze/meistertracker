@@ -491,6 +491,18 @@ function glsParcelNumber(id) {
   return n >= 1e10 && n < 1e11 ? String(n) : null;
 }
 
+// The other way round. A label bought in the GLS private portal (abroad) has no
+// striped barcode, only two square codes, and the one that is not the address
+// carries the tracking code, never the parcel number. Billbee holds the parcel
+// number for those orders, since that is what the portal prints in plain text.
+/** The GLS tracking code behind an 11-digit parcel number, or null. */
+function glsTrackCode(id) {
+  const s = String(id || '').trim();
+  if (!/^\d{11}$/.test(s)) return null;
+  const code = (Number(s) + GLS_TRACK_OFFSET).toString(36).toUpperCase();
+  return glsParcelNumber(code) === s ? code : null;
+}
+
 /** An order the board still counts: not cancelled, dropped or a refund. */
 function isLiveOrder(o) {
   return o.status !== 'cancelled' && !DROPPED_STATES.includes(Number((o.raw || {}).State)) && !isRefundRecord(o.items);
@@ -526,9 +538,11 @@ function matchLabelScan(code, orders) {
     const byOrder = new Map();
     for (const o of live) {
       for (const id of labelIds(o)) {
-        // The number Billbee reports, and for GLS also the parcel number the
-        // barcode carries. Either one found counts as that label.
-        const hit = [id, glsParcelNumber(id)].some((alias) => {
+        // The number Billbee reports, and for GLS its other form: the parcel
+        // number a tracking code stands for (the barcode carries it), or the
+        // tracking code a parcel number stands for (the square code of a portal
+        // label carries it). Any one found counts as that label.
+        const hit = [id, glsParcelNumber(id), glsTrackCode(id)].some((alias) => {
           const c = _labelClean(alias);
           return c.length >= LABEL_MIN_LEN && (scan.includes(c) || c.includes(scan));
         });
@@ -568,6 +582,7 @@ module.exports = {
   DROPPED_STATES,
   isLiveOrder,
   glsParcelNumber,
+  glsTrackCode,
   labelIds,
   matchLabelScan,
   MADE_TO_ORDER,
