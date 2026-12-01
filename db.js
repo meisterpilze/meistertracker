@@ -6617,8 +6617,13 @@ function deleteSubstrateBatch(db, subId, userId) {
     // figure. applyInventoryDeltaNoTxn clamps a deduction to available stock, so
     // a mix made while short took less than it asked for, and reversing the ask
     // would invent the difference.
+    // Net of earlier 'mix-delete' rows: a deleted mix's id is handed out again
+    // (_freeSubId only looks at substrate_batches), and summing 'mix' alone
+    // credited the old mix's deductions a second time.
     const taken = db
-      .prepare("SELECT mat, -SUM(delta_kg) AS kg FROM inventory_log WHERE ref=? AND type='mix' GROUP BY mat")
+      .prepare(
+        "SELECT mat, -SUM(delta_kg) AS kg FROM inventory_log WHERE ref=? AND type IN ('mix','mix-delete') GROUP BY mat"
+      )
       .all(subId);
     for (const t of taken) {
       if (t.kg > 0) applyInventoryDeltaNoTxn(db, t.mat, t.kg, 'mix-delete', subId, userId || null);
@@ -6749,8 +6754,12 @@ function insertBatch(db, b, deltas, userId) {
     // likewise: a 50/50 hardwood and soy hull Charge is 50 + 0 + 0 + 50.
     const cm0 = sub0.corn || 0;
     const sh0 = sub0.soyhull || 0;
-    const summe = hw0 + wb0 + cm0 + sh0;
-    if ((hw0 || wb0 || cm0 || sh0) && Math.abs(summe - 100) > 0.01) {
+    // Coir (CVG) is part of the same dry blend; the form counts it too. Left
+    // out here, a 50/50 coir and hardwood block passed the form and was then
+    // refused as "50%".
+    const co0 = sub0.coir || 0;
+    const summe = hw0 + wb0 + cm0 + sh0 + co0;
+    if ((hw0 || wb0 || cm0 || sh0 || co0) && Math.abs(summe - 100) > 0.01) {
       throw new Error('Substrate composition must total 100% (got ' + summe.toFixed(1) + '%)');
     }
   }
@@ -6971,8 +6980,14 @@ function addBagsToBatch(db, batchId, newBags, newQty, bagKg, userId) {
     let weight = bagKg;
     if (weight == null) weight = batch.bag_kg || 3;
 
+    // Only bags that really went in cost anything. A repeated request (double
+    // tap, retry after a timeout) or a bag id another Charge already holds is
+    // ignored by the insert, and used to be charged to the stock regardless.
     const ins = db.prepare('INSERT OR IGNORE INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
-    for (const id of newBags) ins.run(id, batchId, weight);
+    const inserted = [];
+    for (const id of newBags) {
+      if (ins.run(id, batchId, weight).changes > 0) inserted.push(id);
+    }
     if (newQty != null) db.prepare('UPDATE batches SET qty=? WHERE batch_id=?').run(newQty, batchId);
 
     // I-23: compute and apply inventory deltas for the *added* bags only.
@@ -6980,8 +6995,10 @@ function addBagsToBatch(db, batchId, newBags, newQty, bagKg, userId) {
     // what insertBatch would have charged for those bags originally. Negative
     // deltas are clamped against current stock by applyInventoryDeltaNoTxn —
     // the same lenient behaviour insertBatch already has when stock is short.
-    const addedWetKg = weight * newBags.length;
-    if (batch.substrate_batch_id) {
+    const addedWetKg = weight * inserted.length;
+    if (!(addedWetKg > 0)) {
+      // Nothing new went in: no substrate, no stock.
+    } else if (batch.substrate_batch_id) {
       // The substrate for these bags was bought when the mix was made. What
       // they cost now is more of that mix — and nothing off the shelf: the
       // grain in their spawn was booked when the grain spawn was set up
@@ -7063,10 +7080,14 @@ function deleteBatchById(db, batchId, userId) {
       const takenByMat = {};
       for (const r of db
         .prepare(
-          "SELECT mat, SUM(delta_kg) AS total FROM inventory_log WHERE ref = ? AND type IN ('batch','batch-grow','spawn') GROUP BY mat"
+          "SELECT mat, SUM(delta_kg) AS total FROM inventory_log WHERE ref = ? AND type IN ('batch','batch-grow','spawn','batch-delete') GROUP BY mat"
         )
         .all(batchId))
-        takenByMat[r.mat] = Math.abs(r.total || 0);
+        // Net of earlier 'batch-delete' rows: a Charge id comes back after a
+        // delete (genBatchId counts up from the highest one left), and the old
+        // Charge's deductions, already returned once, must not raise the cap
+        // for the new one.
+        takenByMat[r.mat] = Math.max(0, -(r.total || 0));
       for (const d of deltas) {
         const col = 'stock_' + d.mat;
         const credit = Math.min(d.deltaKg, takenByMat[d.mat] || 0);
