@@ -2768,6 +2768,8 @@ window.LANG['en'] = {
   'sw.scanQueueOverflow': 'Offline scan queue full ({max}). Dropped {dropped} oldest entries.',
   'sw.scanReplayRejected': 'A scan saved offline was refused by the server and not recorded.',
   'sw.contamReplayRejected': 'A contamination report saved offline was refused by the server and not recorded.',
+  'sw.scanReplayHeld': '{n} batch(es) of scans saved offline belong to another user on this phone. They are sent once that user logs in again.',
+  'sw.contamReplayHeld': '{n} contamination report(s) saved offline belong to another user on this phone. They are sent once that user logs in again.',
   // Task delete
   // No bags to move
   'batch.noBagsToMove': 'No bags to move',
