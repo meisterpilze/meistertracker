@@ -15974,10 +15974,11 @@ function toggleTask(id) {
   if (!t) return;
   t.done = !t.done;
   t.caldavSynced = null;
-  apiPatch('/api/tasks/' + id, { done: t.done, caldavSynced: null });
+  // The push writes the stored row, so it goes once the change is stored.
+  const saved = apiPatch('/api/tasks/' + id, { done: t.done, caldavSynced: null });
   renderCalendar();
   updateTodoBadge();
-  if (caldav.enabled && t.caldavUid) pushTaskCaldav(t);
+  if (caldav.enabled && t.caldavUid) saved.then(() => pushTaskCaldav(t));
 }
 function updateTodoBadge() {
   const n = manualTasks.filter((t) => !t.done).length;
@@ -16125,10 +16126,13 @@ async function syncCaldavNow() {
 async function pushTaskCaldav(task) {
   if (!caldav.enabled) return;
   try {
+    // Only the id: the server writes the task as it is stored, and only for
+    // someone allowed to change it.
+    if (task.id == null) return;
     const r = await authFetch('/api/caldav/push-one', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ task })
+      body: JSON.stringify({ id: task.id })
     }).then((r) => r.json());
     if (r.ok && r.uid) {
       task.caldavUid = r.uid;
@@ -35131,9 +35135,9 @@ function handleCalendarDrop(type, id, newDateStr) {
     if (!t) return;
     t.dueDate = newDateStr;
     t.caldavSynced = null;
-    apiPatch('/api/tasks/' + t.id, { dueDate: newDateStr, caldavSynced: null });
+    const saved = apiPatch('/api/tasks/' + t.id, { dueDate: newDateStr, caldavSynced: null });
     renderCalendar();
-    if (caldav.enabled && t.caldavUid && typeof pushTaskCaldav === 'function') pushTaskCaldav(t);
+    if (caldav.enabled && t.caldavUid && typeof pushTaskCaldav === 'function') saved.then(() => pushTaskCaldav(t));
   } else if (type === 'custom') {
     const ev = calendarEvents.find((x) => x.id === id);
     if (!ev) return;
@@ -35146,9 +35150,9 @@ function handleCalendarDrop(type, id, newDateStr) {
       if (endDate) ev.endDate = patch.endDate = endDate;
       ev.startDate = newDateStr;
       ev.caldavSynced = null;
-      apiPatch('/api/calendar-events/' + encodeURIComponent(ev.id), patch);
+      const saved = apiPatch('/api/calendar-events/' + encodeURIComponent(ev.id), patch);
       renderCalendar();
-      if (typeof pushEventCaldav === 'function') pushEventCaldav(ev);
+      if (typeof pushEventCaldav === 'function') saved.then(() => pushEventCaldav(ev));
     });
   }
 }
@@ -35241,9 +35245,9 @@ function updateEventTime(id, newStart, newEnd, newDate, newEndDate) {
   if (newEnd) patch.endTime = newEnd;
   if (newDate) patch.startDate = newDate;
   if (newEndDate) patch.endDate = newEndDate;
-  apiPatch('/api/calendar-events/' + encodeURIComponent(id), patch);
+  const saved = apiPatch('/api/calendar-events/' + encodeURIComponent(id), patch);
   renderCalendar();
-  if (typeof pushEventCaldav === 'function') pushEventCaldav(ev);
+  if (typeof pushEventCaldav === 'function') saved.then(() => pushEventCaldav(ev));
 }
 
 function initEventDrag(el, body, viewType, dayStrs) {
@@ -36025,7 +36029,7 @@ function saveEntryTask() {
     tk.recurrence = recurrence;
     tk.recurrenceUntil = recurrenceUntil;
     tk.caldavSynced = null;
-    apiPatch('/api/tasks/' + id, {
+    const saved = apiPatch('/api/tasks/' + id, {
       text: tk.text,
       priority: tk.priority,
       dueDate: tk.dueDate,
@@ -36038,7 +36042,7 @@ function saveEntryTask() {
       recurrenceUntil,
       caldavSynced: null
     });
-    if (caldav.enabled && tk.caldavUid) pushTaskCaldav(tk);
+    if (caldav.enabled && tk.caldavUid) saved.then(() => pushTaskCaldav(tk));
   } else {
     const task = {
       text,
@@ -36135,6 +36139,7 @@ function saveEntryEvent() {
 }
 
 function applyEntryEvent(ev, mode) {
+  let saved;
   if (mode === 'edit') {
     const idx = calendarEvents.findIndex((x) => x.id === ev.id);
     if (idx >= 0) {
@@ -36142,7 +36147,7 @@ function applyEntryEvent(ev, mode) {
       ev.created = calendarEvents[idx].created;
       calendarEvents[idx] = ev;
     }
-    apiPatch('/api/calendar-events/' + encodeURIComponent(ev.id), {
+    saved = apiPatch('/api/calendar-events/' + encodeURIComponent(ev.id), {
       title: ev.title,
       description: ev.description,
       startDate: ev.startDate,
@@ -36163,13 +36168,15 @@ function applyEntryEvent(ev, mode) {
     });
   } else {
     calendarEvents.push(ev);
-    apiPost('/api/calendar-events', ev).then((r) => {
+    saved = apiPost('/api/calendar-events', ev).then((r) => {
       if (r && r.id) ev.id = r.id;
     });
   }
   renderCalendar();
   closeEntryModal();
-  if (caldav.enabled && typeof pushEventCaldav === 'function') pushEventCaldav(ev);
+  // After the save: the server writes the event as stored, and a new one is
+  // not there before its POST.
+  if (caldav.enabled && typeof pushEventCaldav === 'function') saved.then(() => pushEventCaldav(ev));
 }
 
 function deleteEntry() {
@@ -36241,7 +36248,7 @@ async function pushEventCaldav(ev) {
     const r = await authFetch('/api/caldav/push-event', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ event: ev })
+      body: JSON.stringify({ id: ev.id })
     }).then((r) => r.json());
     if (r.ok && r.uid) {
       ev.caldavUid = r.uid;

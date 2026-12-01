@@ -30,6 +30,7 @@ const ABSCHNITT = {
     'resolveUsernamesToIds',
     'deriveEffectiveAssignees',
     'autoSyncCalendarEvent',
+    'writeCalendarEventFiles',
     'notifyCalendarAssignees',
     'autoDeleteCalendarEventCaldav'
   ]
@@ -293,7 +294,8 @@ describe('the CalDAV copy of an edited event', () => {
         'buildExdateLine',
         'pickupLocationLabel',
         'customEventToVEVENT',
-        'autoSyncCalendarEvent'
+        'autoSyncCalendarEvent',
+        'writeCalendarEventFiles'
       ].map((n) => hebeFunktion(n, SRC))
     ];
     sync = new Function(
