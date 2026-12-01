@@ -12,7 +12,9 @@
 const { describe, it } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
 const ROOT = path.join(__dirname, '..');
 const BAT = fs.readFileSync(path.join(ROOT, 'START.bat'), 'utf8');
@@ -110,4 +112,91 @@ describe('START.bat, phase 2: the preflight', () => {
     const tail = PHASE2_CODE.slice(back, done);
     assert.match(tail, /git reset --hard !PREV_HEAD! <nul\nif !errorlevel! neq 0 \([^)]*?exit \/b 1\n\)/s);
   });
+});
+
+// Step 3, the snapshot before the update. Two ways it lost one:
+//
+// - Without PowerShell the timestamp fell back to the fixed word "backup".
+//   backup-db.js refuses a file that exists, so from the second such run on
+//   it failed every time and `copy /y` wrote over the previous snapshot.
+// - The raw copy took meistertracker.db alone while the old server still ran
+//   in WAL mode, leaving out everything committed since the last checkpoint.
+describe('START.bat, step 3: the snapshot', () => {
+  const step3 = at(PHASE2_CODE, 'echo [3/5] Backing up data...', 'step 3');
+  const step3End = at(PHASE2_CODE, 'set "PREFLIGHT_DB=', 'the preflight after step 3');
+  const STEP3 = PHASE2_CODE.slice(step3, step3End);
+
+  it('falls back to DATE and TIME, made safe for a file name, not to a fixed name', () => {
+    const ps = at(STEP3, 'Get-Date -Format yyyyMMdd_HHmmss', 'the PowerShell timestamp');
+    const fallback = at(STEP3, 'if not defined TIMESTAMP set "TIMESTAMP=!DATE!_!TIME!"', 'the DATE/TIME fallback');
+    assert.ok(ps < fallback);
+    for (const ch of ['/', ':', ' ', '.', ',']) {
+      assert.ok(STEP3.includes('set "TIMESTAMP=!TIMESTAMP:' + ch + '='), 'TIMESTAMP keeps "' + ch + '" from DATE/TIME');
+    }
+  });
+
+  it('picks a name that is not taken before any attempt writes to it', () => {
+    const counter = at(
+      STEP3,
+      /for \/l %%N in \(1,1,\d+\) do if exist "!BACKUP_FILE!" set "BACKUP_FILE=backups\\meistertracker_!TIMESTAMP!_%%N\.db"/,
+      'the counter for a taken name'
+    );
+    const taken = at(STEP3, ') else if exist "!BACKUP_FILE!" (', 'the refusal when every name is taken');
+    const node = at(STEP3, 'node "scripts\\backup-db.js"', 'backup-db.js');
+    assert.ok(counter < taken && taken < node);
+  });
+
+  it('copies the -wal and -shm files beside a raw copy, and says it is one', () => {
+    const raw = at(STEP3, 'copy /y "meistertracker.db" "!BACKUP_FILE!"', 'the raw copy');
+    const block = STEP3.slice(STEP3.lastIndexOf('if "!BACKUP_OK!"=="0" (', raw));
+    assert.match(block, /copy \/y "meistertracker\.db-wal" "!BACKUP_FILE!-wal"/);
+    assert.match(block, /copy \/y "meistertracker\.db-shm" "!BACKUP_FILE!-shm"/);
+    assert.match(block, /WARNING: [^\n]*RAW COPY/);
+  });
+
+  // The block itself, run by cmd.exe in a scratch folder with no
+  // scripts\backup-db.js, so it ends in the raw copy every time.
+  it(
+    'run twice under one timestamp, keeps both snapshots',
+    { skip: process.platform !== 'win32' && 'needs cmd.exe' },
+    () => {
+      const lines = BAT.split(/\r?\n/);
+      const from = lines.findIndex((l) => l.includes('echo [3/5] Backing up data...'));
+      const to = lines.findIndex((l, i) => i > from && l.includes('---- Preflight'));
+      assert.ok(from > 0 && to > from);
+      const block = lines
+        .slice(from, to)
+        // A fixed clock reading, as two runs within one second, or two without
+        // PowerShell under the old fallback, would get.
+        .map((l) => (/powershell -NoProfile -Command "Get-Date/.test(l) ? 'set "TIMESTAMP=20260101_000000"' : l));
+
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-startbat-backup-'));
+      try {
+        const bat = path.join(dir, 'step3.bat');
+        fs.writeFileSync(
+          bat,
+          ['@echo off', 'setlocal enabledelayedexpansion', 'cd /d "%~dp0"', ...block, ''].join('\r\n')
+        );
+        const run = (db, wal) => {
+          fs.writeFileSync(path.join(dir, 'meistertracker.db'), db);
+          fs.writeFileSync(path.join(dir, 'meistertracker.db-wal'), wal);
+          const r = spawnSync('cmd.exe', ['/d', '/c', bat], { encoding: 'utf8', windowsHide: true });
+          assert.equal(r.status, 0, r.stdout + r.stderr);
+          return r.stdout;
+        };
+        const out = run('first', 'first-wal');
+        run('second', 'second-wal');
+        assert.match(out, /RAW COPY/);
+
+        const backups = path.join(dir, 'backups');
+        const read = (f) => fs.readFileSync(path.join(backups, f), 'utf8');
+        assert.equal(read('meistertracker_20260101_000000.db'), 'first', 'the second run wrote over the first');
+        assert.equal(read('meistertracker_20260101_000000.db-wal'), 'first-wal');
+        assert.equal(read('meistertracker_20260101_000000_1.db'), 'second');
+        assert.equal(read('meistertracker_20260101_000000_1.db-wal'), 'second-wal');
+      } finally {
+        fs.rmSync(dir, { recursive: true, force: true });
+      }
+    }
+  );
 });
