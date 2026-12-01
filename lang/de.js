@@ -2715,6 +2715,7 @@ window.LANG['de'] = {
   'note.prefix': 'Notiz \u2014 ',
   'note.saveFailed': 'Notiz nicht gespeichert: der Server ist nicht erreichbar. Der Text steht noch da. Prüfe das WLAN und tippe noch einmal auf Speichern.',
   'tasks.toggleFailed': 'Aufgabe nicht geändert: der Server ist nicht erreichbar. Prüfe das WLAN und tippe noch einmal.',
+  'calendar.moveFailed': 'Nicht verschoben: der Server hat die Änderung nicht gespeichert. Prüfe das WLAN und zieh noch einmal.',
   // Sync relative time
   'time.justNow': 'gerade eben',
   'time.secsAgo': 'vor {n}s',

@@ -260,11 +260,17 @@ describe('a drop in the month view', () => {
       `const calendarEvents = [${JSON.stringify(termin)}];
       const confirmBookedWindow = (id, occurrence, weiter) => weiter();
       const renderCalendar = () => {};
+      // A save that went through; the failed one is in kalender-ziehen-fehlschlag.
+      const calDropFailed = () => false;
       ${ZEIT}
       ${DROP}
       handleCalendarDrop('custom', ${JSON.stringify(termin.id)}, ${JSON.stringify(tag)});
       return calendarEvents[0];`
-    )((url, body) => gesendet.push(body));
+    )((url, body) => {
+      gesendet.push(body);
+      // apiPatch answers with a promise, as the real one does.
+      return Promise.resolve({ ok: true });
+    });
     return { gesendet, nachher };
   }
 

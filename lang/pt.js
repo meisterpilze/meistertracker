@@ -2708,6 +2708,7 @@ window.LANG['pt'] = {
   'note.prefix': 'Nota \u2014 ',
   'note.saveFailed': 'Nota não guardada: o servidor não está acessível. O texto continua aqui. Verifique o Wi-Fi e toque novamente em Guardar.',
   'tasks.toggleFailed': 'Tarefa não alterada: o servidor não está acessível. Verifique o Wi-Fi e toque novamente.',
+  'calendar.moveFailed': 'Não movido: o servidor não guardou a alteração. Verifique o Wi-Fi e arraste novamente.',
   // Sync relative time
   'time.justNow': 'agora mesmo',
   'time.secsAgo': 'h\u00e1 {n}s',

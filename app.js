@@ -35188,10 +35188,22 @@ function initCalDragDrop(root) {
   };
 }
 
+// A drop shows the new day at once. When the save then fails, the old day
+// comes back and the message says so; before, the entry stayed on the new day
+// until the next sync quietly moved it back.
+function calDropFailed(r, undo) {
+  if (!(r && r.error)) return false;
+  undo();
+  renderCalendar();
+  toast(t('calendar.moveFailed'), 'err');
+  return true;
+}
+
 function handleCalendarDrop(type, id, newDateStr) {
   if (type === 'batch-due') {
     const b = batches.find((x) => x.batchId === id);
     if (!b) return;
+    const was = { due: b.due, days: b.days };
     const newDue = new Date(newDateStr + 'T12:00:00');
     b.due = newDue.toISOString();
     const created = new Date(b.created);
@@ -35200,22 +35212,28 @@ function handleCalendarDrop(type, id, newDateStr) {
     const saved = apiPatch('/api/batches/' + encodeURIComponent(id), { due: b.due, days: b.days });
     renderCalendar();
     saved.then((r) => {
-      if (!(r && r.error)) pushBatchCaldav(b);
+      if (calDropFailed(r, () => Object.assign(b, was))) return;
+      pushBatchCaldav(b);
     });
   } else if (type === 'task-due') {
-    const t = manualTasks.find((x) => x.created === id);
-    if (!t) return;
-    t.dueDate = newDateStr;
-    t.caldavSynced = null;
-    const saved = apiPatch('/api/tasks/' + t.id, { dueDate: newDateStr, caldavSynced: null });
+    const task = manualTasks.find((x) => x.created === id);
+    if (!task) return;
+    const was = { dueDate: task.dueDate, caldavSynced: task.caldavSynced };
+    task.dueDate = newDateStr;
+    task.caldavSynced = null;
+    const saved = apiPatch('/api/tasks/' + task.id, { dueDate: newDateStr, caldavSynced: null });
     renderCalendar();
-    if (caldav.enabled && t.caldavUid && typeof pushTaskCaldav === 'function') saved.then(() => pushTaskCaldav(t));
+    saved.then((r) => {
+      if (calDropFailed(r, () => Object.assign(task, was))) return;
+      if (caldav.enabled && task.caldavUid && typeof pushTaskCaldav === 'function') pushTaskCaldav(task);
+    });
   } else if (type === 'custom') {
     const ev = calendarEvents.find((x) => x.id === id);
     if (!ev) return;
     // A dragged window is a moved handover. Only recurrence-free events are
     // draggable, so the whole event and the one occurrence are the same thing.
     confirmBookedWindow(ev.id, null, () => {
+      const was = { startDate: ev.startDate, endDate: ev.endDate, caldavSynced: ev.caldavSynced };
       const patch = { startDate: newDateStr, caldavSynced: null };
       // The end day moves along, as in the week view.
       const endDate = calMovedEndDay(ev, newDateStr);
@@ -35224,7 +35242,10 @@ function handleCalendarDrop(type, id, newDateStr) {
       ev.caldavSynced = null;
       const saved = apiPatch('/api/calendar-events/' + encodeURIComponent(ev.id), patch);
       renderCalendar();
-      if (typeof pushEventCaldav === 'function') saved.then(() => pushEventCaldav(ev));
+      saved.then((r) => {
+        if (calDropFailed(r, () => Object.assign(ev, was))) return;
+        if (typeof pushEventCaldav === 'function') pushEventCaldav(ev);
+      });
     });
   }
 }
