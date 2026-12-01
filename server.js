@@ -4938,6 +4938,21 @@ function pushedRecordId(body, key) {
   return alt && typeof alt === 'object' && alt.id != null ? alt.id : null;
 }
 
+// The batch a push-batch request names: `{ id }`, or the batchId of the
+// `{ batch }` a page loaded before the route read from the database sends.
+function pushedBatchId(body) {
+  let parsed;
+  try {
+    parsed = JSON.parse(body);
+  } catch {
+    return null;
+  }
+  if (!parsed || typeof parsed !== 'object') return null;
+  if (parsed.id != null) return parsed.id;
+  const b = parsed.batch;
+  return b && typeof b === 'object' && b.batchId != null ? b.batchId : null;
+}
+
 // Write a custom calendar event into the calendar of its category, and take it
 // out of the others. Takes a stored row as well as the camelCase shape. Returns
 // the UID it wrote under, or null for an event without a start day.
@@ -15324,6 +15339,13 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   }
 
   // POST /api/caldav/push-batch — write a single batch due date to calendar file
+  //
+  // ⚠️ Like push-one: the batch is read from the database by id and its stored
+  // due date is written, never one from the body. The body used to carry the
+  // whole batch, so anyone logged in could put any date and any text into the
+  // shared due-date calendar. Who may push is who may change the batch: PATCH
+  // /api/batches/:id lets every logged-in user set its due date, so this route
+  // does too. The older body `{ batch }` is still read for its batchId.
   if (req.method === 'POST' && req.url === '/api/caldav/push-batch') {
     let body = '';
     let bodySize = 0;
@@ -15341,15 +15363,27 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     req.on('end', () => {
       if (aborted) return;
       try {
-        const { batch } = JSON.parse(body);
+        const id = pushedBatchId(body);
+        if (typeof id !== 'string' || !id) {
+          jsonErr(res, 400, 'Which batch? The request names none.');
+          return;
+        }
+        const batch = db.readBatchById(database, id);
+        if (!batch) {
+          jsonErr(res, 404, 'batch not found');
+          return;
+        }
+        if (!batch.due || Number.isNaN(new Date(batch.due).getTime())) {
+          jsonErr(res, 400, 'The batch has no due date.');
+          return;
+        }
         const data = readData();
         const { uid, ics } = batchToVEVENT(batch, data.scanLog || []);
         writeIcsFile('faelligkeiten', uid + '.ics', ics);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ ok: true, uid }));
       } catch (e) {
-        res.writeHead(500, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ ok: false, error: e.message }));
+        safeErr(res, e);
       }
     });
     return;
