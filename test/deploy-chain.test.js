@@ -544,7 +544,7 @@ describe('the preflight against the snapshot', () => {
 
 describe('server.js hands the deploy to the runner', () => {
   const src = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  const hook = src.slice(src.indexOf("req.url === '/api/webhook/github'"), src.indexOf('// -- Notifications'));
+  const hook = src.slice(src.indexOf('// -- GitHub Webhook'), src.indexOf('// -- Notifications'));
 
   it('builds no chain of its own', () => {
     assert.match(hook, /deploys\.deliver\(/);

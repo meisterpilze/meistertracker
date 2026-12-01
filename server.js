@@ -875,6 +875,15 @@ function getBaseUrl(req) {
   return protocol + '://' + reqHost;
 }
 
+// decodeURIComponent, or null for a malformed escape instead of a URIError.
+function safeDecode(s) {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return null;
+  }
+}
+
 function jsonOk(res, data) {
   res.writeHead(200, { 'Content-Type': 'application/json' });
   res.end(JSON.stringify(data || { ok: true }));
@@ -5835,7 +5844,9 @@ async function handleReport(parts, body, req, res) {
       const targets = [];
       for (const hrefTag of hrefMatches) {
         const href = hrefTag.replace(/<\/?(?:[a-zA-Z0-9]+:)?href(?:\s[^>]*)?>/gi, '');
-        const filename = sanitizePart(decodeURIComponent(href.split('/').pop()));
+        const decoded = safeDecode(href.split('/').pop());
+        if (decoded === null) continue;
+        const filename = sanitizePart(decoded);
         if (!filename) continue;
         const filePath = path.join(calDir, filename);
         if (fs.existsSync(filePath) && filename.endsWith('.ics')) {
@@ -7627,6 +7638,17 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
 
   const url = req.url.split('?')[0];
 
+  // A bad percent escape is answered here, once, for every route below. The
+  // routes decode their parameters with decodeURIComponent, synchronously and
+  // outside any try, and it throws a URIError on an escape like %E0: the error
+  // went to process.on('uncaughtException') and the request was never
+  // answered. A URL that decodes as a whole decodes in every piece a route
+  // cuts out of it, query included, so after this check they cannot throw.
+  if (safeDecode(req.url) === null) {
+    jsonErr(res, 400, 'bad URL encoding');
+    return;
+  }
+
   // ── Auth endpoints (public) ───────────────────────────────
   if (url === '/api/auth/setup-required' && req.method === 'GET') {
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -7831,6 +7853,10 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   // signal that would tell us an injected script had run.
   const isHealth = req.method === 'GET' && url === '/api/health';
   const isCspReport = req.method === 'POST' && url === '/api/csp-reports';
+  // ⚠️ Each handler below compares `url`, the path without the query, as these
+  // do. It compared req.url, so /api/health?x passed the gate here without a
+  // session, missed its handler, and fell through every other route with
+  // req.authUser unset.
 
   if (
     !isLoginPage &&
@@ -8112,7 +8138,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   // POST /api/csp-reports — log CSP violations. Public endpoint (the
   // browser sends these without credentials), so we hard-cap body, rate-
   // limit per IP, and never echo the body in errors.
-  if (req.method === 'POST' && req.url === '/api/csp-reports') {
+  if (req.method === 'POST' && url === '/api/csp-reports') {
     if (!checkRate(req, 30)) {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
       res.end('{"error":"too_many_requests"}');
@@ -8259,7 +8285,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   }
 
   // GET /api/health
-  if (req.method === 'GET' && req.url === '/api/health') {
+  if (req.method === 'GET' && url === '/api/health') {
     // S-22: reachable without a session now, so it gets the same per-IP budget
     // /api/csp-reports has. It touches the database on every call.
     if (!checkRate(req, 60)) {
@@ -14124,7 +14150,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   }
 
   // -- GitHub Webhook (auto-restart on push to main) --
-  if (req.method === 'POST' && req.url === '/api/webhook/github') {
+  if (req.method === 'POST' && url === '/api/webhook/github') {
     // In worktree mode the auto-deploy chain would run `git fetch && git reset
     // --hard origin/main` in this worktree's directory and obliterate the
     // feature-branch commits a developer is iterating on. The webhook URL is
