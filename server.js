@@ -796,6 +796,18 @@ function writeData(data, wer) {
 // import, which also takes a bare array of orders. Every other route uses
 // jsonBody.
 function anyJsonBody(req, res, cb, limit = MAX_BODY_SIZE) {
+  // JSON only when it says it is. A form or a text/plain body is a "simple"
+  // request, which a page on any other site can make the browser send without
+  // asking; application/json needs a preflight, and no route here answers one.
+  // Read whatever its type, a cross-site form could post a login.
+  const type = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (type !== 'application/json') {
+    jsonErr(res, 415, 'Content-Type must be application/json');
+    return;
+  }
   // A body announced as too large is refused before a byte of it is read.
   if (Number(req.headers['content-length']) > limit) {
     jsonErr(res, 413, 'Payload too large');
@@ -2241,6 +2253,38 @@ function contamReportTargets(data) {
     report_uuid: (b && b.report_uuid) || null
   }));
 }
+
+// ── REQUESTS FROM OTHER SITES ───────────────────────────────
+// Whether a browser sent this for a page on another site. SameSite=Strict
+// keeps the session cookie off such a request, which protects every route
+// that needs a session and none of the ones that need none: a page anywhere
+// could log a visitor's browser in to an account of its choosing. The
+// browser names the page's site in Sec-Fetch-Site and its origin in Origin; a
+// client that is no browser (curl, a calendar or MCP client, a webhook) sends
+// neither and is not one. An Origin of "null" (a sandboxed frame, a data:
+// page) is never this site.
+function crossSiteRequest(req) {
+  if (req.headers['sec-fetch-site'] === 'cross-site') return true;
+  const origin = req.headers.origin;
+  if (origin === undefined) return false;
+  let o;
+  let h;
+  try {
+    o = new URL(origin);
+    h = new URL('http://' + (req.headers.host || ''));
+  } catch {
+    return true;
+  }
+  if (o.hostname.toLowerCase() !== h.hostname.toLowerCase()) return true;
+  // A Host without a port is what a proxy passes on ($host); the hostname
+  // has to do then.
+  if (!h.port) return false;
+  const port = o.port || (o.protocol === 'https:' ? '443' : o.protocol === 'http:' ? '80' : '');
+  return port !== h.port;
+}
+// Called from other origins on purpose, with CORS *, by browser-based MCP
+// clients, and authenticated without cookies.
+const CROSS_ORIGIN_ROUTES = /^\/(?:mcp|oauth\/token|oauth\/register)(?:\?|$)/;
 
 // ── AUTH HELPERS ─────────────────────────────────────────────
 // Session cookie name varies by transport:
@@ -7463,6 +7507,17 @@ function handleRequest(req, res) {
     'Permissions-Policy',
     'camera=(self), microphone=(), geolocation=(), payment=(), usb=(), accelerometer=(), gyroscope=(), magnetometer=(), midi=(), autoplay=(), fullscreen=(self)'
   );
+
+  // A request another site's page made the browser send, for anything that
+  // changes something: refused before any route. See crossSiteRequest.
+  if (
+    (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') &&
+    !CROSS_ORIGIN_ROUTES.test(req.url) &&
+    crossSiteRequest(req)
+  ) {
+    jsonErr(res, 403, 'cross-site request refused');
+    return;
+  }
 
   // ── Well-known CalDAV discovery (RFC 6764) ──
   // Use 308 (Permanent Redirect) instead of 301 so that iOS/CalDAV clients
