@@ -7072,6 +7072,12 @@ function handleRequest(req, res) {
   );
   if (protocol === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // API answers carry what only a logged-in user may see: customers, orders,
+  // the lab's data. None of it belongs in the browser's disk cache, where it
+  // outlived the logout on a shared tablet. A route that wants revalidation
+  // (the photos, with their ETag) names its own Cache-Control in writeHead,
+  // which takes precedence over this default.
+  if (req.url.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   // Permissions-Policy: explicitly drop powerful APIs the app doesn't use.
   // camera=(self) is required for the html5-qrcode scanner; fullscreen=(self)
   // is left open for any future scanner-fullscreen UI. Everything else is
@@ -7948,7 +7954,11 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     const token = getSessionToken(req);
     if (token) db.deleteSession(database, token);
     clearSessionCookie(res);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    // The browser's HTTP cache goes with the session: whatever it still holds
+    // from before the API answered no-store. Only "cache": "storage" would
+    // take IndexedDB with it, where scans made offline wait for their owner,
+    // and the owed-logout flag in localStorage (app.js, doLogout).
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Clear-Site-Data': '"cache"' });
     res.end(JSON.stringify({ ok: true }));
     return;
   }
@@ -8859,7 +8869,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     const build = appBuild();
     const etag = '"v' + version + '-u' + (req.authUser.user_id || 0) + '-n' + unread + '-b' + build + '"';
     if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, no-cache' });
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' });
       res.end();
       return;
     }
@@ -8901,10 +8911,14 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     // Welcher Stand der App hier ausgeliefert wird; das Telefon vergleicht ihn
     // mit dem, den es geladen hat (siehe appBuild()).
     payload.build = build;
+    // no-store, as for every API answer (handleRequest): the page keeps the
+    // ETag itself and sends If-None-Match by hand (loadData, pollSync), so the
+    // 304 above needs no copy in the browser's cache — and that copy was the
+    // whole lab's data, still on the disk after logging out.
     res.writeHead(200, {
       'Content-Type': 'application/json',
       ETag: etag,
-      'Cache-Control': 'private, no-cache'
+      'Cache-Control': 'no-store'
     });
     res.end(JSON.stringify(payload));
     return;
