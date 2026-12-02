@@ -4254,7 +4254,8 @@ function setShelfSku(db, itemId, sku, perUnit) {
 // Bestellungen aus dem Bestellungen-Hub (Billbee) gegen das Regal buchen.
 // Je Bestellung und SKU wird nur der Unterschied zum schon Gebuchten gebucht:
 // neu bestellt nimmt raus, storniert legt zurueck, ein zweiter Abgleich mit
-// derselben Bestellung tut nichts. Der Bestand darf dabei unter 0 gehen: dann
+// derselben Bestellung tut nichts. Storniert nach "Gepackt" legt nichts zurueck:
+// die Beutel sind mit dem Paket raus. Der Bestand darf dabei unter 0 gehen: dann
 // ist mehr verkauft als da war, und das soll man sehen, nicht wegrunden.
 // Gibt die Zahl der gebuchten Zeilen zurueck.
 function syncShelfOrders(db) {
@@ -4266,7 +4267,10 @@ function syncShelfOrders(db) {
   // ist die Zeile oder die Zuordnung inzwischen weg).
   const ordered = db
     .prepare(
-      `SELECT o.id AS orderId, o.channel_order_id AS ref, o.status, o.imported, i.channel_sku AS sku, SUM(i.qty) AS n
+      `SELECT o.id AS orderId, o.channel_order_id AS ref, o.status, o.imported, i.channel_sku AS sku, SUM(i.qty) AS n,
+              EXISTS (SELECT 1 FROM order_marks m
+                       WHERE m.channel = o.channel AND m.channel_order_id = o.channel_order_id
+                         AND m.kind = 'packed') AS packed
          FROM order_items i JOIN orders o ON o.id = i.order_id
         WHERE i.qty > 0 AND i.channel_sku IS NOT NULL AND i.channel_sku <> ''
           AND lower(i.channel_sku) IN (SELECT lower(sku) FROM shelf_item_skus)
@@ -4283,7 +4287,10 @@ function syncShelfOrders(db) {
     const p = plan.get(k) || { orderId: r.orderId, sku: r.sku, booked: null };
     // Vor dem Anhaengen der SKU gekommen und nie gebucht: nicht nachbuchen.
     if (!p.booked && String(r.imported) < String(m.created)) continue;
-    p.want = { itemId: m.item_id, qty: r.status === 'cancelled' ? 0 : r.n * m.per_unit };
+    // Gepackt und danach storniert oder erstattet: die Beutel sind beim Kunden,
+    // nicht im Fach. Kommt das Paket zurueck, bucht man sie mit Rein ein.
+    const cancelled = r.status === 'cancelled' && !r.packed;
+    p.want = { itemId: m.item_id, qty: cancelled ? 0 : r.n * m.per_unit };
     p.ref = r.ref;
     plan.set(k, p);
   }

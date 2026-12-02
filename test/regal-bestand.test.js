@@ -116,6 +116,18 @@ describe('Regal und Bestellungen', () => {
       customerName: 'Erika Musterfrau',
       items
     });
+  const storno = (ref, items) =>
+    db.upsertOrder(d, {
+      channel: 'billbee',
+      channelOrderId: ref,
+      status: 'cancelled',
+      customerName: 'Erika Musterfrau',
+      items
+    });
+  const stand = (id) => {
+    const x = db.getShelfItem(d, id);
+    return [x.stock, x.held];
+  };
   before(() => {
     ({ db: d, path: p } = tmpDb());
   });
@@ -275,6 +287,26 @@ describe('Regal und Bestellungen', () => {
     d.prepare('UPDATE shelf_items SET stock=-20 WHERE id=?').run(a.id);
     assert.equal(db.floorShelfStock(d), 1);
     assert.equal(db.getShelfItem(d, a.id).stock, -3);
+  });
+
+  // Gepackt, und danach storniert oder erstattet der Shop: die Beutel sind mit
+  // dem Paket raus. Kommt es zurück, bucht man sie mit Rein ein.
+  it('legt eine Bestellung, die nach dem Packen storniert wird, nicht zurück ins Fach', () => {
+    const a = db.createShelfItem(d, 'Testbeutel Gepackt Storno');
+    db.setShelfSku(d, a.id, 'TEST-PACKSTORNO', 1);
+    db.moveShelfStock(d, a.id, { count: 10 }, null);
+    const items = [{ channelSku: 'TEST-PACKSTORNO', qty: 3 }];
+    const id = bestellung(items);
+    db.syncShelfOrders(d);
+    db.setOrderMark(d, id, 'packed', true, 'erika');
+    assert.deepEqual(stand(a.id), [7, 0]);
+    storno(String(nr), items);
+    assert.equal(db.syncShelfOrders(d), 0);
+    assert.deepEqual(stand(a.id), [7, 0], 'die 3 sind mit dem Paket raus');
+    // Gepackt zurückgenommen: dann lagen sie doch noch da, und die Stornierung gibt sie frei.
+    db.setOrderMark(d, id, 'packed', false, 'erika');
+    db.syncShelfOrders(d);
+    assert.deepEqual(stand(a.id), [10, 0]);
   });
 
   it('hält nichts für stornierte, Reklamationen und Bestellungen außerhalb der Packliste', () => {
