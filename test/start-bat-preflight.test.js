@@ -200,3 +200,91 @@ describe('START.bat, step 3: the snapshot', () => {
     }
   );
 });
+
+// Step 5, the check after the start. One look at `pm2 show` three seconds in
+// read "online" through a crash loop: pm2 restarts a crashing server at once,
+// and the server takes several seconds to start. So the stable tag moved to a
+// commit that never came up. The restart count is what moves
+// (scripts/pm2-state.js, test/pm2-state.test.js).
+describe('START.bat, step 5: did the server stay up', () => {
+  const before = at(PHASE2_CODE, 'set "PM2_RESTARTS_BEFORE=!PM2_RESTARTS!"', 'the count before the start');
+  const start = at(PHASE2_CODE, 'call pm2 start server.js', 'pm2 start');
+  const wait = at(PHASE2_CODE, 'ping -n !PM2_PINGS! 127.0.0.1', 'the wait');
+  const crashed = at(PHASE2_CODE, 'ERROR: Server process crashed on startup', 'the crash branch');
+  const tag = at(PHASE2_CODE, 'git tag -f stable HEAD', 'tagging stable');
+
+  it('reads the count before the start, and again after a wait, before it tags stable', () => {
+    const lookBefore = PHASE2_CODE.lastIndexOf('call :pm2_state', before);
+    const lookAfter = PHASE2_CODE.indexOf('call :pm2_state', wait);
+    assert.ok(
+      lookBefore !== -1 && lookBefore < before && before < start,
+      'the count is not read right before the start'
+    );
+    assert.ok(start < wait && wait < lookAfter && lookAfter < crashed && crashed < tag);
+    const verdict = PHASE2_CODE.slice(lookAfter, crashed);
+    assert.match(verdict, /if not "!PM2_STATUS!"=="online" set "STAYED_UP=0"/);
+    assert.match(verdict, /if !PM2_RESTARTS! gtr !PM2_RESTARTS_BEFORE! set "STAYED_UP=0"/);
+    assert.doesNotMatch(
+      PHASE2_CODE,
+      /ping -n 4 127\.0\.0\.1/,
+      'a look three seconds in misses a crash during start-up'
+    );
+  });
+
+  it('waits long enough for the server to have started', () => {
+    assert.match(PHASE2_CODE, /if not defined PM2_STARTUP_WAIT set "PM2_STARTUP_WAIT=30"/);
+  });
+
+  // The label, run by cmd.exe against a stand-in for pm2.
+  it('reads status and count through pm2 jlist', { skip: process.platform !== 'win32' && 'needs cmd.exe' }, () => {
+    const lines = BAT.split(/\r?\n/);
+    const from = lines.findIndex((l) => l === ':pm2_state');
+    const to = lines.findIndex((l, i) => i > from && l === 'exit /b 0');
+    assert.ok(from > 0 && to > from);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-startbat-pm2-'));
+    try {
+      fs.mkdirSync(path.join(dir, 'scripts'));
+      fs.copyFileSync(path.join(ROOT, 'scripts', 'pm2-state.js'), path.join(dir, 'scripts', 'pm2-state.js'));
+      fs.writeFileSync(
+        path.join(dir, 'pm2.cmd'),
+        ['@echo off', 'if "%1"=="jlist" type "%~dp0jlist.txt"', 'if "%1"=="show" type "%~dp0show.txt"', ''].join('\r\n')
+      );
+      const bat = path.join(dir, 'state.bat');
+      fs.writeFileSync(
+        bat,
+        [
+          '@echo off',
+          'setlocal enabledelayedexpansion',
+          'cd /d "%~dp0"',
+          'set "PM2_PROCESS_NAME=meisterpilze"',
+          'call :pm2_state',
+          'echo STATE !PM2_STATUS! !PM2_RESTARTS!',
+          'exit /b 0',
+          ...lines.slice(from, to + 1),
+          ''
+        ].join('\r\n')
+      );
+      const run = (jlist) => {
+        fs.writeFileSync(path.join(dir, 'jlist.txt'), jlist);
+        const r = spawnSync('cmd.exe', ['/d', '/c', bat], {
+          encoding: 'utf8',
+          windowsHide: true,
+          env: { ...process.env, PATH: [dir, path.dirname(process.execPath), process.env.PATH].join(path.delimiter) }
+        });
+        assert.equal(r.status, 0, r.stdout + r.stderr);
+        return r.stdout.split(/\r?\n/).find((l) => l.startsWith('STATE '));
+      };
+      const entry = (status, restarts) =>
+        JSON.stringify([{ name: 'meisterpilze', pm2_env: { status, restart_time: restarts } }]);
+      assert.equal(run('[PM2] Spawning PM2 daemon\r\n' + entry('online', 3) + '\r\n'), 'STATE online 3');
+      assert.equal(run('[]\r\n'), 'STATE missing 0');
+
+      // A tree from before the helper: the status alone.
+      fs.rmSync(path.join(dir, 'scripts'), { recursive: true });
+      fs.writeFileSync(path.join(dir, 'show.txt'), '| status | online |\r\n');
+      assert.equal(run(''), 'STATE online 0');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

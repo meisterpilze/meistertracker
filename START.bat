@@ -524,14 +524,29 @@ if "%WORKTREE_MODE%"=="1" (
     )
 )
 
+REM The restart count right before the start, to compare against below.
+call :pm2_state
+set "PM2_RESTARTS_BEFORE=!PM2_RESTARTS!"
 echo  -^> Starting instance...
 call pm2 start server.js --name %PM2_PROCESS_NAME% --update-env
 call pm2 save >nul 2>&1
 
-REM Wait briefly for the process to initialize, then verify it stayed up
-ping -n 4 127.0.0.1 >nul 2>&1
-call pm2 show %PM2_PROCESS_NAME% 2>nul | findstr /i /c:"online" >nul 2>&1
-if !errorlevel! neq 0 (
+REM Then wait, and check it stayed up. pm2 restarts a crashing server at once
+REM and keeps doing so, so its status alone reads "online" through a crash
+REM loop; and the server takes several seconds to start, so one look three
+REM seconds in missed every crash during start-up, and the stable tag below
+REM moved to a commit that never came up. So any restart since the start, or a
+REM status other than online, is a crash. PM2_STARTUP_WAIT sets the wait in
+REM seconds, as in update_server.sh.
+if not defined PM2_STARTUP_WAIT set "PM2_STARTUP_WAIT=30"
+set /a "PM2_PINGS=PM2_STARTUP_WAIT+1"
+echo  -^> Waiting !PM2_STARTUP_WAIT!s to see that it stays up...
+ping -n !PM2_PINGS! 127.0.0.1 >nul 2>&1
+call :pm2_state
+set "STAYED_UP=1"
+if not "!PM2_STATUS!"=="online" set "STAYED_UP=0"
+if !PM2_RESTARTS! gtr !PM2_RESTARTS_BEFORE! set "STAYED_UP=0"
+if "!STAYED_UP!"=="0" (
     echo.
     echo  ERROR: Server process crashed on startup.
     echo.
@@ -589,6 +604,24 @@ exit /b %errorlevel%
 :check_pm2
 where pm2 >nul 2>&1
 exit /b %errorlevel%
+
+:pm2_state
+REM pm2's status of the server and how often pm2 has restarted it, into
+REM PM2_STATUS and PM2_RESTARTS (scripts\pm2-state.js says why the count). A
+REM tree from before that helper, which the rollback after a refused preflight
+REM can put back, gets the old look at the status alone.
+set "PM2_STATUS=missing"
+set "PM2_RESTARTS=0"
+if exist "scripts\pm2-state.js" (
+    for /f "tokens=1,2" %%A in ('pm2 jlist 2^>nul ^| node "scripts\pm2-state.js" %PM2_PROCESS_NAME%') do (
+        set "PM2_STATUS=%%A"
+        set "PM2_RESTARTS=%%B"
+    )
+) else (
+    call pm2 show %PM2_PROCESS_NAME% 2>nul | findstr /i /c:"online" >nul 2>&1
+    if !errorlevel! equ 0 set "PM2_STATUS=online"
+)
+exit /b 0
 
 :check_admin
 REM Listing file system filters is for administrators only. Unlike

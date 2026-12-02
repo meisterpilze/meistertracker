@@ -17,12 +17,15 @@
 // The script starts pm2 and resets the checkout, so it is not run here. This
 // reads it as text and pins the order of the steps that matter, the way
 // test/start-bat-preflight.test.js does for START.bat.
-const { describe, it } = require('node:test');
+const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
+const { spawnSync } = require('child_process');
 
-const SH = fs.readFileSync(path.join(__dirname, '..', 'update_server.sh'), 'utf8');
+const ROOT = path.join(__dirname, '..');
+const SH = fs.readFileSync(path.join(ROOT, 'update_server.sh'), 'utf8');
 
 // Without comments, so a comment that mentions a command does not count.
 const CODE = SH.split('\n')
@@ -105,8 +108,107 @@ describe('update_server.sh: a crash after the restart', () => {
 
     // stable still moves after a start that stayed up.
     const update = fn('do_update');
-    const online = at(update, "grep -qi 'online'", 'the online check');
+    const online = at(update, 'if ! stayed_up "$before"; then', 'the check that it stayed up');
     const tag = at(update, 'git tag -f stable HEAD', 'tagging stable');
     assert.ok(online < tag);
+  });
+
+  it('reads the restart count right before each start, and checks it after', () => {
+    // One look at `pm2 show` three seconds in read "online" through a crash
+    // loop: pm2 restarts a crashing server at once, and the server takes
+    // several seconds to start. The count is what moves.
+    for (const name of ['do_update', 'rollback_to_previous']) {
+      const body = fn(name);
+      const read = at(body, 'before="$(pm2_state)"', name + ': the count before the start');
+      const start = at(body, 'pm2 start server.js', name + ': the start');
+      const check = at(body, 'stayed_up "$before"', name + ': the check after it');
+      assert.ok(read < start && start < check, name);
+      assert.doesNotMatch(body, /sleep 3/, name + ': a look three seconds in misses a crash during start-up');
+    }
+  });
+});
+
+// The check itself, run by bash against a stand-in for pm2 that answers
+// `pm2 jlist` from files, one per call.
+describe('update_server.sh: did the server stay up', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  const FUNCS = SH.slice(0, SH.indexOf('# ---- Main ----'));
+  let dir;
+  before(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-pm2-'));
+    fs.mkdirSync(path.join(dir, 'bin'));
+    fs.writeFileSync(
+      path.join(dir, 'bin', 'pm2'),
+      [
+        '#!/bin/sh',
+        'case "$1" in',
+        '  jlist)',
+        '    n=$(( $(cat "$FAKE_PM2/n" 2>/dev/null || echo 0) + 1 )); echo $n > "$FAKE_PM2/n"',
+        '    [ -f "$FAKE_PM2/jlist.$n" ] || exit 1',
+        '    cat "$FAKE_PM2/jlist.$n" ;;',
+        '  show) cat "$FAKE_PM2/show" 2>/dev/null ;;',
+        'esac',
+        ''
+      ].join('\n'),
+      { mode: 0o755 }
+    );
+  });
+  after(() => fs.rmSync(dir, { recursive: true, force: true }));
+
+  const entry = (status, restarts) =>
+    JSON.stringify([{ name: 'meisterpilze', pm2_env: { status, restart_time: restarts, env: { SECRET: 'x' } } }]);
+
+  // Answers for the look before the start and the one after the wait.
+  function check(answers, { cwd = ROOT, show } = {}) {
+    const state = fs.mkdtempSync(path.join(dir, 'state-'));
+    answers.forEach((a, i) => a !== null && fs.writeFileSync(path.join(state, 'jlist.' + (i + 1)), a));
+    if (show) fs.writeFileSync(path.join(state, 'show'), show);
+    const r = spawnSync(
+      'bash',
+      ['-c', FUNCS + '\nbefore="$(pm2_state)"\nif stayed_up "$before"; then echo STAYED_UP; else echo CRASHED; fi\n'],
+      {
+        cwd,
+        encoding: 'utf8',
+        timeout: 30000,
+        env: {
+          ...process.env,
+          FAKE_PM2: state,
+          PM2_STARTUP_WAIT: '0',
+          PATH: [path.join(dir, 'bin'), path.dirname(process.execPath), process.env.PATH].join(path.delimiter)
+        }
+      }
+    );
+    assert.equal(r.status, 0, r.stdout + r.stderr);
+    return r.stdout.trim().split('\n').pop();
+  }
+
+  it('counts a start that stays online without a restart as up', () => {
+    assert.equal(check(['[]', entry('online', 0)]), 'STAYED_UP');
+  });
+
+  it('counts a crash loop as a crash, although pm2 says online', () => {
+    assert.equal(check(['[]', entry('online', 3)]), 'CRASHED');
+  });
+
+  it('counts a process pm2 gave up on as a crash', () => {
+    assert.equal(check(['[]', entry('errored', 15)]), 'CRASHED');
+  });
+
+  it('counts a process that is gone, or a pm2 that cannot be read, as a crash', () => {
+    assert.equal(check(['[]', '[]']), 'CRASHED');
+    assert.equal(check(['[]', null]), 'CRASHED');
+  });
+
+  it('reads the listing after the lines pm2 prints when it starts its daemon', () => {
+    assert.equal(
+      check(['[PM2] Spawning PM2 daemon\n[]', '[PM2] Spawning PM2 daemon\n' + entry('online', 0)]),
+      'STAYED_UP'
+    );
+  });
+
+  it('falls back to the status alone in a tree from before the helper', () => {
+    // A rollback can put back a commit that has no scripts/pm2-state.js.
+    const old = fs.mkdtempSync(path.join(dir, 'old-tree-'));
+    assert.equal(check([], { cwd: old, show: '| status | online |' }), 'STAYED_UP');
+    assert.equal(check([], { cwd: old, show: '| status | errored |' }), 'CRASHED');
   });
 });

@@ -15,6 +15,10 @@ set -e
 # distinct PM2 names, or to match a fork's branding. Must match the
 # value the server itself reads from PM2_PROCESS_NAME (server.js).
 PM2_PROCESS_NAME="${PM2_PROCESS_NAME:-meisterpilze}"
+# How long a restarted server has to stay up, in seconds, before an update
+# counts it as started (stayed_up below). It takes several seconds to start,
+# and a crash during that time is what the wait is there to see.
+PM2_STARTUP_WAIT="${PM2_STARTUP_WAIT:-30}"
 
 # ---- Helper functions ----
 
@@ -205,6 +209,35 @@ run_preflight() {
     abort_update
 }
 
+# pm2's status of the server and how often pm2 has restarted it, as
+# "<status> <restarts>" (scripts/pm2-state.js says why the count matters). A
+# tree from before that helper, which a rollback can put back, gets the old
+# look at the status alone.
+pm2_state() {
+    if [ -f scripts/pm2-state.js ]; then
+        pm2 jlist 2>/dev/null | node scripts/pm2-state.js "$PM2_PROCESS_NAME" 2>/dev/null || echo "missing 0"
+    elif pm2 show "$PM2_PROCESS_NAME" 2>/dev/null | grep -qi 'online'; then
+        echo "online 0"
+    else
+        echo "missing 0"
+    fi
+}
+
+# Did the server just started stay up? $1 is what pm2_state said right before
+# the start. pm2 restarts a crashing server at once and keeps doing so, so its
+# status alone reads "online" through a crash loop; and the server takes several
+# seconds to start, so one look three seconds in missed every crash during
+# start-up. The rollback never fired, and stable moved to a commit that never
+# came up. So: wait, then any restart since the start, or a status other than
+# online, is a crash.
+stayed_up() {
+    local now
+    echo "  -> Waiting ${PM2_STARTUP_WAIT}s to see that it stays up..."
+    sleep "$PM2_STARTUP_WAIT"
+    now="$(pm2_state)"
+    [ "${now%% *}" = "online" ] && [ "${now##* }" -le "${1##* }" ]
+}
+
 # The commit that was running before this update, read before the fetch. The
 # one to go back to when the update fails, and the one a crash rolls back to.
 PREV_HEAD=""
@@ -275,10 +308,11 @@ rollback_to_previous() {
         return 1
     fi
     pm2 delete "$PM2_PROCESS_NAME" >/dev/null 2>&1 || true
+    local before
+    before="$(pm2_state)"
     pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env
     pm2 save
-    sleep 3
-    if pm2 show "$PM2_PROCESS_NAME" 2>/dev/null | grep -qi 'online'; then
+    if stayed_up "$before"; then
         echo "  -> Rolled back. The previous version is running again."
         echo "     The failing commit is still on origin/main; fix it there."
         return 0
@@ -329,15 +363,16 @@ do_update() {
         echo "  -> Process found, deleting for clean restart..."
         pm2 delete "$PM2_PROCESS_NAME"
     fi
+    local before
+    before="$(pm2_state)"
     echo "  -> Starting instance..."
     pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env
     pm2 save
 
-    # Wait briefly for the process to initialize, then verify it stayed up.
+    # Wait for the process to initialize, then verify it stayed up (stayed_up).
     # Match START.bat's "tag stable on success" behavior so we have a marker
     # of the last known-good deployment on both platforms.
-    sleep 3
-    if ! pm2 show "$PM2_PROCESS_NAME" 2>/dev/null | grep -qi 'online'; then
+    if ! stayed_up "$before"; then
         echo ""
         echo "  ERROR: Server process crashed on startup."
         echo "  Recent error log:"

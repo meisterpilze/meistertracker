@@ -216,14 +216,22 @@ a mix of two versions and says so.
 
 ### And if the new version still will not start
 
-The script waits for the restarted process and checks it stayed up. If it did
-not, it rolls back to the commit that was running before the update,
+The script waits 30 seconds after the restart (`PM2_STARTUP_WAIT` changes
+that) and checks it stayed up: PM2 must show the process online and must not
+have restarted it in the meantime. A look at the status alone is not enough.
+PM2 restarts a crashing server at once and keeps doing so, so the status reads
+"online" through a crash loop, and the server takes several seconds to start.
+If it did not stay up, the script rolls back to the commit that was running
+before the update,
 reinstalls dependencies and brings that version up again, rather than
 leaving the server down until somebody reads the log. A rollback across a
 migration is safe: an older build ignores columns it does not know about. One
 trace stays: history entries an older build writes have no link in the lab
 history's hash chain, and the next newer start links them and records that
 (Section 9).
+
+`START.bat` runs the same check after it starts the server. When the server
+did not stay up, it shows the error log and does not tag the commit `stable`.
 
 It used to go back to the `stable` tag instead. That tag is written by this
 script and by `START.bat` after an update whose restarted server stayed up, but
@@ -976,7 +984,7 @@ The script runs six steps, numbered like the `[n/6]` lines it prints:
 3. Snapshot the database into `backups/` as `meistertracker_YYYYMMDD_HHMMSS.db` (Section 9).
 4. Generate a self-signed TLS certificate if `certs/server.key` or `certs/server.crt` is missing (Section 4).
 5. Check the new version against a copy of the database with `scripts/preflight.js`. If that fails, the update stops here, the old server keeps running, and the working tree goes back to the commit that was running (Section 5).
-6. Restart the server via PM2 and check that it stayed up. If it did, the commit is tagged `stable`; if it crashed, the script rolls back to the commit that was running before the update (Section 5).
+6. Restart the server via PM2 and check, 30 seconds later, that it stayed up: online, and not restarted by PM2 in the meantime. If it did, the commit is tagged `stable`; if it crashed, the script rolls back to the commit that was running before the update (Section 5).
 
 On a server that uses DuckDNS, a successful update ends with a reminder if the DuckDNS fallback timer is not running (Section 6).
 
