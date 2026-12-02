@@ -7099,6 +7099,14 @@ function renameBatch(db, oldId, newId, wer) {
     // Reservierungen aus Bestellungen zeigen auch auf die Charge. Ohne diese
     // Zeile scheiterte das COMMIT am Fremdschluessel, sobald eine bestand.
     db.prepare('UPDATE order_allocations SET batch_id=? WHERE batch_id=?').run(newId, oldId);
+    // Charge pruefen (v129): die Pruefungen und ihre Glocken. Unter der alten
+    // Kennung faende der 15-Minuten-Lauf keinen Beutel mehr und schloesse eine
+    // offene Pruefung als leer, waehrend die Beutel noch stehen; und "Geprueft"
+    // naehme keine Glocke mehr weg.
+    db.prepare('UPDATE batch_checks SET batch_id=? WHERE batch_id=?').run(newId, oldId);
+    db.prepare(
+      "UPDATE notifications SET link_id=? WHERE type='batch_check' AND link_type='batch_check' AND link_id=?"
+    ).run(newId, oldId);
     _verknuepfungUmbenannt(db, 'batchId', oldId, newId, wer);
     // Update barcode registry: rename entity_id for bags that were renamed
     renameBagRows("UPDATE barcodes SET entity_id=? WHERE entity_type='bag' AND entity_id=?");
