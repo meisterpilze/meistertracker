@@ -7070,6 +7070,11 @@ function renameBatch(db, oldId, newId, wer) {
     };
     renameBagsIn('bags', 'bag_id', 'batch_id');
     renameBagsIn('scan_log', 'bag', 'batch');
+    // Entries without a batch still belong to their bag: a contamination report
+    // filed by bag only books it out with batch NULL. Left on the old id, the
+    // renamed bag would be back in stock. By the bag list, as for the tables
+    // without a batch column.
+    renameBagRows('UPDATE scan_log SET bag=? WHERE bag=? AND batch IS NULL');
     db.prepare('UPDATE scan_log SET batch=? WHERE batch=?').run(newId, oldId);
     // P-06: bag IDs were renamed in scan_log — invalidate the cache.
     invalidateBagZoneCache(db);
@@ -7091,8 +7096,10 @@ function renameBatch(db, oldId, newId, wer) {
     // I-06: contamination reports also reference batch_id and bag_id; without these
     // updates the reports would orphan and the contamination history for the batch would
     // disappear from the UI after a rename.
-    // Bag ids first, while batch_id still names the old Charge.
+    // Bag ids first, while batch_id still names the old Charge. A report filed
+    // with only a bag id has batch_id NULL and goes by the bag list instead.
     renameBagsIn('contamination_reports', 'bag_id', 'batch_id');
+    renameBagRows('UPDATE contamination_reports SET bag_id=? WHERE bag_id=? AND batch_id IS NULL');
     db.prepare('UPDATE contamination_reports SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     db.prepare('UPDATE batches SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     db.prepare('UPDATE bags SET batch_id=? WHERE batch_id=?').run(newId, oldId);
