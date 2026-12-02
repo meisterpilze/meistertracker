@@ -2784,7 +2784,7 @@ window.LANG['en'] = {
   // ─── Arbeitsgänge (work steps) ───
   'nav.workSteps': 'Work steps',
   'nav.workBar': 'Work',
-  'nav.packBar': 'Pack',
+  'nav.ordersBar': 'Orders',
   'nav.more': 'More',
   'work.title': 'What did you do?',
   'work.lab': 'Lab',

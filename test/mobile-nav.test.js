@@ -380,9 +380,16 @@ describe('the drawer and the bottom bar', () => {
     assert.match(WIRING[0], /'bn-orders'/, 'the orders button is not wired to the drawer entry');
     assert.match(HTML, /id="n-orders" data-page="orders"/, 'the drawer entry the bar clicks is gone');
     // Short names of their own: "Arbeitsgänge" and "Bestellungen" do not fit a
-    // quarter of a 320px bar.
+    // quarter of a 320px bar. The short name is the same page's name, not the
+    // name of one of its views: the bar said "Packen" while the sheet behind
+    // "Mehr" said "Bestellungen", and the two read as two different places.
     assert.match(bar, /data-i18n="nav\.workBar"/);
-    assert.match(bar, /data-i18n="nav\.packBar"/);
+    assert.match(bar, /data-i18n="nav\.ordersBar"/);
+    for (const lang of SPRACHEN) {
+      const src = fs.readFileSync(path.join(ROOT, 'lang', lang + '.js'), 'utf8');
+      assert.doesNotMatch(src, /'nav\.packBar'/, `${lang}: the bar's old label "Packen" is back`);
+      assert.match(src, /'nav\.ordersBar':/, `${lang}: the bar's orders label is missing`);
+    }
     // "Mehr" is the button that opens the navigation: the same id the drawer's
     // way out hands the focus back to.
     assert.match(bar, /id="tgl-17"[\s\S]*?data-i18n="nav\.more"/, '"Mehr" is not the button that opens the navigation');

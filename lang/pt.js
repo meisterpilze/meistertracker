@@ -2800,7 +2800,7 @@ window.LANG['pt'] = {
   // ─── Arbeitsgänge (work steps) ───
   'nav.workSteps': 'Etapas de trabalho',
   'nav.workBar': 'Trabalho',
-  'nav.packBar': 'Embalar',
+  'nav.ordersBar': 'Pedidos',
   'nav.more': 'Mais',
   'work.title': 'O que você fez?',
   'work.lab': 'Laboratório',

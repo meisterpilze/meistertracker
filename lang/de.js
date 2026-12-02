@@ -2807,7 +2807,9 @@ window.LANG['de'] = {
   // ─── Arbeitsgänge (work steps) ───
   'nav.workSteps': 'Arbeitsgänge',
   'nav.workBar': 'Arbeiten',
-  'nav.packBar': 'Packen',
+  // Kurzform von „Bestellungen“ für die Leiste unten am Telefon: das ganze
+  // Wort passt nicht in ein Viertel einer 320px breiten Leiste.
+  'nav.ordersBar': 'Orders',
   'nav.more': 'Mehr',
   'work.title': 'Was hast du gemacht?',
   'work.lab': 'Labor',
