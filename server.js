@@ -10324,8 +10324,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       const autoMovedScanIds = [];
       const bookedOutScanIds = [];
       // Die Chargen, aus denen etwas gemeldet wurde (nicht bei einer
-      // nachgespielten Meldung), und was daraus an Pruefungen wurde.
-      const gemeldeteChargen = new Set();
+      // nachgespielten Meldung), je mit den gemeldeten Beuteln, und was daraus
+      // an Pruefungen wurde.
+      const gemeldeteChargen = new Map();
       const checks = [];
       try {
         if (data.type_id === undefined || data.type_id === null) {
@@ -10350,7 +10351,10 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
             reportIds.push(reportId);
             if (!cr.duplicate) {
               const charge = target.batch_id || db.batchOfBag(database, target.bag_id);
-              if (charge) gemeldeteChargen.add(charge);
+              if (charge) {
+                if (!gemeldeteChargen.has(charge)) gemeldeteChargen.set(charge, []);
+                if (target.bag_id) gemeldeteChargen.get(charge).push(target.bag_id);
+              }
             }
             // On an offline-replay duplicate (same report_uuid) the report, photos
             // and auto-MOVE already committed the first time — skip re-running the
@@ -10455,8 +10459,8 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
           }
           // Erst nach dem Ausbuchen: gezaehlt wird, was von der Charge noch steht.
           const melder = req.authUser ? req.authUser.user_id : null;
-          for (const charge of gemeldeteChargen) {
-            const c = db.openBatchCheck(database, charge, melder);
+          for (const [charge, beutel] of gemeldeteChargen) {
+            const c = db.openBatchCheck(database, charge, melder, beutel);
             if (c) checks.push(c);
           }
           database.exec('COMMIT');

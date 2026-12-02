@@ -15033,9 +15033,14 @@ function batchOfBag(db, bagId) {
 // bleibt bei null. Gibt { id, batchId, left, opened } zurueck; opened heisst,
 // die Pruefung ist neu (dann laeutet die Glocke). Laeuft in der Transaktion
 // der Meldung, also ohne eigene.
-function openBatchCheck(db, batchId, userId) {
+//
+// `gemeldet`: die Beutel dieser Meldung. Sie zaehlen nicht zu denen, die noch
+// anzusehen sind, auch wenn sie noch stehen (auto_move: false); sonst hiesse
+// es "die anderen 4 Beutel", und der kaputte waere einer davon.
+function openBatchCheck(db, batchId, userId, gemeldet = []) {
   if (!batchId) return null;
-  const left = batchStockBags(db, batchId).length;
+  const ohne = new Set(gemeldet.filter(Boolean).map((b) => String(b).toUpperCase()));
+  const left = batchStockBags(db, batchId).filter((b) => !ohne.has(String(b).toUpperCase())).length;
   const now = new Date().toISOString();
   const offen = db.prepare('SELECT id FROM batch_checks WHERE batch_id = ? AND checked_at IS NULL').get(batchId);
   if (offen) {
