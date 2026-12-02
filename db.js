@@ -17575,21 +17575,42 @@ function reserveDemand(db, { batchId = null, allocations = [] } = {}) {
   const insNull = db.prepare(
     `INSERT INTO order_allocations(order_item_id, batch_id, qty, status, created) VALUES(?,NULL,?,'reserved',?)`
   );
+  // upsertOrder rebuilds an order's lines with new ids on every poll, so ids read
+  // before the last poll can be gone. Check them all before writing anything,
+  // and write in one transaction: a stale id used to fail on the foreign key
+  // after the lines before it were reserved, with the order status never set.
+  const lineOf = db.prepare('SELECT order_id AS oid FROM order_items WHERE id = ?');
   const orderIds = new Set();
+  const stale = [];
   for (const a of allocations) {
-    if (batchId == null) {
-      const r = updNull.run(a.qty || 0, a.orderItemId);
-      if (r.changes === 0) insNull.run(a.orderItemId, a.qty || 0, now);
-    } else {
-      insBatch.run(a.orderItemId, batchId, a.qty || 0, now);
-    }
-    const row = db.prepare('SELECT order_id AS oid FROM order_items WHERE id = ?').get(a.orderItemId);
+    const row = lineOf.get(Number(a && a.orderItemId));
     if (row) orderIds.add(row.oid);
+    else stale.push(a && a.orderItemId);
   }
-  for (const oid of orderIds) {
-    db.prepare("UPDATE orders SET status = 'in_production', updated = ? WHERE id = ? AND status = 'new'").run(now, oid);
+  if (stale.length) {
+    const err = new Error(
+      'Order lines changed since they were loaded (' + stale.join(', ') + '). Reload and reserve again.'
+    );
+    err.code = 'ORDER_LINES_CHANGED';
+    throw err;
   }
-  incrementDataVersion(db);
+  _blockTx(db, () => {
+    for (const a of allocations) {
+      if (batchId == null) {
+        const r = updNull.run(a.qty || 0, a.orderItemId);
+        if (r.changes === 0) insNull.run(a.orderItemId, a.qty || 0, now);
+      } else {
+        insBatch.run(a.orderItemId, batchId, a.qty || 0, now);
+      }
+    }
+    for (const oid of orderIds) {
+      db.prepare("UPDATE orders SET status = 'in_production', updated = ? WHERE id = ? AND status = 'new'").run(
+        now,
+        oid
+      );
+    }
+    incrementDataVersion(db);
+  });
 }
 
 function computeProductionDemand(db) {

@@ -374,6 +374,57 @@ describe('order hub – demand engine & reservation', () => {
     assert.equal(row.backorder, 2, '3 − 1 in stock = 2 to restock');
     assert.equal(row.components.length, 0);
   });
+
+  // upsertOrder rebuilds an order's lines on every poll, so a line id the page
+  // loaded earlier can be gone by the time the reservation is sent. That used to
+  // hit a foreign-key error after the lines before it were already written.
+  it('refuses a reservation with a line id a re-sync replaced, and writes none of it', () => {
+    const o = {
+      channel: 'wix',
+      channelOrderId: '1001',
+      customerEmail: 'erika@example.com',
+      items: [
+        { channelSku: 'WX-A', title: 'A', qty: 1 },
+        { channelSku: 'WX-B', title: 'B', qty: 1 }
+      ]
+    };
+    const lines = (id) =>
+      d
+        .prepare('SELECT id FROM order_items WHERE order_id=? ORDER BY id')
+        .all(id)
+        .map((r) => r.id);
+    const resynced = db.upsertOrder(d, o);
+    const stale = lines(resynced);
+    const other = db.upsertOrder(d, { ...o, channelOrderId: '1002' });
+    db.upsertOrder(d, o); // the poll rebuilds the lines of 1001 with new ids
+    const reserved = () =>
+      d
+        .prepare(
+          'SELECT COUNT(*) AS n FROM order_allocations a JOIN order_items i ON i.id = a.order_item_id WHERE i.order_id IN (?, ?)'
+        )
+        .get(resynced, other).n;
+    const status = (id) => d.prepare('SELECT status FROM orders WHERE id=?').get(id).status;
+    assert.throws(
+      () =>
+        db.reserveDemand(d, {
+          allocations: [
+            { orderItemId: lines(other)[0], qty: 1 },
+            { orderItemId: stale[0], qty: 1 }
+          ]
+        }),
+      (e) => e.code === 'ORDER_LINES_CHANGED' && e.message.includes(String(stale[0]))
+    );
+    assert.equal(reserved(), 0, 'the valid line is not reserved on its own either');
+    assert.equal(status(other), 'new');
+    db.reserveDemand(d, {
+      allocations: [
+        { orderItemId: lines(other)[0], qty: 1 },
+        { orderItemId: lines(resynced)[0], qty: 1 }
+      ]
+    });
+    assert.equal(reserved(), 2);
+    assert.deepEqual([status(resynced), status(other)], ['in_production', 'in_production']);
+  });
 });
 
 describe('order hub – review fixes (recall pass)', () => {

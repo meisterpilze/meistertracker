@@ -10977,14 +10977,13 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       }
       try {
         const incoming = Array.isArray(data) ? data : Array.isArray(data && data.orders) ? data.orders : [data];
-        const ids = [];
-        for (const o of incoming) {
-          if (!o || !o.channel || o.channelOrderId == null) {
-            jsonErr(res, 400, 'each order needs channel + channelOrderId');
-            return;
-          }
-          ids.push(db.upsertOrder(database, o));
+        // All or nothing: a bad third order used to answer 400 although the first
+        // two were already in.
+        if (incoming.some((o) => !o || !o.channel || o.channelOrderId == null)) {
+          jsonErr(res, 400, 'each order needs channel + channelOrderId');
+          return;
         }
+        const ids = db.withSavepoint(database, 'mt_import', () => incoming.map((o) => db.upsertOrder(database, o)));
         broadcastSSE(res);
         jsonOk(res, { imported: ids.length, ids });
       } catch (err) {
@@ -11006,7 +11005,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         broadcastSSE(res);
         jsonOk(res, { ok: true });
       } catch (err) {
-        safeErr(res, err);
+        // A re-sync replaced the order lines the caller read: reload, then retry.
+        if (err.code === 'ORDER_LINES_CHANGED') jsonErr(res, 409, err.message);
+        else safeErr(res, err);
       }
     });
     return;
