@@ -42,7 +42,12 @@ describe('Antworten der API landen nicht im Cache des Browsers', () => {
   const sicherheit = block('// ── Security headers ──', '// ── Well-known CalDAV discovery');
   const kopf = (url) => {
     const res = antwort();
-    new Function('req', 'res', 'protocol', sicherheit)({ url, headers: {} }, res, 'https');
+    new Function('req', 'res', 'protocol', 'requestIsHttps', sicherheit)(
+      { url, headers: {} },
+      res,
+      'https',
+      () => true
+    );
     return res.kopf;
   };
 

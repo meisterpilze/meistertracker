@@ -42,7 +42,11 @@ describe('Bestellungen: Import und Reservierung', () => {
   after(() => r.schliessen());
 
   // anyJsonBody liest den Body selbst, also kommt er als Buffer.
-  const importieren = (body) => r.anfrage('POST', '/api/orders/import', Buffer.from(JSON.stringify(body)), ERIKA);
+  // Mit seinem Typ: anyJsonBody nimmt nur application/json an (cross-site.test.js).
+  const importieren = (body) =>
+    r.anfrage('POST', '/api/orders/import', Buffer.from(JSON.stringify(body)), ERIKA, {
+      'content-type': 'application/json'
+    });
   const anzahl = () => r.database.prepare('SELECT COUNT(*) AS n FROM orders').get().n;
   const zeilen = (nr) =>
     r.database

@@ -26,10 +26,11 @@ describe('Referrer-Policy', () => {
     const b = SRV.indexOf('// ── Well-known CalDAV discovery', a);
     assert.ok(a > 0 && b > a, 'the security header block moved — this test needs to follow it');
     const kopf = {};
-    new Function('req', 'res', 'protocol', SRV.slice(a, b))(
+    new Function('req', 'res', 'protocol', 'requestIsHttps', SRV.slice(a, b))(
       { url: '/', headers: {} },
       { setHeader: (k, v) => (kopf[k] = v) },
-      'https'
+      'https',
+      () => true
     );
     assert.equal(kopf['Referrer-Policy'], 'same-origin');
   });

@@ -111,6 +111,9 @@ function server(database, CAL_DIR, logs) {
     const broadcastSSE = () => {};
     const checkCalendarAccess = () => true;
     const jsonBody = (req, res, cb) => cb(null, JSON.parse(req.rohBody));
+    // Room in the calendar is test/caldav-calendar-room.test.js's subject.
+    const caldavRoomFor = () => null;
+    const caldavUsage = new Map();
     ${teile.join('\n')}
     function aufgaben(req, res) {
       ${abschnitt('  // -- Tasks --', '  // ── Versuche und ihre Ansaetze')}
