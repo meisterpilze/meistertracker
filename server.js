@@ -5311,7 +5311,9 @@ function _doAutoSyncAllCaldav(data) {
       try {
         const isPriv = t.private === 1 || t.private === true;
         if (!isPriv) {
-          writeTaskToCalendar(t, 'meisterpilze');
+          // Counted as written, or the clean-up below deletes it again: the
+          // shared calendar is one of the category calendars it sweeps.
+          writtenPerCal['meisterpilze'].add(writeTaskToCalendar(t, 'meisterpilze') + '.ics');
         }
         for (const name of db.taskAssignees(t.assignee)) {
           const slug = db.caldavSlug(name);
@@ -5439,7 +5441,8 @@ function syncAllTasksLocal(data) {
   for (const task of tasks) {
     try {
       const isPrivate = task.private === 1 || task.private === true;
-      if (!isPrivate) writeTaskToCalendar(task, 'meisterpilze');
+      // Counted as written, or the clean-up below deletes it again.
+      if (!isPrivate) writtenPerCal['meisterpilze'].add(writeTaskToCalendar(task, 'meisterpilze') + '.ics');
       for (const name of db.taskAssignees(task.assignee)) {
         writeTaskToCalendar(task, db.caldavSlug(name));
       }

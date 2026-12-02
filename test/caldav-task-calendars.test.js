@@ -343,6 +343,50 @@ describe('a task in the calendars of the people it is for', () => {
     });
   });
 
+  describe('the full sync and the shared calendar', () => {
+    // Both full syncs clear files of their own in the category calendars that
+    // they did not write this time, and the shared calendar is one of them. The
+    // VTODOs they wrote there were never counted as written, so every full sync
+    // deleted the shared copy of each task it had just written, unless its
+    // summary pushed the marker past the 500 bytes the clean-up reads.
+    const fremd = (uid) =>
+      [
+        'BEGIN:VCALENDAR',
+        'PRODID:-//Meisterpilze Lab Tracker//EN',
+        'BEGIN:VTODO',
+        'UID:' + uid,
+        'X-MEISTERPILZE-TYPE:task',
+        'END:VTODO',
+        'END:VCALENDAR'
+      ].join('\r\n') + '\r\n';
+    const liegenLassen = () => {
+      fs.mkdirSync(path.join(CAL, 'meisterpilze'), { recursive: true });
+      fs.writeFileSync(path.join(CAL, 'meisterpilze', 'uid-geloescht.ics'), fremd('uid-geloescht'));
+    };
+
+    it('the sync at a start keeps the shared copy of every task it writes, and drops the rest', () => {
+      aufgabe({ assignee: 'max', dueDate: '2026-12-03' });
+      liegenLassen();
+      s._doAutoSyncAllCaldav(db.readAll(d));
+      assert.deepEqual(kalender(), [
+        'aufgaben/uid-autoklav-event.ics',
+        'max/uid-autoklav.ics',
+        'meisterpilze/uid-autoklav.ics'
+      ]);
+    });
+
+    it('so does the sync button', () => {
+      aufgabe({ assignee: 'max', dueDate: '2026-12-03' });
+      liegenLassen();
+      s.syncAllTasksLocal(db.readAll(d));
+      assert.deepEqual(kalender(), [
+        'aufgaben/uid-autoklav-event.ics',
+        'max/uid-autoklav.ics',
+        'meisterpilze/uid-autoklav.ics'
+      ]);
+    });
+  });
+
   describe('a change takes the copies out of where the task no longer belongs', () => {
     it('taking max off the task takes it out of his calendar', async () => {
       const id = aufgabe({ assignee: 'erika,max' });
