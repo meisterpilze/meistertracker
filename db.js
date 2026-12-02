@@ -508,6 +508,10 @@ CREATE TABLE IF NOT EXISTS meta (
 // ── Schema Migrations ───────────────────────────────────────
 // Each migration runs exactly once, tracked by schema_version.
 // To add a new migration: append an entry to MIGRATIONS array.
+//
+// A migration that deletes rows on purpose names the tables in `loescht`.
+// scripts/preflight.js refuses a deploy whose migrations shrink any table, and
+// lets a shrink through only in a table a migration it just ran named there.
 const MIGRATIONS = [
   // v1: baseline — all tables already created via SCHEMA DDL
   {
@@ -3590,6 +3594,9 @@ const MIGRATIONS = [
   {
     version: 130,
     description: 'Wix: die Zugangsdaten gehen, seit es den Kanal nicht mehr gibt',
+    // Löscht die eine Zeile mit Absicht; ohne diese Angabe hielt der Preflight
+    // das für verlorene Daten und ließ das Deploy nicht durch.
+    loescht: ['sales_channel_config'],
     fn(db) {
       // Mit dem Wix-Kanal ist auch seine Karte in den Einstellungen weg, und mit
       // ihr der einzige Weg, den API-Key wieder zu leeren. Die Zeile hielte ihn
@@ -18021,6 +18028,8 @@ function getBlockBook(db) {
 }
 
 module.exports = {
+  // Read by scripts/preflight.js for the tables a migration deletes from on purpose.
+  MIGRATIONS,
   blockLineage,
   setBlockGood,
   addBlockComment,

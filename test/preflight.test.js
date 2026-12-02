@@ -36,6 +36,73 @@ describe('losses — the check that a migration did not eat anything', () => {
     assert.equal(r.length, 1);
     assert.match(r[0], /harvests: table gone/);
   });
+
+  it('lets a table shrink that a migration declared it deletes from, and only that one', () => {
+    const allowed = new Set(['sales_channel_config']);
+    const r = preflight.losses(
+      { sales_channel_config: 4, batches: 812 },
+      { sales_channel_config: 3, batches: 811 },
+      allowed
+    );
+    assert.equal(r.length, 1);
+    assert.match(r[0], /batches: 812 rows before, 811 after/);
+  });
+
+  it('still refuses a declared table that disappeared', () => {
+    const r = preflight.losses({ sales_channel_config: 4 }, {}, new Set(['sales_channel_config']));
+    assert.match(r[0], /table gone/);
+  });
+});
+
+// The v130 deploy was refused, and every merge after it: the migration
+// deletes the Wix row on purpose, and the preflight had no way to know.
+describe('declaredDeletes — tables a migration deletes from on purpose', () => {
+  const MIG = [
+    { version: 130, loescht: ['sales_channel_config'] },
+    { version: 131 },
+    { version: 132, loescht: ['a', 'b'] }
+  ];
+
+  it('collects the tables of the migrations that ran, by version set', () => {
+    assert.deepEqual([...preflight.declaredDeletes(MIG, new Set([130]))], ['sales_channel_config']);
+    // Out of order: v131 arriving after v132 adds nothing of v132's.
+    assert.deepEqual([...preflight.declaredDeletes(MIG, new Set([131]))], []);
+    assert.deepEqual([...preflight.declaredDeletes(MIG, new Set([130, 132]))].sort(), [
+      'a',
+      'b',
+      'sales_channel_config'
+    ]);
+  });
+
+  it('is empty when nothing ran', () => {
+    assert.equal(preflight.declaredDeletes(MIG, new Set()).size, 0);
+  });
+
+  it('v130 in db.js declares the Wix row it deletes', () => {
+    const v130 = db.MIGRATIONS.find((m) => m.version === 130);
+    assert.deepEqual(v130.loescht, ['sales_channel_config']);
+  });
+
+  it('every declared table exists in the schema', () => {
+    const p = path.join(os.tmpdir(), 'mt_pf_decl_' + Date.now() + '.db');
+    const h = db.openDb(p);
+    try {
+      const tables = new Set(
+        h
+          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+          .all()
+          .map((r) => r.name)
+      );
+      for (const m of db.MIGRATIONS) {
+        for (const t of m.loescht || []) assert.ok(tables.has(t), 'v' + m.version + ': no table ' + t);
+      }
+    } finally {
+      h.close();
+      fs.rmSync(p, { force: true });
+      fs.rmSync(p + '-wal', { force: true });
+      fs.rmSync(p + '-shm', { force: true });
+    }
+  });
 });
 
 describe('against a real database', () => {
