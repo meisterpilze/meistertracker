@@ -15536,6 +15536,9 @@ function _batchIstRhTag(b) {
 }
 let addBagsBatchId = null;
 let _lastNewBags = [];
+// Das Speichern der zuletzt ergänzten Beutel: wird true, wenn der Server sie
+// hat. printNewBags() wartet darauf (siehe dort).
+let _abSaved = null;
 // Wohin die neuen Beutel kommen, wenn das Fenster aus einem gescannten Beutel
 // heraus geöffnet wurde: dorthin, wo der steht. Ein Block, der zu einer Charge
 // dazukommt, steht ja neben den anderen. Dann wird auch gleich gedruckt. Ohne
@@ -15594,7 +15597,14 @@ function confirmAddBags() {
   const prevQty = b.qty;
   // Festhalten: das Fenster kann inzwischen für eine andere Charge offen sein.
   const zone = _abZone;
-  const lastNum = parseInt(b.bags[b.bags.length - 1].split('-').pop()) || b.bags.length;
+  // Die höchste Nummer, nicht die des letzten Beutels in der Liste: die ist nach
+  // Text sortiert, und ab hundert Beuteln steht "-99" hinten. Daraus wurde
+  // "-100", den es schon gibt, und das bei jedem Versuch wieder.
+  const lastNum =
+    b.bags.reduce((mx, id) => {
+      const n = parseInt(String(id).split('-').pop(), 10);
+      return Number.isFinite(n) && n > mx ? n : mx;
+    }, 0) || b.bags.length;
   const newBags = Array.from({ length: qty }, (_, i) => b.batchId + '-' + String(lastNum + 1 + i).padStart(2, '0'));
   b.bags = [...b.bags, ...newBags];
   b.qty = b.bags.length;
@@ -15605,20 +15615,32 @@ function confirmAddBags() {
     if (!b.bagWeights) b.bagWeights = {};
     for (const id of newBags) b.bagWeights[id] = bagKg;
   }
-  apiPatch('/api/batches/' + encodeURIComponent(b.batchId) + '/bags', {
+  _abSaved = apiPatch('/api/batches/' + encodeURIComponent(b.batchId) + '/bags', {
     add: newBags,
     newQty: b.qty,
     ...(bagKg > 0 ? { bagKg } : {})
   })
     .then((r) => {
-      if (r && r.error) {
+      // Ein anderes Telefon hat diese Beutel gerade angelegt: 409 id_taken, oder
+      // replay, wenn es genau dieselben waren (dieses Telefon schickt nie
+      // zweimal). Vorher ließ der Server sie still fallen, antwortete "ok" mit
+      // den Barcodes der fremden Beutel, und hier wurden sie noch einmal
+      // gedruckt. Zurücknehmen, sagen, und den Stand neu holen.
+      const vergeben = !!r && (r.error === 'id_taken' || r.replay === true);
+      if (r && (r.error || vergeben)) {
         b.bags = prevBags;
         b.qty = prevQty;
         if (b.bagWeights) for (const id of newBags) delete b.bagWeights[id];
-        setFb('err', t('common.error') + ': ' + r.error);
+        setFb(
+          'err',
+          vergeben
+            ? t('addBags.idsTaken', { ids: (r.taken || newBags).join(', ') })
+            : t('common.error') + ': ' + r.error
+        );
+        if (vergeben) syncNow();
         document.getElementById('ab-phase-input').style.display = '';
         document.getElementById('ab-phase-result').style.display = 'none';
-        return;
+        return false;
       }
       if (r && r.bagBarcodes) {
         for (const [id, bc] of Object.entries(r.bagBarcodes)) {
@@ -15636,6 +15658,7 @@ function confirmAddBags() {
         });
         if (addBagsBatchId === b.batchId && _lastNewBags === newBags) printNewBags();
       }
+      return true;
     })
     .finally(() => {
       if (confirmBtn) confirmBtn.disabled = false;
@@ -15662,6 +15685,12 @@ function confirmAddBags() {
   renderBatches();
 }
 async function printNewBags() {
+  // Erst speichern lassen, dann drucken, wie printCultureLabelsInline(). Die
+  // Quittung mit dem Drucken-Knopf steht schon da, bevor der Server antwortet;
+  // ein schneller Daumen holte dann über ensureBagBarcodes() die Barcodes der
+  // Beutel, die ein anderes Telefon unter denselben Kennungen angelegt hatte,
+  // und druckte sie ein zweites Mal. Nicht gespeichert heißt kein Etikett.
+  if (_abSaved && !(await _abSaved.catch(() => false))) return;
   const b = batches.find((x) => x.batchId === addBagsBatchId);
   if (!b || !_lastNewBags.length) return;
   await ensureBagBarcodes(_lastNewBags);
@@ -27805,9 +27834,9 @@ function fillParentSelect(types) {
 }
 // Highest numeric suffix currently in use for a culture-id prefix. Generating
 // the next id from this (not from the count) means deleting an earlier culture
-// and creating a new one can't reuse an id — the server's
-// INSERT … ON CONFLICT(id) DO UPDATE would otherwise silently overwrite the
-// surviving culture's data.
+// and creating a new one can't reuse an id — the server refuses an id that is
+// taken (409 id_taken), and used to silently overwrite the surviving culture's
+// data with it.
 function maxCultureSuffix(prefix) {
   return cultures.reduce((mx, c) => {
     if (!c.id || !c.id.startsWith(prefix)) return mx;
@@ -27953,22 +27982,36 @@ function kulturenAnlegen(spec) {
   }));
   cultures.push(...newC);
   const saved = apiPost('/api/cultures', { cultures: newC }).then((r) => {
+    // Die Nummer hat inzwischen ein anderes Telefon vergeben: der Server sagt
+    // 409 id_taken, oder replay, wenn dort genau dasselbe schon angelegt ist.
+    // Dieses Telefon schickt eine Anlage nie zweimal, also ist auch ein replay
+    // nicht seine Kultur. Vorher schrieb der Server die zweite über die erste,
+    // und beide Telefone druckten denselben Barcode. Wie ein Fehler, und dazu
+    // den Stand neu holen: die nächste Anlage zählt dann hinter den vergebenen
+    // Nummern weiter.
+    const vergeben = !!r && (r.error === 'id_taken' || r.replay === true);
     // Abgewiesen: vorher blieb die Kultur hier stehen, bis die App neu lud, und
     // das Etikett druckte trotzdem — ein Glas mit einem Etikett, das danach
     // "nicht im System" hieß. Jetzt geht sie gleich wieder raus, und es steht da.
-    if (r && r.error) {
+    if (r && (r.error || vergeben)) {
       const ids = new Set(newC.map((c) => c.id));
       cultures = cultures.filter((c) => !ids.has(c.id));
       renderLabLog();
+      if (vergeben) syncNow();
       // spec.leise: einer von mehreren Posten in einem Fenster (Beimpfen,
       // Mehrere). Dann sagt meldeSpeicherFehler(), was fehlt, und das Fenster
       // bleibt für die anderen offen. Am 23.11.2026 schloss ein Fehler bei den
       // Petrischalen es und nahm die gespeicherten Beutel und Spritzen mit.
       if (!spec.leise) {
         cprClose();
-        toast(t('lab.saveFailed', { msg: r.error }), 'err');
+        toast(
+          vergeben
+            ? t('lab.idTaken', { ids: (r.taken || [...ids]).join(', ') })
+            : t('lab.saveFailed', { msg: r.error }),
+          'err'
+        );
       }
-      throw new Error(r.error);
+      throw new Error(vergeben ? t('lab.idTakenWhy') : r.error);
     }
     if (r && r.cultureBarcodes) {
       for (const [id, bc] of Object.entries(r.cultureBarcodes)) {

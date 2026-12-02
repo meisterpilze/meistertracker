@@ -7081,6 +7081,16 @@ function renameCulture(db, oldId, newId, wer) {
   }
 }
 
+// A culture or bag id the request wants is already taken. server.js answers
+// this with 409 and the ids (safeErr), so the phone can say which and fetch the
+// current list instead of printing a label that already hangs on something.
+function _idTaken(what, ids) {
+  const e = new Error('A ' + what + ' with ID "' + ids[0] + '" already exists');
+  e.code = 'ID_TAKEN';
+  e.taken = ids;
+  return e;
+}
+
 function addBagsToBatch(db, batchId, newBags, newQty, bagKg, userId) {
   db.exec('BEGIN');
   try {
@@ -7095,9 +7105,33 @@ function addBagsToBatch(db, batchId, newBags, newQty, bagKg, userId) {
     let weight = bagKg;
     if (weight == null) weight = batch.bag_kg || 3;
 
-    // Only bags that really went in cost anything. A repeated request (double
-    // tap, retry after a timeout) or a bag id another Charge already holds is
-    // ignored by the insert, and used to be charged to the stock regardless.
+    // A phone numbers new bags from its own list, which can be stale: two
+    // phones adding to the same Charge send the same ids. The second request's
+    // bags used to be dropped by the insert below while the answer was still
+    // "ok" with the barcodes of the first phone's bags, and the second phone
+    // printed them again. Any id that is taken refuses the whole request. The
+    // one exception is the same request again (a retry): every id already in
+    // this Charge at this weight. That writes nothing — not the count, which
+    // may be stale by now — and says replay, because a second phone sending
+    // exactly the same looks no different here.
+    const have = db.prepare('SELECT batch_id, bag_kg FROM bags WHERE bag_id=?');
+    const taken = [];
+    let same = 0;
+    for (const id of newBags) {
+      const r = have.get(id);
+      if (!r) continue;
+      taken.push(id);
+      if (r.batch_id === batchId && r.bag_kg === weight) same++;
+    }
+    if (taken.length) {
+      if (same < newBags.length) throw _idTaken('bag', taken);
+      const bagBarcodes = assignBarcodes(db, 'bag', newBags);
+      db.exec('COMMIT');
+      return { bagBarcodes, shelfMoves: [], replay: true };
+    }
+
+    // Only bags that really went in cost anything. The check above leaves the
+    // insert one thing to ignore: the same id twice in one request.
     const ins = db.prepare('INSERT OR IGNORE INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
     const inserted = [];
     for (const id of newBags) {
@@ -7767,10 +7801,22 @@ function validateCultureParent(db, type, parentId) {
 function insertCultures(db, cultures) {
   if (!cultures.length) return;
   const ins = db.prepare(
-    `INSERT INTO cultures(id,type,species,strain,strain_id,parent_id,source,status,notes,created,strain_text,ml,stueck) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET type=excluded.type, species=excluded.species, strain=excluded.strain, strain_id=excluded.strain_id,
-       parent_id=excluded.parent_id, source=excluded.source, status=excluded.status, notes=excluded.notes, created=excluded.created, strain_text=excluded.strain_text, ml=excluded.ml, stueck=excluded.stueck`
+    `INSERT INTO cultures(id,type,species,strain,strain_id,parent_id,source,status,notes,created,strain_text,ml,stueck) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
   );
+  // A phone numbers new cultures from its own list, which can be stale: two
+  // phones making the same kind on the same day send the same ids. This used to
+  // be an upsert, so the second request rewrote the first culture (size,
+  // lineage, notes, date, and status back to active — a used syringe was in
+  // stock again) and both phones printed the same barcode. Now a taken id
+  // refuses the whole request (_idTaken, 409). The same request again (a
+  // retry) finds every row exactly as it would write it; that writes nothing
+  // and says replay, because a second phone sending the very same content
+  // looks no different here.
+  const have = db.prepare(
+    'SELECT id,type,species,strain,strain_id,parent_id,source,status,notes,created,strain_text,ml,stueck FROM cultures WHERE id=?'
+  );
+  const taken = [];
+  let same = 0;
   // Wrap the whole batch so a validation failure on culture N doesn't leave
   // cultures 1..N-1 committed without barcodes or a version bump (the callers
   // — POST /api/cultures and the MCP create_culture tool — don't wrap it).
@@ -7803,7 +7849,7 @@ function insertCultures(db, cultures) {
           strain = ms.kuerzel;
         }
       }
-      ins.run(
+      const row = [
         c.id,
         c.type,
         species,
@@ -7817,7 +7863,26 @@ function insertCultures(db, cultures) {
         c.strainText || '',
         syringeMl(c.type, c.ml),
         duebelStueck(c.type, c.stueck)
+      ];
+      // Checked as the loop goes, after the rows before it went in: the same
+      // id twice in one request finds the first one taken.
+      const old = have.get(c.id);
+      if (old) {
+        taken.push(c.id);
+        if (Object.values(old).every((v, i) => v === row[i])) same++;
+        continue;
+      }
+      ins.run(...row);
+    }
+    if (taken.length) {
+      if (same < cultures.length) throw _idTaken('culture', taken);
+      const cultureBarcodes = assignBarcodes(
+        db,
+        'culture',
+        cultures.map((c) => c.id)
       );
+      db.exec('COMMIT');
+      return { cultureBarcodes, replay: true };
     }
     // Assign numeric barcodes to all new cultures
     const cultureBarcodes = assignBarcodes(
@@ -14987,6 +15052,7 @@ const SAFE_ERROR_PREFIXES = [
   'Rack already exists:',
   'A batch with ID ',
   'A culture with ID ',
+  'A bag with ID ',
   'Unknown zone:',
   // Validation — db.js
   'invalid material:',

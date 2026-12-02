@@ -926,6 +926,13 @@ function clampInt(raw, min, max, fallback) {
 // the allowlist is fundamentally a registry of every validator message db.js
 // emits — keeping it next to the throw sites makes drift easier to catch.
 function safeErr(res, err) {
+  // A culture or bag id another phone has just taken (db.js _idTaken): 409 and
+  // which ids, so the phone can say so, fetch the list and print nothing.
+  if (err && err.code === 'ID_TAKEN') {
+    res.writeHead(409, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'id_taken', taken: err.taken }));
+    return;
+  }
   const msg = String((err && err.message) || '');
   if (db.isSafeError(msg)) {
     jsonErr(res, 400, msg);
@@ -9874,10 +9881,12 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         }
         const result = db.addBagsToBatch(database, id, add, data.newQty, bagKg, userId);
         broadcastSSE(res);
+        // replay: these bags were already there, exactly so (db.addBagsToBatch).
         jsonOk(res, {
           ok: true,
           bagBarcodes: result ? result.bagBarcodes : {},
-          shelfMoves: (result && result.shelfMoves) || []
+          shelfMoves: (result && result.shelfMoves) || [],
+          ...(result && result.replay ? { replay: true } : {})
         });
       } catch (err) {
         safeErr(res, err);
@@ -10722,7 +10731,12 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         }
         const result = db.insertCultures(database, arr);
         broadcastSSE(res);
-        jsonOk(res, { ok: true, cultureBarcodes: result ? result.cultureBarcodes : {} });
+        // replay: these cultures were already there, exactly so (db.insertCultures).
+        jsonOk(res, {
+          ok: true,
+          cultureBarcodes: result ? result.cultureBarcodes : {},
+          ...(result && result.replay ? { replay: true } : {})
+        });
       } catch (err) {
         safeErr(res, err);
       }

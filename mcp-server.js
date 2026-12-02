@@ -1654,8 +1654,8 @@ function createMcpServer(database, onWrite, printer) {
           return errResult('Either strainId or species is required');
         }
         // The id charset POST /api/cultures asks for. And a new culture is new:
-        // insertCultures writes over a row with the same id, so an existing one
-        // is refused here rather than rewritten, lineage included.
+        // an existing one is refused here, before insertCultures would refuse
+        // it too (or take an identical one as a replay), lineage included.
         const problem =
           (CULTURE_ID_RE.test(params.id) ? null : 'id must be alphanumeric with - _ @ . : (max 200 chars)') ||
           firstProblem([

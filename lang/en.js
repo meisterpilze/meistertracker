@@ -1374,6 +1374,8 @@ window.LANG['en'] = {
   'alt.printFailed': '{id} is back in the app, but the new label did not print ({msg}). It is waiting under Print.',
   'alt.failed': 'Old label {id} not taken in: {msg}',
   'lab.saveFailedPart': 'Not saved: {ids} ({msg}). Those get no label, please create them again. Everything else is saved and prints.',
+  'lab.idTaken': 'Number {ids} already exists, it was just given out on another device. Nothing saved, no label printed. The list is being reloaded; then please create it again.',
+  'lab.idTakenWhy': 'number already given out on another device, the list is being reloaded',
   'pq.title': 'Not printed yet',
   'pq.hint': 'Everything from the last {n} days without a label, including what was left with "Later".',
   'pq.empty': 'Everything is printed.',
@@ -2171,6 +2173,7 @@ window.LANG['en'] = {
   'addBags.bagKg': 'kg per bag',
   'addBags.printLabels': 'Print labels',
   'addBags.printed': '{n} labels printed for {id}',
+  'addBags.idsTaken': 'Bags {ids} already exist, they were just added on another device. Nothing saved, no label printed. The list is being reloaded: check the count, then add again.',
   'addBags.close': 'Close',
   // Delivery/adjustment feedback
   'inv.suppliers': 'Suppliers',

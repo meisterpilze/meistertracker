@@ -1379,6 +1379,8 @@ window.LANG['de'] = {
   'alt.printFailed': '{id} ist wieder in der App, aber das neue Etikett ist nicht gedruckt ({msg}). Es steht unter Drucken.',
   'alt.failed': 'Altes Etikett {id} nicht aufgenommen: {msg}',
   'lab.saveFailedPart': 'Nicht gespeichert: {ids} ({msg}). Dafür gibt es kein Etikett, bitte nochmal anlegen. Alles andere ist gespeichert und wird gedruckt.',
+  'lab.idTaken': 'Die Nummer {ids} gibt es schon, gerade auf einem anderen Gerät vergeben. Nichts gespeichert, kein Etikett gedruckt. Die Liste wird neu geladen, dann bitte nochmal anlegen.',
+  'lab.idTakenWhy': 'Nummer schon auf einem anderen Gerät vergeben, die Liste wird neu geladen',
   'pq.title': 'Noch nicht gedruckt',
   'pq.hint': 'Alles der letzten {n} Tage ohne Etikett, auch was mit „Später“ liegen blieb.',
   'pq.empty': 'Alles gedruckt.',
@@ -2183,6 +2185,7 @@ window.LANG['de'] = {
   'addBags.bagKg': 'kg pro Beutel',
   'addBags.printLabels': 'Etiketten drucken',
   'addBags.printed': '{n} Etiketten f\u00fcr {id} gedruckt',
+  'addBags.idsTaken': 'Die Beutel {ids} gibt es schon, gerade auf einem anderen Gerät angelegt. Nichts gespeichert, kein Etikett gedruckt. Die Liste wird neu geladen: Anzahl prüfen, dann nochmal hinzufügen.',
   'addBags.close': 'Schlie\u00dfen',
   // Delivery/adjustment feedback
   'inv.suppliers': 'Lieferanten',

@@ -968,6 +968,8 @@ window.LANG['pt'] = {
   'alt.printFailed': '{id} está de volta na app, mas a nova etiqueta não foi impressa ({msg}). Fica em Imprimir.',
   'alt.failed': 'Etiqueta antiga {id} não registada: {msg}',
   'lab.saveFailedPart': 'Não guardado: {ids} ({msg}). Esses não têm etiqueta, crie-os de novo. O resto está guardado e é impresso.',
+  'lab.idTaken': 'O número {ids} já existe, acabou de ser atribuído noutro dispositivo. Nada guardado, nenhuma etiqueta impressa. A lista está a ser recarregada; depois crie de novo.',
+  'lab.idTakenWhy': 'número já atribuído noutro dispositivo, a lista está a ser recarregada',
   'pq.title': 'Ainda não impresso',
   'pq.hint': 'Tudo dos últimos {n} dias sem etiqueta, incluindo o que ficou para "Mais tarde".',
   'pq.empty': 'Tudo impresso.',
@@ -1937,6 +1939,7 @@ window.LANG['pt'] = {
   'addBags.bagKg': 'kg por saco',
   'addBags.printLabels': 'Imprimir etiquetas',
   'addBags.printed': '{n} etiquetas impressas para {id}',
+  'addBags.idsTaken': 'Os sacos {ids} já existem, acabaram de ser adicionados noutro dispositivo. Nada guardado, nenhuma etiqueta impressa. A lista está a ser recarregada: verifique a quantidade e adicione de novo.',
   'addBags.close': 'Fechar',
   // Delivery/adjustment feedback
   'inv.suppliers': 'Fornecedores',
