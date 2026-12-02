@@ -30841,18 +30841,38 @@ function renderPreviewDeferred(deferred, baseDelay) {
 // rather than folded into a line of text, so it reads at arm's length.
 // The slash is deliberate: a bare "10" next to bag …-06 invites being read as
 // the bag number. "/10" cannot be.
+//
+// Mit der Nummer des Beutels davor: "3 / 10". Liegen neun Beutel da, sieht man
+// gleich, welcher fehlt — auf dem QR-Etikett steht die Kennung nicht mehr. Die
+// Nummer ist das letzte Stück der Kennung. Mit Leerzeichen, weil fett gedruckt
+// Ziffern und Schrägstrich ineinanderliefen; das Feld wird so breit wie der Text.
 const _BADGE = { w: 72, h: 30 };
-function _bagTotalBadge(batch) {
+function _bagTotalBadge(batch, bagId) {
   const total = (batch.bags || []).length;
   if (!total) return null;
-  const x = labelDims.widthDots - LABEL_RAND.seite - _BADGE.w; // 364
+  const nr = bagId ? parseInt(String(bagId).split('-').pop(), 10) : NaN;
+  const text = (nr > 0 ? nr + ' / ' : '/') + total;
+  const w = Math.max(_BADGE.w, Math.ceil(labelTextW(text, 28)) + 8);
+  const x = labelDims.widthDots - LABEL_RAND.seite - w;
   const y = labelDims.heightDots - LABEL_RAND.unten - _BADGE.h; // 214 → occupies 214..244
   return {
     x,
     y,
     h: _BADGE.h,
-    items: [{ type: 'text', x, y, blockW: _BADGE.w, fontH: 28, text: '/' + total, bold: true }]
+    items: [{ type: 'text', x, y, blockW: w, fontH: 28, text: text, bold: true, ecke: true }]
   };
+}
+// Wer beimpft hat, klein unten links auf dem QR-Etikett: die ersten zwei
+// Buchstaben des Benutzernamens, der die Charge angelegt hat. Ältere Chargen
+// wissen das nicht, dann bleibt die Ecke leer.
+function _bagInitialen(batch) {
+  const name = String((batch && batch.createdBy) || '').trim();
+  if (!name) return [];
+  const text = name.slice(0, 2).toUpperCase();
+  const y = labelDims.heightDots - LABEL_RAND.unten - _BADGE.h + 4;
+  return [
+    { type: 'text', x: LABEL_RAND.seite, y, blockW: Math.ceil(labelTextW(text, 24)) + 8, fontH: 24, text, ecke: true }
+  ];
 }
 // Ränder des Etiketts, in Punkten: an den Seiten, oben und unten steht nichts,
 // die Ecken sind rund, und an den Rand druckt der Drucker nicht genau. Steht
@@ -31099,10 +31119,20 @@ function _labelQr(bcVal, absaetze, badge) {
   const code = { type: 'qr', x: LABEL_RAND.seite, y: LABEL_RAND.oben, size: 125, mag: 5, val: bcVal };
   const x = code.x + code.size + 12;
   const feld = { x: x, w: labelDims.widthDots - LABEL_RAND.seite - x };
+  // Neben dem Code stehen die Absätze untereinander: das Datum (eine Zeile),
+  // darunter der Kommentar, so viele Zeilen, wie dann noch daneben passen.
+  let frei = code.size + 4;
   const neben = absaetze
     .filter((a) => a.neben)
-    .map((a) => Object.assign({}, a, { maxZeilen: Math.floor((code.size + 4) / (a.fontH + 4)) }));
-  const seite = labelLines(neben, code.y, null, feld);
+    .map((a) => {
+      const passen = Math.floor(frei / (a.fontH + 4));
+      const zeilen = a.datum ? Math.min(1, passen) : passen;
+      frei -= zeilen * (a.fontH + 4);
+      return Object.assign({}, a, { maxZeilen: zeilen });
+    });
+  // Senkrecht mittig neben dem Code, nicht an seiner Oberkante.
+  const hoch = labelLines(neben, 0, null, feld).unten;
+  const seite = labelLines(neben, code.y + Math.max(0, Math.round((code.size - hoch) / 2)), null, feld);
   const text = labelLines(
     absaetze.filter((a) => !a.neben),
     code.y + code.size + 20,
@@ -31112,6 +31142,31 @@ function _labelQr(bcVal, absaetze, badge) {
     passt: text.unten <= labelDims.heightDots - LABEL_RAND.unten,
     items: [code].concat(seite.items, text.items)
   };
+}
+// Das Datum, an dem die Charge beimpft wurde, groß und fett auf jedem
+// Beutel-Etikett, ob mit Flüssigkultur oder Körnerbrut beimpft und in jedem
+// Druckmodus. Vorher stand es nur bei "Vollständig", klein in einer Zeile mit
+// der Fälligkeit, und man musste es unter dem Code suchen. Mit QR steht es
+// rechts neben dem Code, wo sonst nur der Kommentar steht; mit Strichcode als
+// erste Zeile darunter. Ohne Datum kommt nichts dazu. Neben dem QR so groß, wie
+// es in das Feld passt (66 Punkte), unter dem Strichcode 48.
+function labelBeimpft(created, fontH) {
+  const d = new Date(created);
+  if (!created || isNaN(d.getTime())) return [];
+  const zz = (n) => String(n).padStart(2, '0');
+  const text = zz(d.getDate()) + '.' + zz(d.getMonth() + 1) + '.' + String(d.getFullYear()).slice(-2);
+  return [{ text: text, fontH: fontH || 48, minH: 32, bold: true, neben: true, datum: true }];
+}
+// Die kleine letzte Zeile des QR-Etiketts: bei Blöcken das Substrat, Holz und
+// Kleie, mit Sojaschalen dahinter: "80/20", "50/50 Soja", "80/10/10 Soja".
+// Körnerbrut hat keines, dort bleibt die Zeile leer.
+function bagLabelSubstrat(batch) {
+  const s = batch.substrate;
+  if (batch.batchType === 'grain' || !s || !(s.hardwood || s.wheatbran || s.soyhull)) return '';
+  const z = [s.hardwood || 0];
+  if (s.wheatbran) z.push(s.wheatbran);
+  if (s.soyhull) z.push(s.soyhull);
+  return z.map((v) => Math.round(v)).join('/') + (s.soyhull ? ' Soja' : '');
 }
 // Der Kommentar als eigener Absatz, ganz unten auf dem Etikett: klein, bis zwei
 // Zeilen. Vorher standen seine ersten 13 Zeichen hinter der Sorte, und oft
@@ -31167,15 +31222,38 @@ function bagLabelItems(bagId, batch, detail, _legacyFallbackIds, qr, bagKg) {
   // Bag labels carry no type word. Grainspawn had one, but the ID already opens
   // with G- and the top of the label is where this printer clips, so it cost a
   // line and printed cut off. Cultures keep theirs (see labLabelItems).
-  const _badge = _bagTotalBadge(batch);
+  const _badge = _bagTotalBadge(batch, bagId);
   const items = _badge ? _badge.items.slice() : [];
-  // Von oben nach unten: die Nummer des Beutels — lieber kleiner als
+  // Von oben nach unten: das Beimpfungsdatum, die Nummer des Beutels — lieber kleiner als
   // umbrochen, sie muss ganz dastehen —, die Angaben zur Sorte, bis zwei
   // Zeilen, bei "Vollständig" die Daten, und der Kommentar. Wo was steht, rechnet
   // labelLayout() aus: QR oben links und der Text darunter, oder der
   // Strichcode oben und alles senkrecht mittig.
-  const absaetze = [{ text: bagId, fontH: qr ? 28 : 24, minH: 18, maxZeilen: 2 }];
-  if (detail === 'sorte' || detail === 'full') {
+  //
+  // Das QR-Etikett trägt nur, was man am Regal liest: neben dem Code das Datum,
+  // darunter das Gewicht und der Kommentar; unter dem Code Sorte und Stamm in
+  // einer Zeile und klein das Substrat; unten links, wer beimpft hat, unten
+  // rechts "3 / 10". Die Kennung steckt im Code und kommt mit dem Scan, ebenso
+  // die Fälligkeit.
+  const absaetze = labelBeimpft(batch.created, qr ? 66 : 48);
+  if (qr) {
+    items.push(..._bagInitialen(batch));
+    if (bagKg != null) absaetze.push({ text: labelKg(bagKg), fontH: 28, neben: true, datum: true });
+  } else {
+    absaetze.push({ text: bagId, fontH: 24, minH: 18, maxZeilen: 2 });
+  }
+  if ((detail === 'sorte' || detail === 'full') && qr) {
+    // Sorte und Stamm in einer Zeile, lieber etwas kleiner als umbrochen.
+    absaetze.push({
+      text: [batch.strainName || batch.species || '', (batch.strainText || '').trim()].filter(Boolean).join(' – '),
+      fontH: 28,
+      minH: 20,
+      maxZeilen: 2,
+      kuerzbar: true
+    });
+    const substrat = bagLabelSubstrat(batch);
+    if (substrat) absaetze.push({ text: substrat, fontH: 20, minH: 16, maxZeilen: 1, kuerzbar: true });
+  } else if (detail === 'sorte' || detail === 'full') {
     const species = batch.strainName || batch.species || '';
     const strainTxt = (batch.strainText || '').trim();
     const parts = [species];
@@ -31183,9 +31261,10 @@ function bagLabelItems(bagId, batch, detail, _legacyFallbackIds, qr, bagKg) {
     if (strainTxt) parts.push(strainTxt);
     absaetze.push({ text: parts.filter(Boolean).join(' \u2013 '), fontH: 24, maxZeilen: 2, kuerzbar: true });
   }
-  if (detail === 'full' && batch.due) {
-    const daten = (batch.created ? fmtDt(batch.created) + ' - ' : '') + fmtDt(batch.due);
-    absaetze.push({ text: daten, fontH: qr ? 24 : 28, minH: 18, bold: true });
+  // Das Beimpfungsdatum steht schon groß oben; hier nur noch, bis wann. Mit QR
+  // gar nicht.
+  if (detail === 'full' && batch.due && !qr) {
+    absaetze.push({ text: '→ ' + fmtDt(batch.due), fontH: 24, minH: 18, bold: true });
   }
   // Zuletzt der Kommentar der Charge, als eigene Zeile ganz unten.
   if (detail === 'sorte' || detail === 'full') absaetze.push(...labelNotiz(batch.notes));

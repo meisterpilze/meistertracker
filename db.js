@@ -508,6 +508,10 @@ CREATE TABLE IF NOT EXISTS meta (
 // ── Schema Migrations ───────────────────────────────────────
 // Each migration runs exactly once, tracked by schema_version.
 // To add a new migration: append an entry to MIGRATIONS array.
+//
+// A migration that deletes rows on purpose names the tables in `loescht`.
+// scripts/preflight.js refuses a deploy whose migrations shrink any table, and
+// lets a shrink through only in a table a migration it just ran named there.
 const MIGRATIONS = [
   // v1: baseline — all tables already created via SCHEMA DDL
   {
@@ -3590,6 +3594,9 @@ const MIGRATIONS = [
   {
     version: 130,
     description: 'Wix: die Zugangsdaten gehen, seit es den Kanal nicht mehr gibt',
+    // Löscht die eine Zeile mit Absicht; ohne diese Angabe hielt der Preflight
+    // das für verlorene Daten und ließ das Deploy nicht durch.
+    loescht: ['sales_channel_config'],
     fn(db) {
       // Mit dem Wix-Kanal ist auch seine Karte in den Einstellungen weg, und mit
       // ihr der einzige Weg, den API-Key wieder zu leeren. Die Zeile hielte ihn
@@ -3603,6 +3610,19 @@ const MIGRATIONS = [
       const weg = db.prepare("DELETE FROM sales_channel_config WHERE channel = 'wix'").run().changes;
       db.exec('PRAGMA secure_delete = OFF');
       if (weg) _walLeeren = true;
+    }
+  },
+  {
+    // 131 ist im Zweig für die lateinischen Namen der Pilzsorten vergeben.
+    version: 132,
+    description: 'Chargen: wer sie angelegt (beimpft) hat',
+    fn(db) {
+      // Die Benutzer-ID aus der Sitzung beim Anlegen. Ältere Chargen wissen es
+      // nicht und bleiben NULL; ihr Etikett lässt die Ecke leer.
+      const spalten = db.prepare('PRAGMA table_info(batches)').all();
+      if (!spalten.some((s) => s.name === 'created_by')) {
+        db.exec('ALTER TABLE batches ADD COLUMN created_by INTEGER');
+      }
     }
   }
 ];
@@ -4491,6 +4511,13 @@ function readAll(db, opts = {}) {
   // Mushroom strains
   const mushroomStrains = listMushroomStrains(db);
   const msById = new Map(mushroomStrains.map((ms) => [ms.id, ms]));
+  // Wer eine Charge angelegt hat, als Benutzername (batches.created_by, v132).
+  const userNames = new Map(
+    db
+      .prepare('SELECT id, username FROM users')
+      .all()
+      .map((u) => [u.id, u.username])
+  );
 
   // Batches + bags. Bulk-load bags in ONE query and group by batch_id instead
   // of running bagStmt.all() once per batch (the audit-flagged N+1 — at 200
@@ -4529,6 +4556,7 @@ function readAll(db, opts = {}) {
       strainName: ms ? ms.name : null,
       strainKuerzel: ms ? ms.kuerzel : null,
       strainDescriptor: ms ? ms.description || null : null,
+      createdBy: r.created_by ? userNames.get(r.created_by) || null : null,
       qty: r.qty,
       days: r.days,
       // v67: which mix this Charge was portioned out of, so the substrate tab
@@ -6964,6 +6992,9 @@ function insertBatchNoTxn(db, b, deltas, userId) {
     sub.soyhull || 0
   );
   if (ph != null) db.prepare('UPDATE batches SET ph=? WHERE batch_id=?').run(ph, b.batchId);
+  // v132: wer die Charge angelegt, also beimpft hat — das QR-Etikett druckt die
+  // ersten zwei Buchstaben unten links.
+  if (userId) db.prepare('UPDATE batches SET created_by=? WHERE batch_id=?').run(userId, b.batchId);
   // v67: a Charge portioned out of a mix records which mix and how much,
   // and takes those kilograms out of it here — inside this transaction, so
   // bags and remaining substrate can never disagree.
@@ -18021,6 +18052,8 @@ function getBlockBook(db) {
 }
 
 module.exports = {
+  // Read by scripts/preflight.js for the tables a migration deletes from on purpose.
+  MIGRATIONS,
   blockLineage,
   setBlockGood,
   addBlockComment,
