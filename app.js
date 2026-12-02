@@ -14861,10 +14861,13 @@ const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 // wird: strang(g), ein Balken neben den Zahlen; kennung(g), ein Kürzel unter
 // dem Namen; seitenkopf(g, archiv), was über den Einträgen der offenen Sorte
 // steht; in zeile() ein `unten`, dann ist ein Eintrag ein Etikett mit einer
-// zweiten Zeile; fuss [{ key, text(), tun(id) }], die Knöpfe unter den
-// Einträgen; und daneben: true, dann steht die offene Sorte nicht in der Liste,
-// sondern auf einem breiten Bildschirm daneben und auf einem schmalen als Blatt
-// von unten. Bisher nutzt das nur SL_CHARGEN.
+// zweiten Zeile; fuss [{ key, text(), tun(id), zeigen(id)? }], die Knöpfe
+// unter den Einträgen, einer mit zeigen() nur für die Einträge, für die es
+// passt; seitenfuss(g, archiv), was unter diesen Knöpfen steht; kopfTun
+// { name: (sorteKey) => … }, für Knöpfe in seitenkopf und seitenfuss mit
+// data-sl-kopf-tun="name" und data-sl-key; und daneben: true, dann steht die
+// offene Sorte nicht in der Liste, sondern auf einem breiten Bildschirm daneben
+// und auf einem schmalen als Blatt von unten. Bisher nutzt das nur SL_CHARGEN.
 //
 // Mit fuss wählt ein Tipp auf einen Eintrag ihn aus, statt sein Fenster zu
 // öffnen, und die Knöpfe darunter gelten dem gewählten: so ist das, was am
@@ -14991,10 +14994,12 @@ function _slSorteHtml(spec, g, offen) {
         (_slWaehlt(spec)
           ? '<div class="sl-fuss">' +
             spec.fuss
+              .filter((f) => !f.zeigen || f.zeigen(_slStand(spec).wahl))
               .map((f) => `<button type="button" class="btn" data-sl-tun="${esc(f.key)}">${esc(f.text())}</button>`)
               .join('') +
             '</div>'
           : '') +
+        (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '') +
         '</div>'
       : '') +
     '</div>'
@@ -15073,6 +15078,12 @@ function slKlick(spec, e) {
     return slRender(spec);
   }
   if (e.target.closest('[data-sl-zu]')) return slZu(spec);
+  const kopfTun = e.target.closest('[data-sl-kopf-tun]');
+  if (kopfTun) {
+    const f = spec.kopfTun && spec.kopfTun[kopfTun.dataset.slKopfTun];
+    if (f) f(kopfTun.dataset.slKey);
+    return;
+  }
   const tun = e.target.closest('[data-sl-tun]');
   if (tun) {
     const f = (spec.fuss || []).find((k) => k.key === tun.dataset.slTun);
@@ -15261,6 +15272,16 @@ function _chBeutel(g) {
 // Nur was noch im Zelt steht; eine aufgebrauchte Körnerbrut-Charge gehört ins
 // Archiv unter Labor › Körnerbrut, nicht zwischen die fertigen Blöcke.
 const CH_KORN = 'KORN';
+// Die letzten gewogenen Beutel einer Sorte, der jüngste zuerst. Eine Ernte
+// gehört zur Sorte ihrer Charge; eine ohne Charge (gelöscht) zu keiner.
+const CH_PROBEN = 3;
+function _chStichproben(key) {
+  const sorteVon = new Map(batches.map((b) => [b.batchId, sorteKey(b)]));
+  return harvests
+    .filter((h) => sorteVon.get(h.batch) === key)
+    .sort((a, b) => String(b.time).localeCompare(String(a.time)))
+    .slice(0, CH_PROBEN);
+}
 const SL_CHARGEN = {
   id: 'ch',
   find: 'batch',
@@ -15299,28 +15320,103 @@ const SL_CHARGEN = {
     );
   },
   kennung: (g) => (_chRollup.get(g.key) || {}).kuerzel || '',
-  // Über den Chargen der offenen Sorte: ihr Name, darunter ihr Kürzel und, wenn
-  // ihr der Nachschub fehlt, im selben Satz warum.
+  // Über den Chargen der offenen Sorte (das Blatt der Sorte, Option C, Phase 1):
+  // ihr Name und Kürzel; was ihr fehlt, mit dem Knopf, der es angeht, statt nur
+  // im Satz darunter; und "+ Charge" für genau diese Sorte. Name und Kürzel sind
+  // der Griff, an dem das Blatt am Telefon nach unten geht; die Knöpfe stehen
+  // außerhalb davon, damit ein Tipp auf sie kein Ziehen beginnt.
   seitenkopf: (g, archiv) => {
     const kz = (_chRollup.get(g.key) || {}).kuerzel || '';
     const s = archiv ? null : _chNachschub.get(g.key);
-    const warum =
-      s === 'now' || s === 'nospawn' ? t('batch.supply.' + s) + ': ' + t('batch.supply.' + s + 'Why') : '';
-    const unter = [kz, warum].filter(Boolean).join(' · ');
+    const fehlt = s === 'now' || s === 'nospawn';
+    const key = esc(g.key);
     return (
       '<div class="sl-seite-kopf" data-sl-griff>' +
       `<span class="sl-seite-name">${esc(g.name)}</span>` +
-      (unter ? `<span class="sl-seite-unter">${esc(unter)}</span>` : '') +
-      '</div>'
+      (kz || s === 'off'
+        ? `<span class="sl-seite-unter">${esc(kz)}${s === 'off' ? ` <span class="sl-aus">${esc(t('lb.progAus'))}</span>` : ''}</span>`
+        : '') +
+      '</div>' +
+      (fehlt
+        ? `<div class="sl-faellig sl-faellig-${s}">` +
+          `<div class="sl-faellig-t"><b>${esc(t('batch.supply.' + s))}</b><span>${esc(t('batch.supply.' + s + 'Why'))}</span></div>` +
+          `<button type="button" class="btn btn-p" data-sl-kopf-tun="korn" data-sl-key="${key}">${esc(t('todo.makeGrain'))}</button>` +
+          '</div>'
+        : '') +
+      (archiv
+        ? ''
+        : '<div class="sl-seite-zeile">' +
+          `<span>${esc(t('nav.batches'))}</span>` +
+          `<button type="button" class="sl-link" data-sl-kopf-tun="charge" data-sl-key="${key}">${esc(t('strains.addCharge'))}</button>` +
+          '</div>')
     );
   },
-  // Unter den Chargen der offenen Sorte, für die gewählte: umziehen, ihr Fenster
-  // mit den Beuteln und allem Übrigen (mehr Beutel, pH, löschen), ihre Notiz.
+  // Unter den Chargen der offenen Sorte, für die gewählte: umziehen; eine Ernte
+  // wiegen, wenn sie im Zelt steht; ihr Fenster mit den Beuteln und allem
+  // Übrigen (mehr Beutel, pH, löschen); ihre Notiz. Die Ernte ist ein Knopf wie
+  // die anderen: gewogen wird hier und da, als Stichprobe, nicht jede Ernte.
   fuss: [
     { key: 'move', text: () => t('work.move'), tun: (id) => openMoveBatchModal(id) },
+    {
+      key: 'harvest',
+      text: () => t('harvest.logHarvest'),
+      zeigen: (id) => {
+        const b = batches.find((x) => x.batchId === id);
+        return !!b && b.batchType !== 'grain' && _chStatus(b) === 'FRUITING';
+      },
+      tun: (id) => {
+        wkfOpen('harvest');
+        wkfPickBatch(id);
+      }
+    },
     { key: 'bags', text: () => t('ch.bagsBtn'), tun: (id) => SL_CHARGEN.oeffnen(id) },
     { key: 'note', text: () => t('ch.noteBtn'), tun: (id) => openNote(id) }
   ],
+  // Unter den Knöpfen: die letzten gewogenen Beutel der Sorte. Keine Summe und
+  // kein Verlauf: gewogen wird als Stichprobe, und eine Summe aus Stichproben
+  // sähe aus wie die Ernte und wäre es nicht. Alle stehen unter Zahlen › Ernten.
+  seitenfuss: (g, archiv) => {
+    if (archiv) return '';
+    const proben = _chStichproben(g.key);
+    return (
+      '<div class="sl-proben">' +
+      `<div class="sl-seite-zeile"><span>${esc(t('sl.ch.samples'))}</span><small>${esc(t('sl.ch.samplesNote'))}</small></div>` +
+      (proben.length
+        ? '<div class="sl-proben-liste">' +
+          proben
+            .map(
+              (h) =>
+                `<span>${esc(fmtDtShort(h.time))}</span><span class="sl-id">${esc(h.bag || h.batch || '')}</span>` +
+                `<span>${esc(t('sl.ch.flushN', { n: h.flush || 1 }))}</span><b>${esc(Number(h.grams || 0).toLocaleString(loc()))} g</b>`
+            )
+            .join('') +
+          '</div>'
+        : `<div class="sl-proben-leer">${esc(t('sl.ch.samplesNone'))}</div>`) +
+      `<button type="button" class="sl-link" data-sl-kopf-tun="ernten" data-sl-key="${esc(g.key)}">${esc(t('sl.ch.samplesAll'))}</button>` +
+      '</div>'
+    );
+  },
+  kopfTun: {
+    // Wie der Knopf der Tagesliste (supply-make-grain): Körnerbrut für die Sorte.
+    korn: (key) => {
+      const ms = _strainByKey(key);
+      if (!ms) return toast(t('todo.supplyNoSorte'), 'err');
+      msQuickLabor(ms.id);
+      _msqPickType('KB');
+    },
+    // "+ Charge" wie überall (msQuickCharge); eine Sorte, die es nur als Name an
+    // alten Chargen gibt, bekommt den Ablauf ohne Vorwahl.
+    charge: (key) => {
+      const ms = _strainByKey(key);
+      if (ms) msQuickCharge(ms.id);
+      else wkbOpen();
+    },
+    // Wie ein Mensch dorthin käme: über den Eintrag und den Reiter.
+    ernten: () => {
+      document.getElementById('n-dash').click();
+      document.getElementById('st-dash-harvest').click();
+    }
+  },
   daneben: true,
   unterzeile: (g) => {
     const s = _chNachschub.get(g.key);

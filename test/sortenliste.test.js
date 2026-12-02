@@ -27,7 +27,16 @@ const BLOCK = (() => {
   return APP.slice(a, b);
 })();
 
-function welt({ cultures = [], batches = [], status = {}, beutel = {}, kg = {}, nachschub = [], filter = null } = {}) {
+function welt({
+  cultures = [],
+  batches = [],
+  status = {},
+  beutel = {},
+  kg = {},
+  nachschub = [],
+  filter = null,
+  ernten = []
+} = {}) {
   const els = {};
   const el = (id) =>
     (els[id] = els[id] || {
@@ -49,6 +58,7 @@ function welt({ cultures = [], batches = [], status = {}, beutel = {}, kg = {}, 
     'KG',
     'NACHSCHUB',
     'FILTER',
+    'ERNTEN',
     `const Date = class extends globalThis.Date {
        constructor(...a) { super(...(a.length ? a : [JETZT])); }
        static now() { return JETZT; }
@@ -74,6 +84,15 @@ function welt({ cultures = [], batches = [], status = {}, beutel = {}, kg = {}, 
      const openChargeSheet = (b) => geoeffnet.push('charge:' + b.batchId);
      const openMoveBatchModal = (id) => geoeffnet.push('umzug:' + id);
      const openNote = (id) => geoeffnet.push('notiz:' + id);
+     const harvests = ERNTEN;
+     const _strainByKey = (key) => mushroomStrains.find((m) => 'id:' + m.id === key) || null;
+     const msQuickLabor = (id) => geoeffnet.push('labor:' + id);
+     const _msqPickType = (art) => geoeffnet.push('art:' + art);
+     const msQuickCharge = (id) => geoeffnet.push('charge-neu:' + id);
+     const wkbOpen = () => geoeffnet.push('charge-neu');
+     const wkfOpen = (art) => geoeffnet.push('ablauf:' + art);
+     const wkfPickBatch = (id) => geoeffnet.push('ablauf-charge:' + id);
+     const toast = (m) => geoeffnet.push('toast:' + m);
      const scan = {};
      const updateSD = () => {};
      const openCamScan = () => geoeffnet.push('kamera');
@@ -91,8 +110,12 @@ function welt({ cultures = [], batches = [], status = {}, beutel = {}, kg = {}, 
                : null
          }
        });
-     return { liste, slRender, slArchiv, slZeige, slScan, klick, kbZeige, renderBatches, renderGrainBatches, renderCultures };`
-  )({ getElementById: el, querySelector: () => null }, geoeffnet, JETZT, status, beutel, kg, nachschub, filter);
+     const klickKopf = (id, name, key) =>
+       slKlick(liste[id], {
+         target: { closest: (sel) => (sel === '[data-sl-kopf-tun]' ? { dataset: { slKopfTun: name, slKey: key } } : null) }
+       });
+     return { liste, slRender, slArchiv, slZeige, slScan, klick, klickKopf, kbZeige, renderBatches, renderGrainBatches, renderCultures };`
+  )({ getElementById: el, querySelector: () => null }, geoeffnet, JETZT, status, beutel, kg, nachschub, filter, ernten);
   return {
     ...api,
     els,
@@ -441,5 +464,119 @@ describe('Sortenliste: das Chargen-Fenster und die Wege hinein', () => {
     assert.match(g, /b\.batchType === 'grain'[\s\S]*openStab\('lab', 'grain'\);\s*slZeige\(SL_KOERNER, b\)/);
     assert.match(g, /openStab\('batch', 'list'\);\s*if \(b\) slZeige\(SL_CHARGEN, b\)/);
     assert.match(g, /data-find="batch:/);
+  });
+});
+
+describe('Sortenliste: das Blatt einer Sorte (Option C, Phase 1)', () => {
+  // Das Blatt der offenen Sorte auf der Chargenseite sagt nicht nur, was ihr
+  // fehlt, es hat den Knopf dafür; es legt eine Charge für genau diese Sorte an;
+  // es erfasst eine Ernte, wenn die gewählte Charge im Zelt steht; und es zeigt
+  // die letzten gewogenen Beutel, ohne Summe, weil nur hier und da gewogen wird.
+  const CHARGEN = [
+    ch('TA-101026-01', 1, vor(18), vor(4)),
+    ch('TA-051026-01', 1, vor(23), vor(9)),
+    ch('TB-011026-01', 2, vor(27), vor(13))
+  ];
+  const STATUS = { 'TA-051026-01': 'FRUITING' };
+  const BEUTEL = {
+    'TA-101026-01': { incubation: 4 },
+    'TA-051026-01': { fruiting: 15 },
+    'TB-011026-01': { incubation: 20 }
+  };
+  const ernte = (time, batch, bag, flush, grams) => ({ time, batch, bag, flush, grams });
+  const offen = (o = {}) => {
+    const w = welt({ batches: CHARGEN, status: STATUS, beutel: BEUTEL, ...o });
+    w.klick('ch', 'sl-sorte', o.sorte || 'id:1');
+    return w;
+  };
+
+  it('zeigt, was der Sorte fehlt, mit dem Knopf, der es angeht', () => {
+    const rot = offen({ nachschub: [{ key: 'id:1', supply: 'now' }] }).html('ch');
+    assert.match(rot, /<div class="sl-faellig sl-faellig-now">.*batch\.supply\.now.*batch\.supply\.nowWhy/);
+    assert.match(rot, /data-sl-kopf-tun="korn" data-sl-key="id:1">todo\.makeGrain</);
+    const gelb = offen({ nachschub: [{ key: 'id:1', supply: 'nospawn' }] }).html('ch');
+    assert.match(gelb, /sl-faellig-nospawn/);
+    const gut = offen({ nachschub: [{ key: 'id:1', supply: 'ok' }] }).html('ch');
+    assert.doesNotMatch(gut, /sl-faellig/, 'nichts fehlt, also kein Kasten');
+    const aus = offen({ nachschub: [{ key: 'id:1', supply: 'off' }] }).html('ch');
+    assert.match(aus, /class="sl-aus">lb\.progAus</);
+    assert.doesNotMatch(aus, /sl-faellig/);
+  });
+
+  it('setzt mit dem Knopf Körnerbrut für genau diese Sorte an', () => {
+    const w = offen({ nachschub: [{ key: 'id:1', supply: 'now' }] });
+    w.klickKopf('ch', 'korn', 'id:1');
+    assert.deepEqual(w.geoeffnet, ['labor:1', 'art:KB']);
+    w.klickKopf('ch', 'korn', 'n:unbekannt');
+    assert.equal(w.geoeffnet.at(-1), 'toast:todo.supplyNoSorte');
+  });
+
+  it('legt mit "+ Charge" eine Charge für diese Sorte an, auch für eine ohne Eintrag', () => {
+    const w = offen();
+    assert.match(w.html('ch'), /data-sl-kopf-tun="charge" data-sl-key="id:1">strains\.addCharge</);
+    w.klickKopf('ch', 'charge', 'id:1');
+    w.klickKopf('ch', 'charge', 'n:alte sorte');
+    assert.deepEqual(w.geoeffnet, ['charge-neu:1', 'charge-neu']);
+  });
+
+  it('bietet "Ernte erfassen" nur an, wenn die gewählte Charge im Zelt steht', () => {
+    const w = offen();
+    // Gewählt ist die fälligste, und die steht noch in der Inkubation.
+    assert.doesNotMatch(w.html('ch'), /data-sl-tun="harvest"/);
+    w.klick('ch', 'sl-id', 'TA-051026-01');
+    assert.match(w.html('ch'), /data-sl-tun="move">.*data-sl-tun="harvest">harvest\.logHarvest<.*data-sl-tun="bags">/);
+    w.klick('ch', 'sl-tun', 'harvest');
+    assert.deepEqual(w.geoeffnet, ['ablauf:harvest', 'ablauf-charge:TA-051026-01']);
+  });
+
+  it('zeigt die letzten drei gewogenen Beutel der Sorte, den jüngsten zuerst, und keine Summe', () => {
+    const w = offen({
+      ernten: [
+        ernte(vor(30), 'TA-051026-01', 'TA-051026-01-01', 1, 1200),
+        ernte(vor(10), 'TA-051026-01', 'TA-051026-01-02', 1, 1500),
+        ernte(vor(2), 'TA-051026-01', 'TA-051026-01-03', 2, 900),
+        ernte(vor(5), 'TA-101026-01', 'TA-101026-01-01', 1, 1100),
+        ernte(vor(1), 'TB-011026-01', 'TB-011026-01-01', 1, 3000)
+      ]
+    });
+    const h = w.html('ch');
+    const reihe = [...h.matchAll(/<span class="sl-id">([^<]+)<\/span>/g)]
+      .map((m) => m[1])
+      .filter((x) => x.split('-').length === 4);
+    assert.deepEqual(
+      reihe,
+      ['TA-051026-01-03', 'TA-101026-01-01', 'TA-051026-01-02'],
+      'die jüngsten drei dieser Sorte'
+    );
+    assert.doesNotMatch(h, /TB-011026-01-01/, 'eine andere Sorte steht nicht darin');
+    assert.match(h, /sl\.ch\.flushN\{"n":2\}/);
+    assert.match(h, /<b>900 g<\/b>/);
+    assert.doesNotMatch(h, /4\.?700/, 'keine Summe');
+    assert.match(h, /sl\.ch\.samplesNote/);
+  });
+
+  it('sagt, wenn noch kein Beutel gewogen ist, und führt zu allen Ernten', () => {
+    const h = offen().html('ch');
+    assert.match(h, /class="sl-proben-leer">sl\.ch\.samplesNone</);
+    assert.match(h, /data-sl-kopf-tun="ernten"[^>]*>sl\.ch\.samplesAll</);
+    const ziel = _hf('_chStichproben', APP);
+    assert.ok(ziel);
+    assert.match(
+      APP,
+      /ernten: \(\) => \{\s*document\.getElementById\('n-dash'\)\.click\(\);\s*document\.getElementById\('st-dash-harvest'\)\.click\(\);/
+    );
+  });
+
+  it('lässt im Archiv Fehlendes, "+ Charge" und Stichproben weg', () => {
+    const w = welt({
+      batches: CHARGEN.concat([ch('TA-010926-01', 1, vor(57), vor(43))]),
+      status: { ...STATUS, 'TA-010926-01': 'DONE' },
+      beutel: BEUTEL,
+      nachschub: [{ key: 'id:1', supply: 'now' }]
+    });
+    w.liste.ch && w.slArchiv(w.liste.ch);
+    w.klick('ch', 'sl-sorte', 'id:1');
+    const h = w.html('ch');
+    assert.doesNotMatch(h, /sl-faellig|data-sl-kopf-tun="charge"|sl-proben/);
   });
 });

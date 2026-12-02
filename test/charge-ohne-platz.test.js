@@ -190,6 +190,7 @@ function liste(batches) {
      // Die Kilogramm je Glas: drei, wie db.js ersetzt, ohne Platz zählt jedes.
      const _grainKgOf = (b) => b.bags.length * 3;
      const sorteRollup = () => [];
+     const harvests = [];
      let batchAttentionFilter = null;
      const renderBatchAttentionBanner = () => {};
      const openCultureSheet = () => {};
