@@ -4121,8 +4121,16 @@ function icsAppType(obj) {
 const _icsTooBigLogged = new Set();
 
 // DTSTART, DTEND or DUE as a day and, unless it is a whole day, a clock time.
-// The clock is read as written, the way the sync-back always has. null when
-// the property is missing or is neither a DATE nor a DATE-TIME.
+// The day and clock are Berlin's, the way the app keeps every task and event
+// time. A time in UTC (ending in Z) or with a TZID other than Berlin is
+// converted; a floating time, a Berlin one and a TZID Intl does not know (a
+// Windows zone name, say) are read as written, the way the sync-back always
+// read them. null when the property is missing or is neither a DATE nor a
+// DATE-TIME.
+//
+// Reading every clock as written moved a task saved by an app that writes UTC
+// by the Berlin offset: DUE:20261203T230000Z, midnight on the 4th, came back
+// as 23:00 on the 3rd.
 function icsDateTime(component, name) {
   const p = icsProp(component, name);
   if (!p) return null;
@@ -4130,9 +4138,63 @@ function icsDateTime(component, name) {
   const tag = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
   if (tag) return { date: tag[1] + '-' + tag[2] + '-' + tag[3], time: null, allDay: true, value: v };
   if (p.params.VALUE === 'DATE') return null;
-  const zeit = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?Z?$/.exec(v);
+  const zeit = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z?)$/.exec(v);
   if (!zeit) return null;
+  // RFC 5545 §3.3.5: a time ending in Z is UTC, whatever TZID stands beside it.
+  const zone = zeit[7] ? 'UTC' : p.params.TZID;
+  if (zone && zone !== 'Europe/Berlin') {
+    const berlin = _berlinFromZone(+zeit[1], +zeit[2], +zeit[3], +zeit[4], +zeit[5], +(zeit[6] || 0), zone);
+    if (berlin) return { date: berlin.date, time: berlin.time, allDay: false, value: v };
+  }
   return { date: zeit[1] + '-' + zeit[2] + '-' + zeit[3], time: zeit[4] + ':' + zeit[5], allDay: false, value: v };
+}
+
+// The wall clock in `zone` at the instant `ms`, as milliseconds read as if that
+// clock stood in UTC; the difference to `ms` is the zone's offset then. Throws
+// a RangeError for a zone Intl does not know. One formatter per zone: building
+// one costs more than the whole conversion, and the calendar import reads
+// every file of the shared calendars each time the calendar opens.
+const _zoneClocks = new Map();
+function _wallClockIn(zone, ms) {
+  let fmt = _zoneClocks.get(zone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric'
+    });
+    _zoneClocks.set(zone, fmt);
+  }
+  const teile = {};
+  for (const t of fmt.formatToParts(ms)) teile[t.type] = +t.value;
+  return Date.UTC(teile.year, teile.month - 1, teile.day, teile.hour, teile.minute, teile.second);
+}
+
+// A date and clock time in `zone`, as the day ('YYYY-MM-DD') and clock time
+// ('HH:MM') it is in Europe/Berlin. null for a zone Intl does not know.
+//
+// The zone's offset is the one in force a day before or a day after: a clock
+// time near a change can only be read with one of the two. RFC 5545 §3.3.5
+// decides the rest. A clock time the zone passes twice in autumn is the first
+// one, and one it skips in spring is read with the offset from before the gap.
+function _berlinFromZone(y, mo, d, h, mi, s, zone) {
+  const wand = Date.UTC(y, mo - 1, d, h, mi, s);
+  let ms;
+  try {
+    const vorher = _wallClockIn(zone, wand - 864e5) - (wand - 864e5);
+    const nachher = _wallClockIn(zone, wand + 864e5) - (wand + 864e5);
+    const treffer = [wand - vorher, wand - nachher].filter((t) => _wallClockIn(zone, t) === wand);
+    ms = treffer.length ? Math.min(...treffer) : wand - vorher;
+  } catch {
+    return null;
+  }
+  const iso = new Date(_wallClockIn('Europe/Berlin', ms)).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
 }
 
 function generateUID() {
