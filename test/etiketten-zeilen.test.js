@@ -275,6 +275,18 @@ const CHARGEN = {
     charge: { strainName: 'Blue Oyster', strainText: '', notes: '', bags: ['BO-280926-01-01'], due: '2026-10-12' }
   },
   reishi: { id: BEUTEL, charge: REISHI },
+  // Englisch, lateinisch und Stamm, alle drei lang (v131; erfundene Namen).
+  latein: {
+    id: 'TST-280926-01-02',
+    charge: {
+      strainName: 'Erfundener Testpilz',
+      strainLatin: 'Fungus exemplaris longissimus',
+      strainText: 'TP-Stamm 07',
+      notes: '',
+      bags: ['TST-280926-01-01', 'TST-280926-01-02'],
+      created: '2026-09-28T08:00:00Z'
+    }
+  },
   lang: {
     id: 'G-BPKO-BPKOKQ07-250926-01-03',
     charge: {
@@ -352,6 +364,34 @@ function pruefe(items, name, nummern) {
   const alles = zeilen.map((z) => z.text).join('');
   for (const n of nummern) assert.ok(alles.includes(n), name + ': ' + n + ' steht nicht ganz da');
 }
+
+// Auf dem QR-Etikett: "Englisch – Lateinisch – Stamm" (v131). Was fehlt, fällt
+// weg, ohne einen doppelten Strich zu hinterlassen.
+describe('Der lateinische Name auf dem QR-Etikett', () => {
+  const sorte = {
+    strainName: 'Testpilz',
+    strainLatin: 'Fungus exemplaris',
+    strainText: 'TP1',
+    notes: '',
+    bags: ['TST-1']
+  };
+  const zeile = (d, charge) =>
+    texte(d.beutel('TST-1', charge, 'sorte', true, 2.5))
+      .filter((z) => /Testpilz|Fungus|TP1/.test(z.text))
+      .map((z) => z.text)
+      .join(' ');
+  for (const [datei, d] of Object.entries(DRUCKER)) {
+    it(datei + ': steht zwischen dem Namen und dem Stamm', () => {
+      assert.equal(zeile(d, sorte), 'Testpilz - Fungus exemplaris - TP1');
+    });
+    it(datei + ': fehlt er, bleibt "Name - Stamm"', () => {
+      assert.equal(zeile(d, Object.assign({}, sorte, { strainLatin: null })), 'Testpilz - TP1');
+    });
+    it(datei + ': ohne Stamm "Name - Lateinisch"', () => {
+      assert.equal(zeile(d, Object.assign({}, sorte, { strainText: '' })), 'Testpilz - Fungus exemplaris');
+    });
+  }
+});
 
 describe('Keine Zeile läuft über, keine überdeckt eine andere', () => {
   for (const [datei, d] of Object.entries(DRUCKER)) {

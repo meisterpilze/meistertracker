@@ -1263,6 +1263,11 @@ function validateMushroomStrain(data) {
     if (typeof data.description !== 'string') return 'description must be a string';
     if (data.description.length > 2000) return 'description exceeds max length of 2000';
   }
+  // v131: the scientific name, printed on bag labels. Empty clears it.
+  if (data.latin !== undefined && data.latin !== null) {
+    if (typeof data.latin !== 'string') return 'latin must be a string';
+    if (data.latin.length > 200) return 'latin exceeds max length of 200';
+  }
   // Whether the farm is growing this Sorte at the moment (v78). Only a real
   // boolean is accepted: db.js stores `imProgramm ? 1 : 0`, so a string "false"
   // would be truthy and switch the flag the wrong way round without a word.

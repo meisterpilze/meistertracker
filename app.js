@@ -26216,7 +26216,7 @@ function renderStrains() {
       // (ms-schalter), wie im Labor.
       const prog = ms.imProgramm !== false;
       return `<tr data-find="strain:${ms.id}"${prog ? '' : ' class="ms-off"'}>
-      <td style="font-weight:500">${esc(ms.name)}${prog ? '' : ` <small class="lb-paused">${esc(t('lb.paused'))}</small>`}</td>
+      <td style="font-weight:500">${esc(ms.name)}${prog ? '' : ` <small class="lb-paused">${esc(t('lb.paused'))}</small>`}${ms.latin ? `<div class="fs-meta" style="font-weight:400;font-style:italic;color:var(--c-text-sec)">${esc(ms.latin)}</div>` : ''}</td>
       <td><span class="fs-meta" style="font-family:monospace;background:var(--c-bg);padding:2px 7px;border-radius:4px">${esc(ms.kuerzel)}</span></td>
       <td class="fs-meta" style="color:var(--c-text-sec)">${ms.description ? esc(ms.description) : '<span style="color:var(--c-text-muted)">—</span>'}</td>
       <td class="fs-meta" style="color:var(--c-text-sec)">${msRecipeSummary(ms)}</td>
@@ -26235,6 +26235,7 @@ function saveMStrain() {
   const name = document.getElementById('ms-name').value.trim();
   const kuerzel = document.getElementById('ms-kuerzel').value.trim().toUpperCase();
   const desc = document.getElementById('ms-desc').value.trim();
+  const latin = document.getElementById('ms-latin').value.trim();
   const editId = document.getElementById('ms-edit-id').value;
   if (!name || !kuerzel) {
     fieldError(name ? 'ms-kuerzel' : 'ms-name', t('strains.required'));
@@ -26251,7 +26252,7 @@ function saveMStrain() {
     return;
   }
   const plan = _msReadLimits(MS_PLAN_FIELDS);
-  const payload = { name, kuerzel, description: desc, ...rec, ...grenzen, ...plan };
+  const payload = { name, kuerzel, latin, description: desc, ...rec, ...grenzen, ...plan };
   const num = (v, d) => (isFinite(parseFloat(v)) ? parseFloat(v) : d);
   const recLocal = {
     recBatchType: rec.recBatchType || '',
@@ -26279,6 +26280,7 @@ function saveMStrain() {
         id: r.id,
         name,
         kuerzel,
+        latin,
         description: desc,
         created: new Date().toISOString(),
         ...recLocal
@@ -26288,6 +26290,7 @@ function saveMStrain() {
       if (ms) {
         ms.name = name;
         ms.kuerzel = kuerzel;
+        ms.latin = latin;
         ms.description = desc;
         Object.assign(ms, recLocal);
       }
@@ -26305,6 +26308,7 @@ function editMStrain(id) {
   document.getElementById('ms-name').value = ms.name;
   document.getElementById('ms-kuerzel').value = ms.kuerzel;
   document.getElementById('ms-desc').value = ms.description || '';
+  document.getElementById('ms-latin').value = ms.latin || '';
   document.getElementById('ms-edit-id').value = id;
   const sv = (eid, val) => {
     const el = document.getElementById(eid);
@@ -26344,6 +26348,7 @@ function cancelMStrain() {
   document.getElementById('ms-name').value = '';
   document.getElementById('ms-kuerzel').value = '';
   document.getElementById('ms-desc').value = '';
+  document.getElementById('ms-latin').value = '';
   document.getElementById('ms-edit-id').value = '';
   document.getElementById('ms-save-btn').setAttribute('data-i18n', 'strains.save');
   document.getElementById('ms-save-btn').textContent = t('strains.save');
@@ -31155,7 +31160,10 @@ function bagLabelItems(bagId, batch, detail, _legacyFallbackIds, qr, bagKg) {
   if ((detail === 'sorte' || detail === 'full') && qr) {
     // Sorte und Stamm in einer Zeile, lieber etwas kleiner als umbrochen.
     absaetze.push({
-      text: [batch.strainName || batch.species || '', (batch.strainText || '').trim()].filter(Boolean).join(' – '),
+      // Englisch, lateinisch, Stamm; was fehlt, fällt weg.
+      text: [batch.strainName || batch.species || '', batch.strainLatin || '', (batch.strainText || '').trim()]
+        .filter(Boolean)
+        .join(' – '),
       fontH: 28,
       minH: 20,
       maxZeilen: 2,
