@@ -39,5 +39,8 @@
     "license-checker-rseidelsohn": "^5.0.1",
     "prettier": "^3.8.1",
     "puppeteer-core": "^25.8.0"
+  },
+  "overrides": {
+    "tar": "^8.0.5"
   }
 }
