@@ -5989,6 +5989,56 @@ button.lb-st {
 #m-lb-items .sl-proben > .sl-link {
   margin: 4px -4px 0;
 }
+/* Phase 3: seine Knöpfe unten bleiben stehen, wenn die Zeilen rollen; der
+   zweite ist oft die Arbeit, für die man es geöffnet hat ("Alles ansetzen").
+   Ohne Abstand unten am Fenster liegt die Leiste bündig an seinem Rand. */
+#m-lb .modal {
+  padding-bottom: 0;
+}
+#m-lb .modal-btns {
+  position: sticky;
+  bottom: 0;
+  margin-top: 16px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--c-border-light);
+  background: var(--c-surface);
+}
+/* Am Telefon füllt es den Schirm, wie eine Seite: es ist der Ort einer Sorte,
+   und ein Rand der Seite dahinter half dort nur, daneben zu tippen. */
+@media (max-width: 768px) {
+  #m-lb .modal {
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: none;
+    border-radius: 0;
+    padding-top: calc(16px + env(safe-area-inset-top, 0px));
+  }
+  #m-lb .modal-btns {
+    padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* Der Name einer Sorte in der Woche (_dashPlanRowHtml): ein Knopf zu ihrem
+   Blatt, im Satz unterstrichen, damit man sieht, dass er etwas tut. */
+.todo-sorte {
+  display: block;
+  max-width: 100%;
+  min-height: var(--tap-sm);
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font-family: inherit;
+  font-weight: inherit;
+  text-align: left;
+  text-decoration: underline;
+  text-decoration-color: var(--c-border);
+  text-underline-offset: 3px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
 .sl-zu {
   display: none;
 }

@@ -7635,6 +7635,18 @@ function renderWorkSummary(week) {
 // Grouped by job (renderWorkDue): one row per kind of work, its rows on a tap.
 const WK_AN_CHEV =
   '<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
+// Eine Zeile über eine Sorte, nicht über eine Charge: was ihr im Labor fehlt
+// (labmin), oder dass bei ihr nichts nachkommt (supply). Sie öffnet das Blatt
+// der Sorte (Option C, Phase 3), im Labor; die Arbeit, die sie meint, steht
+// dort als erster Knopf, mit dem Bestand daneben. Eine Sorte ohne Eintrag in
+// Pilzsorten hat kein Blatt, und ihre Zeile bleibt, wie sie war.
+function _planSorte(it) {
+  if (it.kind === 'labmin' && it.task) return { id: it.task.strainId, teil: 'labor' };
+  if (it.kind !== 'supply' || !it.task) return null;
+  const ms = _strainByKey(it.task.key);
+  return ms ? { id: ms.id, teil: 'labor' } : null;
+}
+const _planSorteAttrs = (s) => ` data-action="sorte-open" data-strain="${s.id}" data-teil="${s.teil}"`;
 // The button the week draws for a row, taken apart: its data attributes and its
 // words. A due move has two, the one-tap one and the picker; a row is tapped by
 // a thumb in passing, so it takes the picker, which asks before it moves.
@@ -7683,7 +7695,9 @@ function _wkAnRowHtml(it, inJob) {
     return '<div class="wk-an-zeile wk-an-haken">' + text + _planBtn(it) + '</div>';
   }
   if (!btn) return '<div class="wk-an-zeile">' + text + '</div>';
-  return '<button type="button" class="wk-an-zeile"' + btn.attrs + '>' + text + WK_AN_CHEV + '</button>';
+  const sorte = _planSorte(it);
+  const attrs = sorte ? _planSorteAttrs(sorte) : btn.attrs;
+  return '<button type="button" class="wk-an-zeile"' + attrs + '>' + text + WK_AN_CHEV + '</button>';
 }
 // The notices of the strip above the jobs, as rows: a desk shows them here and
 // not as a strip (styles.css decides which of the two is on the screen). Each
@@ -8729,6 +8743,7 @@ function _rhythmEditLink() {
 // to walk, or the list stops being a route.
 function _dashPlanRowHtml(it, withRoom) {
   const btn = _planBtn(it);
+  const sorte = _planSorte(it);
   const room = withRoom && it.zone ? zoneDisplayName(it.zone) : '';
   const meta = [room, it.bags ? tp('dash.bags', it.bags) : '', it.detail].filter(Boolean).join(' · ');
   return (
@@ -8744,9 +8759,13 @@ function _dashPlanRowHtml(it, withRoom) {
     // stand auf 12px am Rechner, zwischen einem 11px-Zusatz und einer
     // 10px-Ueberschrift, und war damit die kleinste Schrift auf dem Schirm fuer
     // die wichtigste Zeile darauf.
-    '<div class="fs-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
-    esc(it.label) +
-    '</div>' +
+    // Eine Sorte ist ein Knopf zu ihrem Blatt (_planSorte); der Knopf rechts
+    // tut weiter, was er tat.
+    (sorte
+      ? '<button type="button" class="fs-sm todo-sorte"' + _planSorteAttrs(sorte) + '>' + esc(it.label) + '</button>'
+      : '<div class="fs-sm" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">' +
+        esc(it.label) +
+        '</div>') +
     (meta ? '<div class="fs-xs" style="color:var(--c-text-muted)">' + esc(meta) + '</div>' : '') +
     '</div>' +
     btn +
@@ -9553,7 +9572,9 @@ function _bdZeileHtml(z) {
     );
   }
   // Eine Sorte, bei der nichts nachkommt: Körner zuerst, wenn keine da sind.
+  // Ihr Name öffnet ihr Blatt wie jede Sorte hier (Option C, Phase 3).
   const korn = z.s.taskAction === 'make-grain';
+  const ms = _strainByKey(z.s.key);
   return _bdZeile(
     esc(z.s.name),
     _bdWarum(t('batch.supply.' + z.s.supply)),
@@ -9561,7 +9582,8 @@ function _bdZeileHtml(z) {
       `data-bd-supply="${esc(z.s.key)}" data-bd-korn="${korn ? 1 : 0}"`,
       t(korn ? 'todo.makeGrain' : 'todo.makeBatch'),
       true
-    )
+    ),
+    ms ? `data-bd-art="${ms.id}"` : ''
   );
 }
 let _bdGenugOffen = false;
@@ -9637,7 +9659,7 @@ function bedarfKlick(ziel) {
     renderBedarf();
   } else if (d.bdAnsetzen) lbAnsetzen(Number(d.bdAnsetzen));
   else if (d.bdKb) lbAnsetzen(Number(d.bdKb), { GSKG: Number(d.bdKg) });
-  else if (d.bdArt) lbSheetOpen(Number(d.bdArt));
+  else if (d.bdArt) sorteOeffnen(Number(d.bdArt));
   else if (d.bdArtKb) kbpOeffnen(Number(d.bdArtKb));
   else if ('bdPack' in d) {
     // Der Vermerk "Hergestellt" steht an der Bestellung, auf dem Packbrett.
@@ -9930,12 +9952,42 @@ const _lbMengeSumme = (ort) => {
   const st = _lbVon(ort);
   return st ? Object.values(st.make).reduce((s, n) => s + n, 0) : 0;
 };
-// Das Blatt einer Sorte über der Seite. Es geht im Teil Labor auf: geöffnet
-// wird es aus dem Labor, dem Bedarf und den Meldungen über fehlende Ware.
-function lbSheetOpen(strainId) {
-  _lbSheet = Object.assign(_lbStandNeu(strainId), { teil: 'labor' });
+// Das Blatt einer Sorte über der Seite. Ohne `teil` geht es im Teil Labor
+// auf, wie aus dem Labor, dem Bedarf und den Meldungen über fehlende Ware.
+function lbSheetOpen(strainId, teil) {
+  _lbSheet = Object.assign(_lbStandNeu(strainId), { teil: teil || 'labor' });
   lbSheetRender();
   if (_lbSheet) document.getElementById('m-lb').classList.add('open');
+}
+// Eine Sorte öffnen, von wo auch immer (Option C, Phase 3): die Suche, Was
+// ansteht, der Bedarf. Auf der Liste der Chargen in ihrer offenen Sorte, neben
+// der Liste oder am Telefon als Blatt, damit dort nicht dasselbe zweimal
+// übereinander liegt; sonst im Blatt über der Seite, das dorthin zurückgeht,
+// wo man war. Ohne `teil` fängt es mit dem an, was die Seite meint: Labor im
+// Labor und im Bedarf, sonst die Chargen. Sind die Zahlen des Labors noch
+// nicht da, holt es sie erst.
+function sorteOeffnen(strainId, teil) {
+  const seite = (document.querySelector('.page.active') || {}).id;
+  const wie = teil || (seite === 'p-lab' || seite === 'p-bedarf' ? 'labor' : 'chargen');
+  const liste = document.getElementById('sp-batch-list');
+  if (seite === 'p-batch' && liste && liste.classList.contains('active')) {
+    const g = _lbChargenGruppe(strainId);
+    if (g) {
+      batchAttentionFilter = null;
+      const st = _slStand(SL_CHARGEN);
+      st.archiv = false;
+      st.offen = g.key;
+      _chTeil = wie;
+      renderBatches();
+      const neu = document.querySelector('#ch-list .sl-sorte.open');
+      if (neu && neu.scrollIntoView) neu.scrollIntoView({ block: 'nearest' });
+      return;
+    }
+  }
+  const da = () => _lbSpecies().some((x) => x.strainId === strainId);
+  const auf = () => (da() ? lbSheetOpen(strainId, wie) : toast(t('todo.supplyNoSorte'), 'err'));
+  if (da()) auf();
+  else Promise.resolve(loadLabStock()).then(auf);
 }
 function lbSheetClose() {
   const m = document.getElementById('m-lb');
@@ -37140,8 +37192,11 @@ const GS_TYPES = [
     type: 'strain',
     group: 'search.gStrains',
     mono: false,
-    go: () => gsNav('n-strains', 'strains'),
-    flash: true
+    // Eine Sorte öffnet ihr Blatt, über der Seite, auf der man sucht (Option
+    // C). Vorher führte sie zur Tabelle in Pilzsorten und ließ die Zeile kurz
+    // aufleuchten, und von dort war es zu ihren Chargen und ihrem Labor noch
+    // je eine Seite.
+    go: (rec) => sorteOeffnen(rec.key)
   },
   {
     type: 'zone',
@@ -39422,6 +39477,10 @@ function initEventListeners() {
     const el = e.target.closest('[data-action]');
     if (!el) return;
     const action = el.dataset.action;
+    if (action === 'sorte-open') {
+      sorteOeffnen(parseInt(el.dataset.strain, 10), el.dataset.teil);
+      return;
+    }
     if (action === 'dash-dest') {
       setFruitingTarget(el.dataset.zone);
       return;
