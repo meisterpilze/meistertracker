@@ -192,7 +192,7 @@ function routen(teil, opts = {}) {
         } catch {
           /* keine JSON-Antwort, etwa ein Bild */
         }
-        fertig({ status: res.statusCode, json, roh, headers: res.headers });
+        fertig({ status: res.statusCode, json, roh, headers: res.headers, req });
       });
       if (innen.handle(req, res, url.split('?')[0]) === false) {
         clearTimeout(uhr);

@@ -1967,6 +1967,23 @@ const ORIGINAL_MAX_BYTES = 40 * 1024 * 1024;
 const ORIGINAL_ASPECT_TOLERANCE = 0.02;
 // How long an original's upload may send nothing before it is dropped.
 const ORIGINAL_IDLE_MS = 60 * 1000;
+// The original each account is sending right now, by user id: one at a time.
+const originalUploads = new Map();
+// Whether an original for `foto` is taken from `user`: null, or [status,
+// message]. Asked before the first byte and again after the last, because the
+// photo can be removed while its original is on its way.
+function originalAbsage(foto, user) {
+  if (!foto || !foto.rel_path) return [404, 'photo not found'];
+  if (foto.removed_at) return [409, 'photo is removed'];
+  // Wer das Foto hochgeladen hat, oder ein Admin: das Original belegt im
+  // Laborbuch, was die Kamera aufgenommen hat, und laesst sich nicht
+  // ersetzen. Offen fuer jedes Konto, haette jeder ein beliebiges Bild als
+  // Original an ein fremdes, laengst gespeichertes Foto haengen koennen.
+  if (user.role !== 'admin' && !(foto.uploaded_by && foto.uploaded_by === user.user_id)) {
+    return [403, 'only whoever uploaded the photo, or an admin, can add its original'];
+  }
+  return null;
+}
 // Typed confirmation for the irreversible clean-slate reset. Must be echoed by
 // the client exactly, so the endpoint can't be fired by a stray/replayed POST.
 const RESET_CONFIRM_PHRASE = 'ALLES LOESCHEN';
@@ -12305,6 +12322,31 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   const originalTreffer = url.match(/^\/api\/experiment-photos\/(\d+)\/original$/);
   if (req.method === 'PUT' && originalTreffer) {
     const fotoId = parseInt(originalTreffer[1], 10);
+    const user = req.authUser || {};
+    // Wer es schicken darf, steht vor dem ersten Byte fest. Bis hierher kam
+    // das Nein erst nach bis zu 40 MB, und so oft zugleich, wie jemand wollte.
+    let vorab;
+    try {
+      vorab = originalAbsage(db.getExperimentPhotoById(database, fotoId), user);
+    } catch (err) {
+      safeErr(res, err);
+      req.destroy();
+      return;
+    }
+    if (vorab) {
+      jsonErr(res, vorab[0], vorab[1]);
+      req.destroy();
+      return;
+    }
+    // Ein Original je Konto zur Zeit, das neueste: eines, das noch laeuft,
+    // ist meist von einem Handy, das das Netz gewechselt hat und es noch
+    // einmal schickt, und haelt sonst bis ORIGINAL_IDLE_MS seine Verbindung.
+    const laufend = originalUploads.get(user.user_id);
+    if (laufend) laufend.destroy();
+    originalUploads.set(user.user_id, req);
+    req.once('close', () => {
+      if (originalUploads.get(user.user_id) === req) originalUploads.delete(user.user_id);
+    });
     const teile = [];
     let groesse = 0;
     let zuGross = false;
@@ -12332,22 +12374,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       let geschrieben = null;
       try {
         const foto = db.getExperimentPhotoById(database, fotoId);
-        if (!foto || !foto.rel_path) {
-          jsonErr(res, 404, 'photo not found');
-          return;
-        }
-        if (foto.removed_at) {
-          jsonErr(res, 409, 'photo is removed');
-          return;
-        }
-        // Wer das Foto hochgeladen hat, oder ein Admin: das Original belegt im
-        // Laborbuch, was die Kamera aufgenommen hat, und laesst sich nicht
-        // ersetzen. Offen fuer jedes Konto, haette jeder ein beliebiges Bild
-        // als Original an ein fremdes, laengst gespeichertes Foto haengen
-        // koennen.
-        const user = req.authUser || {};
-        if (user.role !== 'admin' && !(foto.uploaded_by && foto.uploaded_by === user.user_id)) {
-          jsonErr(res, 403, 'only whoever uploaded the photo, or an admin, can add its original');
+        const absage = originalAbsage(foto, user);
+        if (absage) {
+          jsonErr(res, absage[0], absage[1]);
           return;
         }
         const roh = Buffer.concat(teile);
