@@ -3606,6 +3606,20 @@ const MIGRATIONS = [
     }
   },
   {
+    version: 131,
+    description: 'Pilzsorte: lateinischer Name fuer das Beutel-Etikett',
+    fn(db) {
+      // Der wissenschaftliche Name der Art. Er steht auf dem Beutel-Etikett
+      // zwischen dem englischen Namen und dem Stamm. Leer heisst: nicht
+      // eingetragen, das Etikett laesst ihn weg. Die Namen kommen ueber die
+      // Pilzsorten-Seite, nicht aus dem Code.
+      const has = db
+        .prepare("SELECT COUNT(*) AS c FROM pragma_table_info('mushroom_strains') WHERE name = 'latin'")
+        .get().c;
+      if (!has) db.exec("ALTER TABLE mushroom_strains ADD COLUMN latin TEXT DEFAULT ''");
+    }
+  },
+  {
     // 131 ist im Zweig für die lateinischen Namen der Pilzsorten vergeben.
     version: 132,
     description: 'Chargen: wer sie angelegt (beimpft) hat',
@@ -4548,6 +4562,7 @@ function readAll(db, opts = {}) {
       strainId: r.strain_id || null,
       strainName: ms ? ms.name : null,
       strainKuerzel: ms ? ms.kuerzel : null,
+      strainLatin: ms ? ms.latin || null : null,
       strainDescriptor: ms ? ms.description || null : null,
       createdBy: r.created_by ? userNames.get(r.created_by) || null : null,
       qty: r.qty,
@@ -4637,6 +4652,7 @@ function readAll(db, opts = {}) {
         strainId: r.strain_id || null,
         strainName: ms ? ms.name : null,
         strainKuerzel: ms ? ms.kuerzel : null,
+        strainLatin: ms ? ms.latin || null : null,
         strainDescriptor: ms ? ms.description || null : null,
         strainText: r.strain_text || '',
         ml: r.ml || null,
@@ -13689,6 +13705,8 @@ function listMushroomStrains(db) {
       id: r.id,
       name: r.name,
       kuerzel: r.kuerzel,
+      // v131 — scientific name, printed on bag labels; '' = not entered.
+      latin: r.latin || '',
       description: r.description || '',
       created: r.created,
       updated: r.updated || null,
@@ -13743,8 +13761,15 @@ function createMushroomStrain(db, data) {
     ...limits,
     ..._strainPlanFields(data || {})
   };
-  const cols = ['name', 'kuerzel', 'description', 'created', ...Object.keys(rec)];
-  const vals = [name.trim(), kuerzel.trim(), description || '', now, ...Object.values(rec)];
+  const cols = ['name', 'kuerzel', 'latin', 'description', 'created', ...Object.keys(rec)];
+  const vals = [
+    name.trim(),
+    kuerzel.trim(),
+    typeof data.latin === 'string' ? data.latin.trim() : '',
+    description || '',
+    now,
+    ...Object.values(rec)
+  ];
   try {
     const result = db
       .prepare(`INSERT INTO mushroom_strains(${cols.join(',')}) VALUES(${cols.map(() => '?').join(',')})`)
@@ -13766,6 +13791,7 @@ function updateMushroomStrain(db, id, data, jetzt = new Date()) {
   if (name !== undefined) fields.name = name.trim();
   if (kuerzel !== undefined) fields.kuerzel = kuerzel.trim();
   if (description !== undefined) fields.description = description;
+  if (data && data.latin !== undefined) fields.latin = typeof data.latin === 'string' ? data.latin.trim() : '';
   // Recipe defaults — write all rec_* columns when the payload carries any of
   // them (the Sorte editor always sends the full set).
   const recKeys = [
@@ -13987,15 +14013,17 @@ function deleteStamm(db, id) {
 // callers can avoid the per-batch SELECT against mushroom_strains.
 function mapBatchRow(r, bagRows, db, msById) {
   let strainName = null,
-    strainKuerzel = null;
+    strainKuerzel = null,
+    strainLatin = null;
   if (r.strain_id) {
     let ms = msById ? msById.get(r.strain_id) : null;
     if (!ms && db) {
-      ms = db.prepare('SELECT name, kuerzel FROM mushroom_strains WHERE id=?').get(r.strain_id);
+      ms = db.prepare('SELECT name, kuerzel, latin FROM mushroom_strains WHERE id=?').get(r.strain_id);
     }
     if (ms) {
       strainName = ms.name;
       strainKuerzel = ms.kuerzel;
+      strainLatin = ms.latin || null;
     }
   }
   const bagWeights = {};
@@ -14007,6 +14035,7 @@ function mapBatchRow(r, bagRows, db, msById) {
     strainId: r.strain_id || null,
     strainName,
     strainKuerzel,
+    strainLatin,
     qty: r.qty,
     days: r.days,
     substrate: {
