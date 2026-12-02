@@ -5,8 +5,9 @@
 // Keine der drei Zahlen im Spiel heißt so: 2 kg kommt in einen Beutel, 20 kg
 // setzt man an, und 7,6 kg ist davon das trockene Korn, das vom Lager abgeht.
 // Der Vorspann stammt aus dem Rezepteditor, der mit Anzahl 1 rechnet — im
-// Dialog stand er über einer Summe, und zwar in beiden Zweigen: die Charge
-// multipliziert ihre Materialliste genauso mit der Anzahl.
+// Dialog stand er über einer Summe. (Damals kam auch eine Charge durch diesen
+// Dialog; seit jede "+ Charge" in den geführten Ablauf führt, gibt es hier nur
+// noch Laborarbeit, siehe charge-eine-tuer.test.js.)
 //
 // Der zweite Punkt ist die Feuchte. Die Vorschau rechnete mit dem Schnitt über
 // alle Rezepte, msQuickConfirm schreibt aber die Feuchte der Sorte nach gs-rh,
@@ -49,7 +50,6 @@ const CODE = [
   hebeFunktion('_ohProdNeedCompute', SRC),
   hebeKonstante('_MS_MAT_KEY', SRC),
   hebeFunktion('_msRecipeToProd', SRC),
-  hebeFunktion('_msStrainToRecipe', SRC),
   hebeFunktion('_msNeedParts', SRC),
   hebeFunktion('_msqIsGrainspawn', SRC),
   hebeFunktion('_msqIsGrain', SRC),
@@ -123,20 +123,6 @@ describe('Mengenzeile im Schnelldialog', () => {
   it('behauptet nirgends mehr, eine Summe gelte pro Stück', () => {
     const kb = vorschau({ ms: SORTE(), mode: 'labor', labType: 'KB', qty: 10, grainKg: 2 });
     assert.doesNotMatch(kb, /pro Stück/);
-    // Die Charge multipliziert ihre Materialliste mit derselben Anzahl und trug
-    // denselben Vorspann.
-    const charge = vorschau({ ms: SORTE(), mode: 'charge', qty: 10 });
-    assert.doesNotMatch(charge, /pro Stück/);
-    assert.match(charge, /für 10 Stück:/);
-  });
-
-  it('rechnet die Charge tatsächlich für die ganze Anzahl', () => {
-    // 5 kg Beutel, 62 % Wasser → 1,9 kg Trockenmasse, davon 80 % Hartholz =
-    // 1,52 kg je Stück. Zehn Stück sind 15,2 kg, und genau das steht da.
-    const eins = vorschau({ ms: SORTE(), mode: 'charge', qty: 1 });
-    assert.match(eins, /Hartholzpellets 1\.52 kg/);
-    const zehn = vorschau({ ms: SORTE(), mode: 'charge', qty: 10 });
-    assert.match(zehn, /Hartholzpellets 15\.2 kg/);
   });
 
   it('nimmt die Körnerfeuchte aus dem Rezept der Sorte', () => {
@@ -207,13 +193,14 @@ describe('Mengenzeile im Schnelldialog', () => {
     assert.doesNotMatch(s, /× 2 kg/);
   });
 
-  it('rechnet eine Körner-Charge über ihre Größen, nicht über die Anzahl oben', () => {
-    // Eine Sorte, deren Rezept auf Körner lautet, kommt als CHARGE durch den
-    // Dialog — und fiel damit in den Materiallisten-Zweig, der die Anzahl über
-    // den Zeilen liest. Die gibt es für sie nicht mehr.
+  it('rechnet eine Körner-Sorte über ihre Größen, nicht über die Anzahl oben', () => {
+    // Eine Sorte, deren Rezept auf Körner lautet: ihr "+ Charge" öffnet diesen
+    // Dialog als Körnerbrut (msQuickCharge). Die Anzahl oben gibt es für sie
+    // nicht, gezählt wird je Größe.
     const s = vorschau({
       ms: SORTE({ recBatchType: 'grain', recGrainKg: 2, recGrainRhPct: 52 }),
-      mode: 'charge',
+      mode: 'labor',
+      labType: 'KB',
       groessen: [
         [1, 4],
         [2, 3]
@@ -252,11 +239,6 @@ describe('Mengenzeile bei Bestand aus der Inventur', () => {
   it('sagt bei Körnerbrut mit früherem Tag, dass nichts abgebucht wird', () => {
     const s = vorschau({ ms: SORTE(), mode: 'labor', labType: 'KB', qty: 10, grainKg: 2, angesetzt: tag(-14) });
     assert.match(s, /7\.6 kg trockenes Korn vom Lager — nichts abgebucht, früher angesetzt$/);
-  });
-
-  it('und bei einer Charge ebenso', () => {
-    const s = vorschau({ ms: SORTE(), mode: 'charge', qty: 10, angesetzt: tag(-3) });
-    assert.match(s, /für 10 Stück:.* — nichts abgebucht, früher angesetzt$/);
   });
 
   it('lässt die Zeile, wie sie war, solange der Tag heute ist', () => {
