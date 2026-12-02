@@ -450,7 +450,9 @@ function _labelQr(bcVal, absaetze, badge) {
       frei -= zeilen * (a.fontH + 4);
       return Object.assign({}, a, { maxZeilen: zeilen });
     });
-  const seite = labelLines(neben, code.y, null, feld);
+  // Senkrecht mittig neben dem Code, nicht an seiner Oberkante.
+  const hoch = labelLines(neben, 0, null, feld).unten;
+  const seite = labelLines(neben, code.y + Math.max(0, Math.round((code.size - hoch) / 2)), null, feld);
   const text = labelLines(
     absaetze.filter((a) => !a.neben),
     code.y + code.size + 20,
@@ -466,13 +468,25 @@ function _labelQr(bcVal, absaetze, badge) {
 // Druckmodus. Vorher stand es nur bei "Vollständig", klein in einer Zeile mit
 // der Fälligkeit, und man musste es unter dem Code suchen. Mit QR steht es
 // rechts neben dem Code, wo sonst nur der Kommentar steht; mit Strichcode als
-// erste Zeile darunter. Ohne Datum kommt nichts dazu.
-function labelBeimpft(created) {
+// erste Zeile darunter. Ohne Datum kommt nichts dazu. Neben dem QR so groß, wie
+// es in das Feld passt (66 Punkte), unter dem Strichcode 48.
+function labelBeimpft(created, fontH) {
   const d = new Date(created);
   if (!created || isNaN(d.getTime())) return [];
   const zz = (n) => String(n).padStart(2, '0');
   const text = zz(d.getDate()) + '.' + zz(d.getMonth() + 1) + '.' + String(d.getFullYear()).slice(-2);
-  return [{ text: text, fontH: 48, minH: 32, bold: true, neben: true, datum: true }];
+  return [{ text: text, fontH: fontH || 48, minH: 32, bold: true, neben: true, datum: true }];
+}
+// Die kleine letzte Zeile des QR-Etiketts: bei Blöcken das Substrat, Holz und
+// Kleie, mit Sojaschalen dahinter: "80/20", "50/50 Soja", "80/10/10 Soja".
+// Körnerbrut hat keines, dort bleibt die Zeile leer.
+function bagLabelSubstrat(batch) {
+  const s = batch.substrate;
+  if (batch.batchType === 'grain' || !s || !(s.hardwood || s.wheatbran || s.soyhull)) return '';
+  const z = [s.hardwood || 0];
+  if (s.wheatbran) z.push(s.wheatbran);
+  if (s.soyhull) z.push(s.soyhull);
+  return z.map((v) => Math.round(v)).join('/') + (s.soyhull ? ' Soja' : '');
 }
 // Der Kommentar als eigener Absatz, ganz unten auf dem Etikett: klein, bis zwei
 // Zeilen. Vorher standen seine ersten 13 Zeichen hinter der Sorte, und oft
@@ -489,10 +503,26 @@ function bagLabelItems(bagId, batch, detail, barcodeNum, qr, bagKg) {
   // Dieselben Zeilen wie in app.js: die Nummer (lieber kleiner als umbrochen),
   // die Angaben zur Sorte bis zwei Zeilen, bei "full" das Fälligkeitsdatum, und
   // ganz unten der Kommentar der Charge.
-  // Ganz oben das Beimpfungsdatum, groß (labelBeimpft), in jedem Modus.
-  const absaetze = labelBeimpft(batch.created);
-  absaetze.push({ text: bagId, fontH: qr ? 28 : 24, minH: 18, maxZeilen: 2 });
-  if (detail === 'sorte' || detail === 'full') {
+  // Ganz oben das Beimpfungsdatum, groß (labelBeimpft), in jedem Modus. Mit QR
+  // wie in app.js: neben dem Code Datum und Gewicht, darunter Sorte und Stamm in
+  // einer Zeile und klein das Substrat; keine Kennung und keine Fälligkeit.
+  const absaetze = labelBeimpft(batch.created, qr ? 66 : 48);
+  if (qr) {
+    if (bagKg != null) absaetze.push({ text: labelKg(bagKg), fontH: 28, neben: true, datum: true });
+  } else {
+    absaetze.push({ text: bagId, fontH: 24, minH: 18, maxZeilen: 2 });
+  }
+  if ((detail === 'sorte' || detail === 'full') && qr) {
+    absaetze.push({
+      text: [batch.strainName || batch.species || '', (batch.strainText || '').trim()].filter(Boolean).join(' – '),
+      fontH: 28,
+      minH: 20,
+      maxZeilen: 2,
+      kuerzbar: true
+    });
+    const substrat = bagLabelSubstrat(batch);
+    if (substrat) absaetze.push({ text: substrat, fontH: 20, minH: 16, maxZeilen: 1, kuerzbar: true });
+  } else if (detail === 'sorte' || detail === 'full') {
     const species = batch.strainName || batch.species || '';
     const strainTxt = (batch.strainText || '').trim();
     const parts = [species];
@@ -500,7 +530,7 @@ function bagLabelItems(bagId, batch, detail, barcodeNum, qr, bagKg) {
     if (strainTxt) parts.push(strainTxt);
     absaetze.push({ text: parts.filter(Boolean).join(' \u2013 '), fontH: 24, maxZeilen: 2, kuerzbar: true });
   }
-  if (detail === 'full' && batch.due) {
+  if (detail === 'full' && batch.due && !qr) {
     const due = new Date(batch.due);
     const dueStr =
       String(due.getDate()).padStart(2, '0') +
