@@ -5423,6 +5423,16 @@ async function takeKpiSnapshot() {
   }
 }
 
+// One cell of a CSV export, quoted. Text that begins with =, +, -, @, a tab or
+// a carriage return is read as a formula by Excel and LibreOffice, and names in
+// an export are free text: a species called "=HYPERLINK(...)" was evaluated
+// when an admin opened the file. Such text gets an apostrophe in front, which
+// the spreadsheet shows as text. Numbers are left alone, negative ones too.
+function csvCell(c) {
+  let s = c == null ? '' : String(c);
+  if (typeof c !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
 function exportOverviewCSV() {
   const nowDate = new Date();
   const now = Date.now();
@@ -5546,9 +5556,7 @@ function exportOverviewCSV() {
     }
   }
 
-  const csv =
-    '\uFEFF' +
-    rows.map((r) => r.map((c) => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
