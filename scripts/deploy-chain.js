@@ -73,6 +73,13 @@
 
 const { PRE_UPDATE_SNAPSHOT_FILENAME } = require('./rotate-backups.js');
 
+// The restart passes no --update-env. The chain runs with the server's
+// environment, which holds every value server.js read from .env; --update-env
+// stored all of them in pm2, and server.js never overrides a variable that is
+// already set, so an edited .env (a rotated webhook secret, say) was ignored
+// after every deploy. Without it pm2 keeps the environment it started the
+// server with, and the server reads .env itself.
+
 // What the "step" of a failed sentinel written by the chain can say, in the
 // order the steps run. The runner adds its own: fetch, snapshot and prepare.
 const STEPS = ['update', 'install', 'preflight', 'restart'];
@@ -192,7 +199,7 @@ function buildDeployChain(o) {
           ' || ' +
           fail('restart') +
           ')'
-        : '(' + echo(record('success')) + ' && pm2 restart ' + o.pm2Name + ' --update-env || ' + fail('restart') + ')'
+        : '(' + echo(record('success')) + ' && pm2 restart ' + o.pm2Name + ' || ' + fail('restart') + ')'
     ].join(' & ');
     return { command: 'cmd.exe', args: ['/c', line] };
   }
@@ -228,7 +235,7 @@ function buildDeployChain(o) {
     "echo '== restart'",
     o.watcher
       ? node + ' ' + shQuote(o.watcher.script) + ' ' + shQuote(o.watcher.job) + ' || ' + fail('restart')
-      : write(record('success')) + ' && pm2 restart ' + o.pm2Name + ' --update-env || ' + fail('restart')
+      : write(record('success')) + ' && pm2 restart ' + o.pm2Name + ' || ' + fail('restart')
   ].join('\n');
   return { command: 'bash', args: ['-c', script] };
 }

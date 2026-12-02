@@ -90,7 +90,8 @@ async function watch(job, d) {
   // server that got as far as listening, after the restart.
   async function startOn(commit) {
     d.removeBoot();
-    d.exec('pm2', ['restart', job.pm2Name, '--update-env']);
+    // No --update-env: see scripts/deploy-chain.js.
+    d.exec('pm2', ['restart', job.pm2Name]);
     const until = d.now() + waitMs;
     for (;;) {
       const boot = d.readBoot();

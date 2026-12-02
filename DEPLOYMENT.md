@@ -135,6 +135,8 @@ HTTP_REDIRECT_PORT=80
 # LAB_TSA_URL=https://timestamp.sectigo.com
 ```
 
+The server reads `.env` each time it starts. A variable that is already set in the environment PM2 started it with wins over the file. A restart by a deploy (the GitHub webhook, or **Update & restart** in the app) keeps that environment as it is, so a changed `.env` takes effect at the next restart. Deploys used to hand PM2 the running server's whole environment, `.env` values included, and PM2 kept them, so an edited `.env` (a rotated `GITHUB_WEBHOOK_SECRET`, say) was ignored from then on. On an installation that was updated that way, start the process once from scratch so PM2 forgets them: `bash update_server.sh start`, or `START.bat` on Windows.
+
 ## 4. TLS Certificate Setup
 
 HTTPS is required for camera-based QR scanning (iOS Safari enforces this). Generate a self-signed certificate:

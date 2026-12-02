@@ -70,7 +70,7 @@ function stage({ boots = [SHA, ROLLBACK], fails = [] } = {}) {
   return { d, ran, states, said, elapsed: () => clock };
 }
 
-const RESTART = 'pm2 restart meisterpilze-test --update-env';
+const RESTART = 'pm2 restart meisterpilze-test';
 
 describe('deploy-watch: the restart and the wait', () => {
   it('records success once the new server says it started on the deployed commit', async () => {

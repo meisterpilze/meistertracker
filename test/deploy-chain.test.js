@@ -171,7 +171,7 @@ function rowsIn(file) {
 const RESET = 'git reset --hard ' + SHA;
 const INSTALL = 'npm install --omit=dev';
 const PREFLIGHT = 'preflight --quiet --db ' + (isWin ? 'backups\\' : 'backups/') + SNAPSHOT;
-const RESTART = 'pm2 restart ' + PM2_NAME + ' --update-env';
+const RESTART = 'pm2 restart ' + PM2_NAME;
 const PUT_BACK = 'git reset --hard ' + ROLLBACK;
 
 describe('the deploy chain the webhook spawns', () => {
@@ -449,6 +449,35 @@ describe('the cmd.exe line', () => {
       assert.equal(r.started, STARTED);
       assert.equal(r.snapshot, SNAPSHOT);
     }
+  });
+});
+
+// The chain runs with the server's environment, which holds every value
+// server.js read from .env. `pm2 restart --update-env` stored all of them in
+// pm2, server.js never overrides a variable that is already set, and so an
+// edited .env (a rotated webhook secret) was ignored after every deploy until
+// somebody deleted and started the process by hand. pm2 keeps the environment
+// it was started with when the restart does not ask for another.
+describe('the restart leaves the environment pm2 started the server with', () => {
+  it('passes no --update-env, on either shell, with or without the watcher', () => {
+    const base = { dir: '/srv/mt', node: '/usr/bin/node', stateFile: '/srv/mt/data/deploy-state.json' };
+    for (const platform of ['linux', 'win32']) {
+      for (const watcher of [null, { script: '/srv/mt/data/w.js', job: '/srv/mt/data/w.json' }]) {
+        const line = deployChain.buildDeployChain({
+          platform,
+          ...base,
+          sha: SHA,
+          started: STARTED,
+          snapshot: SNAPSHOT,
+          pm2Name: PM2_NAME,
+          rollback: ROLLBACK,
+          watcher
+        }).args[1];
+        assert.doesNotMatch(line, /--update-env/, platform);
+      }
+    }
+    const watch = fs.readFileSync(path.join(ROOT, 'scripts', 'deploy-watch.js'), 'utf8');
+    assert.doesNotMatch(watch.replace(/^\s*\/\/.*$/gm, ''), /--update-env/);
   });
 });
 
