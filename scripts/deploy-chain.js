@@ -12,7 +12,10 @@
 //   update     git reset --hard <the commit the runner fetched>
 //   install    npm install --omit=dev
 //   preflight  node scripts/preflight.js --quiet --db backups/<the snapshot>
-//   restart    the success sentinel, then pm2 restart
+//   restart    scripts/deploy-watch.js, from the copy the runner wrote to
+//              data/: pm2 restart, then a wait for the new server to say it
+//              started, and the running commit back when it does not.
+//              Without that copy, the success sentinel, then pm2 restart.
 //
 // The preflight is the one update_server.sh runs (see scripts/preflight.js):
 // the new migrations against a copy of the real data, and a load of every
@@ -39,9 +42,11 @@
 // and ran the migrations the preflight had just refused. So a failure at
 // update, install or preflight puts back the commit that is running
 // (git reset --hard <it> && npm install --omit=dev), and the record says
-// whether that worked, in "rolledBack". The restart step does not roll back:
-// a pm2 restart that reports failure may still have started the new server,
-// and resetting the tree under it would be worse than leaving it.
+// whether that worked, in "rolledBack". The restart step does not roll back
+// on pm2's word: a pm2 restart that reports failure may still have started the
+// new server, and resetting the tree under it would be worse than leaving it.
+// What decides is whether the new server comes up, and deploy-watch.js waits
+// for that before it puts the running commit back (step "start").
 //
 // ── Quoting ────────────────────────────────────────────────────────────────
 //
@@ -107,6 +112,8 @@ function cmdQuote(s, what) {
  * @param {string} o.snapshot   the snapshot's file name under backups/, taken by the runner
  * @param {string} o.pm2Name    the PM2 process to restart
  * @param {string|null} [o.rollback] the commit to put back when a step after the update fails
+ * @param {{script: string, job: string}|null} [o.watcher] deploy-watch.js and its job, as the
+ *        runner wrote them; the restart step runs it instead of pm2 restart
  * @returns {{command: string, args: string[]}} what to spawn
  */
 function buildDeployChain(o) {
@@ -118,6 +125,12 @@ function buildDeployChain(o) {
   if (o.rollback != null && !ROLLBACK.test(String(o.rollback))) throw new Error('rollback is not a full commit id');
   for (const k of ['dir', 'node', 'stateFile']) {
     if (typeof o[k] !== 'string' || !o[k]) throw new Error(k + ' is required');
+  }
+  if (
+    o.watcher &&
+    !(typeof o.watcher.script === 'string' && o.watcher.script && typeof o.watcher.job === 'string' && o.watcher.job)
+  ) {
+    throw new Error('watcher needs its script and its job');
   }
 
   const record = (status, step, rolledBack) =>
@@ -169,7 +182,17 @@ function buildDeployChain(o) {
         failBack('preflight') +
         '))',
       'echo == restart',
-      '(' + echo(record('success')) + ' && pm2 restart ' + o.pm2Name + ' --update-env || ' + fail('restart') + ')'
+      o.watcher
+        ? '(' +
+          node +
+          ' ' +
+          cmdQuote(o.watcher.script, 'watcher script') +
+          ' ' +
+          cmdQuote(o.watcher.job, 'watcher job') +
+          ' || ' +
+          fail('restart') +
+          ')'
+        : '(' + echo(record('success')) + ' && pm2 restart ' + o.pm2Name + ' --update-env || ' + fail('restart') + ')'
     ].join(' & ');
     return { command: 'cmd.exe', args: ['/c', line] };
   }
@@ -203,7 +226,9 @@ function buildDeployChain(o) {
       failBack('preflight') +
       '; fi',
     "echo '== restart'",
-    write(record('success')) + ' && pm2 restart ' + o.pm2Name + ' --update-env || ' + fail('restart')
+    o.watcher
+      ? node + ' ' + shQuote(o.watcher.script) + ' ' + shQuote(o.watcher.job) + ' || ' + fail('restart')
+      : write(record('success')) + ' && pm2 restart ' + o.pm2Name + ' --update-env || ' + fail('restart')
   ].join('\n');
   return { command: 'bash', args: ['-c', script] };
 }

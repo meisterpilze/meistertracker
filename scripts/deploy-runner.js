@@ -33,6 +33,14 @@
 // up (resumePending), deploying only if origin/main has moved past the commit
 // it now runs.
 //
+// The chain's last step hands the restart to scripts/deploy-watch.js, which
+// waits for the new server to say it started and puts the running commit back
+// when it does not. It runs from a copy in data/, written here from the source
+// this process read at start-up: the code that decides to go back is the code
+// that is known to run, not the code the deploy has just checked out. A chain
+// that handed over exits at once, before the restart; this process then keeps
+// its queue for the server that comes up.
+//
 // It lives outside server.js so the tests can drive it with stand-ins for git,
 // the database and the child process instead of reading server.js as text.
 
@@ -40,6 +48,13 @@ const fs = require('fs');
 const path = require('path');
 const deployChain = require('./deploy-chain.js');
 const { preUpdateSnapshotName } = require('./rotate-backups.js');
+
+let WATCH_SOURCE = null;
+try {
+  WATCH_SOURCE = fs.readFileSync(path.join(__dirname, 'deploy-watch.js'), 'utf8');
+} catch {
+  // Without it a deploy restarts as it used to, without waiting.
+}
 
 const SHA40 = /^[0-9a-f]{40}$/;
 // How long a delivery waits for an admin's restore before it looks again.
@@ -133,6 +148,8 @@ function settleExit(prev, attempt, exit) {
  * @param {string} deps.stateFile   the deploy-state sentinel the chain writes to
  * @param {string} deps.pendingFile where a queued delivery waits across a restart
  * @param {string} deps.logFile     the chain's output, one attempt at a time
+ * @param {string} [deps.bootFile]  what server.js writes once it listens; without it the
+ *                                  restart is not waited for (no deploy-watch.js)
  * @param {string} deps.backupDir   where the snapshot goes
  * @param {(args: string[]) => Promise<string>} deps.git   git in the checkout; resolves to stdout
  * @param {(dest: string) => void} deps.snapshot           copies the live database to dest, throws on failure
@@ -306,7 +323,38 @@ function createDeployRunner(deps) {
       d.log('warn', 'Pre-update snapshot rotation failed', { error: e.message });
     }
 
-    // 3. The rest, in a detached chain that outlives this process's restart.
+    // 3. The restart and the wait after it (scripts/deploy-watch.js), beside
+    //    the deploy state. Without them the chain restarts without waiting.
+    let watcher = null;
+    if (d.bootFile && WATCH_SOURCE) {
+      const data = path.dirname(d.stateFile);
+      const w = { script: path.join(data, 'deploy-watch.js'), job: path.join(data, 'deploy-watch.json') };
+      try {
+        fs.mkdirSync(data, { recursive: true });
+        fs.writeFileSync(w.script, WATCH_SOURCE);
+        fs.writeFileSync(
+          w.job,
+          JSON.stringify({
+            dir: d.dir,
+            stateFile: d.stateFile,
+            bootFile: d.bootFile,
+            logFile: d.logFile,
+            sha: target,
+            started,
+            snapshot: name,
+            pm2Name: d.pm2Name,
+            rollback
+          })
+        );
+        watcher = w;
+      } catch (e) {
+        d.log('warn', 'Deploy restart watcher not written; this deploy restarts without waiting', {
+          error: e.message
+        });
+      }
+    }
+
+    // 4. The rest, in a detached chain that outlives this process's restart.
     let chain;
     try {
       chain = deployChain.buildDeployChain({
@@ -318,7 +366,8 @@ function createDeployRunner(deps) {
         started,
         snapshot: name,
         pm2Name: d.pm2Name,
-        rollback
+        rollback,
+        watcher
       });
     } catch (e) {
       return stop('prepare', e);
@@ -370,7 +419,15 @@ function createDeployRunner(deps) {
       finish();
     };
     child.on('exit', (code, signal) => {
-      const record = settleExit(d.readState(), attempt, { code, signal });
+      const prev = d.readState();
+      // Handed over to deploy-watch.js, which restarts this process. The
+      // deploy is not over until then, so nothing queued runs here; the queue
+      // is on disk for the server that comes up (resumePending).
+      if (code === 0 && prev && prev.started === started && prev.status === 'restarting') {
+        d.log('info', 'Deploy chain handed over the restart', { sha: target });
+        return;
+      }
+      const record = settleExit(prev, attempt, { code, signal });
       if (record) {
         const detail = stepOutput(readTail(d.logFile), record.step);
         if (detail) record.detail = detail;

@@ -93,6 +93,7 @@ function setup(opts = {}) {
     stateFile: path.join(dir, 'data', 'deploy-state.json'),
     pendingFile: path.join(dir, 'data', 'deploy-pending.json'),
     logFile: path.join(dir, 'data', 'deploy.log'),
+    bootFile: opts.watch ? path.join(dir, 'data', 'booted.json') : undefined,
     backupDir,
     git: async (args) => {
       seq.push('git ' + args.join(' '));
@@ -439,6 +440,73 @@ describe('one deploy at a time', () => {
     try {
       assert.equal(await t.runner.resumePending(), 'none');
       assert.deepEqual(t.seq, []);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+// The restart, handed to scripts/deploy-watch.js (test/deploy-watch.test.js):
+// it waits for the new server and puts the running commit back when it does
+// not start.
+describe('the restart and the wait after it', () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it('runs from the source this process loaded, with its job, beside the deploy state', async () => {
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      const script = path.join(t.dir, 'data', 'deploy-watch.js');
+      assert.equal(
+        fs.readFileSync(script, 'utf8'),
+        fs.readFileSync(path.join(__dirname, '..', 'scripts', 'deploy-watch.js'), 'utf8')
+      );
+      const job = path.join(t.dir, 'data', 'deploy-watch.json');
+      assert.deepEqual(JSON.parse(fs.readFileSync(job, 'utf8')), {
+        dir: t.dir,
+        stateFile: path.join(t.dir, 'data', 'deploy-state.json'),
+        bootFile: path.join(t.dir, 'data', 'booted.json'),
+        logFile: path.join(t.dir, 'data', 'deploy.log'),
+        sha: TARGET,
+        started: NOON().toISOString(),
+        snapshot: NOON_SNAPSHOT,
+        pm2Name: 'meisterpilze-test',
+        rollback: RUNNING
+      });
+      const line = t.spawned[0].args[1];
+      assert.ok(line.includes("'" + script + "' '" + job + "'"), line);
+      assert.doesNotMatch(line, /pm2 restart/);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('keeps the queue for the restarted server once the chain has handed over', async () => {
+    // The chain exits before the restart now. Running what queued up meanwhile
+    // here would reset the tree under the watcher.
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await t.runner.deliver({ sha: 'bbbbbbb' }), 'queued');
+      t.setState({ status: 'restarting', sha: TARGET, started: NOON().toISOString(), snapshot: NOON_SNAPSHOT });
+      t.advance(60_000);
+      t.spawned[0].child.emit('exit', 0, null);
+      await tick();
+      await tick();
+      assert.equal(t.spawned.length, 1, 'a second deploy ran in the process about to be restarted');
+      assert.ok(fs.existsSync(t.pendingFile), 'the queue is not on disk for the next server');
+      assert.equal(await t.runner.deliver({ sha: 'ccccccc' }), 'queued');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('restarts as before when this process has no boot marker to wait for', async () => {
+    const t = setup();
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.match(t.spawned[0].args[1], /pm2 restart meisterpilze-test/);
+      assert.equal(fs.existsSync(path.join(t.dir, 'data', 'deploy-watch.js')), false);
     } finally {
       t.cleanup();
     }

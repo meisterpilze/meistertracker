@@ -2430,13 +2430,18 @@ const BACKUP_STATUS_FILE = path.join(BACKUP_DIR, '.backup-status.json');
 const OFFSITE_MARKER_FILE = path.join(BACKUP_DIR, '.offsite-sync.json');
 // R-14: webhook auto-deploy reliability — record each attempt + outcome to
 // a sentinel JSON file so an admin can see whether the last deploy actually
-// finished without scraping logs: in_progress, then success, or failed with
-// the step it stopped at (fetch, snapshot, prepare, update, install,
-// preflight, restart). See scripts/deploy-runner.js and deploy-chain.js.
+// finished without scraping logs: in_progress, restarting while the new server
+// starts, then success, or failed with the step it stopped at (fetch,
+// snapshot, prepare, update, install, preflight, restart, start). See
+// scripts/deploy-runner.js, deploy-chain.js and deploy-watch.js.
 const DEPLOY_STATE_FILE = path.join(DIR, 'data', 'deploy-state.json');
 // The GitHub deliveries that already deployed, so a replay does not deploy
 // again. See webhookDeliverySeen.
 const WEBHOOK_DELIVERIES_FILE = path.join(DIR, 'data', 'webhook-deliveries.json');
+// "This commit has started": written once the server listens (writeBootMarker).
+// After a deploy's restart, scripts/deploy-watch.js waits for it and puts the
+// previous commit back when it does not come.
+const BOOT_MARKER_FILE = path.join(DIR, 'data', 'booted.json');
 const deployRunner = require('./scripts/deploy-runner.js');
 // R-01: auto-backup rotation only touches files matching its own pattern, so
 // the pre-update snapshots (`meistertracker_YYYYMMDD_HHMMSS.db`) are never
@@ -2455,7 +2460,7 @@ if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { mode: 0o700 });
 // crashed between writeFileSync and renameSync, and the `.tmp-<hex>` an
 // atomic write (scripts/atomic-file.js) leaves when it dies half-way, such as
 // the off-site marker's.
-const { LEFTOVER: ATOMIC_LEFTOVER } = require('./scripts/atomic-file.js');
+const { LEFTOVER: ATOMIC_LEFTOVER, writeFileAtomic } = require('./scripts/atomic-file.js');
 try {
   fs.readdirSync(BACKUP_DIR)
     .filter((f) => f.startsWith('_') || /^\.backup-status\.json\.tmp\./.test(f) || ATOMIC_LEFTOVER.test(f))
@@ -2846,6 +2851,7 @@ const deploys = deployRunner.createDeployRunner({
   stateFile: DEPLOY_STATE_FILE,
   pendingFile: path.join(DIR, 'data', 'deploy-pending.json'),
   logFile: path.join(DIR, 'data', 'deploy.log'),
+  bootFile: BOOT_MARKER_FILE,
   backupDir: BACKUP_DIR,
   git: deployGit,
   snapshot: (dest) => {
@@ -16860,7 +16866,25 @@ listenServer.listen(PORT, HOST, () => {
   } catch (e) {
     log('error', 'CalDAV startup sync failed', { error: e.message });
   }
+  writeBootMarker();
 });
+
+// Says that this server has started: listening, and past the end of this file,
+// where the uncaughtException handler below is registered. Until then a throw
+// ends the process, and pm2 starts it again and again; a deploy's restart
+// waits for this file to know the difference (scripts/deploy-watch.js). The
+// full commit, so a marker from the version before cannot pass for this one.
+function writeBootMarker() {
+  execFile('git', ['rev-parse', 'HEAD'], { cwd: DIR, timeout: 5000, windowsHide: true }, (err, out) => {
+    const head = String(out || '').trim();
+    const marker = { commit: !err && /^[0-9a-f]{40}$/.test(head) ? head : null, pid: process.pid };
+    marker.at = new Date().toISOString();
+    fs.promises
+      .mkdir(path.dirname(BOOT_MARKER_FILE), { recursive: true })
+      .then(() => writeFileAtomic(BOOT_MARKER_FILE, JSON.stringify(marker)))
+      .catch((e) => log('warn', 'Could not write the boot marker', { error: e.message }));
+  });
+}
 
 // ── GRACEFUL SHUTDOWN ────────────────────────────────────────
 function shutdown(signal) {

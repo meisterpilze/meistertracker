@@ -452,6 +452,56 @@ describe('the cmd.exe line', () => {
   });
 });
 
+// With deploy-watch.js the restart step is the watcher, which restarts, waits
+// for the new server and writes the record itself (test/deploy-watch.test.js).
+describe('the restart step, handed to deploy-watch.js', () => {
+  const watcher = { script: '/srv/mt/data/deploy-watch.js', job: '/srv/mt/data/deploy-watch.json' };
+  const build = (platform, extra) =>
+    deployChain.buildDeployChain({
+      platform,
+      dir: platform === 'win32' ? 'C:\\Labor (neu) & Co\\meistertracker' : '/srv/mt',
+      node: platform === 'win32' ? 'C:\\Program Files\\nodejs\\node.exe' : '/usr/bin/node',
+      stateFile:
+        platform === 'win32'
+          ? 'C:\\Labor (neu) & Co\\meistertracker\\data\\deploy-state.json'
+          : '/srv/mt/data/deploy-state.json',
+      sha: SHA,
+      started: STARTED,
+      snapshot: SNAPSHOT,
+      pm2Name: PM2_NAME,
+      rollback: ROLLBACK,
+      ...extra
+    });
+
+  for (const platform of ['linux', 'win32']) {
+    it('runs the watcher last, and neither restarts nor writes success itself (' + platform + ')', () => {
+      const w =
+        platform === 'win32'
+          ? {
+              script: 'C:\\Labor (neu) & Co\\meistertracker\\data\\deploy-watch.js',
+              job: 'C:\\Labor (neu) & Co\\meistertracker\\data\\deploy-watch.json'
+            }
+          : watcher;
+      const line = build(platform, { watcher: w }).args[1];
+      const q = platform === 'win32' ? (p) => '"' + p + '"' : (p) => "'" + p + "'";
+      const run = line.indexOf(q(w.script) + ' ' + q(w.job));
+      assert.ok(run > line.indexOf('preflight'), 'the watcher runs after the preflight');
+      assert.doesNotMatch(line, /pm2 restart/);
+      assert.doesNotMatch(line, /"status":"success"/);
+      assert.match(
+        line.slice(run),
+        /"status":"failed","step":"restart"/,
+        'a watcher that cannot start is a failed restart'
+      );
+    });
+  }
+
+  it('refuses a watcher without its job, or one cmd.exe cannot quote', () => {
+    assert.throws(() => build('linux', { watcher: { script: watcher.script } }), /watcher/);
+    assert.throws(() => build('win32', { watcher: { script: 'C:\\50%\\w.js', job: 'C:\\j.json' } }), /cmd\.exe/);
+  });
+});
+
 const hash = (f) => (fs.existsSync(f) ? crypto.createHash('sha256').update(fs.readFileSync(f)).digest('hex') : null);
 
 // START.bat runs scripts/backup-db.js while the old server is still up, holding
@@ -549,5 +599,15 @@ describe('server.js hands the deploy to the runner', () => {
   it('builds no chain of its own', () => {
     assert.match(hook, /deploys\.deliver\(/);
     assert.doesNotMatch(hook, /git reset --hard|spawn\(/, 'a second copy of the chain in server.js would drift');
+  });
+
+  it('says it has started, once it listens, where the restart waits for it', () => {
+    assert.match(src, /bootFile: BOOT_MARKER_FILE,/);
+    const listen = src.indexOf('listenServer.listen(PORT, HOST, () => {');
+    const end = src.indexOf('\n});\n', listen);
+    assert.ok(listen > 0 && end > listen);
+    assert.match(src.slice(listen, end), /\n {2}writeBootMarker\(\);$/, 'the last thing the listen callback does');
+    // After the handler that keeps a later throw from ending the process.
+    assert.ok(src.indexOf("process.on('uncaughtException'") > 0);
   });
 });
