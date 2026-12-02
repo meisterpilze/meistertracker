@@ -16364,7 +16364,10 @@ function setSyringeStockSyncEnabled(db, on) {
 // Koernerbrut, die verkauft werden kann: Beutel einer Verkaufsgroesse, die
 // noch im Regal stehen (zuletzt hinein- oder umgescannt, nicht heraus, nicht
 // in die Kontamination), je Art
-// und Groesse. Fertig ist ein Beutel ab dem Faelligkeitstag seiner Charge;
+// und Groesse. Beutel ohne Platz (SQL_OHNE_PLATZ) zaehlen mit, wie in
+// _grainKgOnShelf: seit #887 steht neue Koernerbrut bis nach der Pruefung
+// nirgends, und auch ungeprueft geht sie an den Shop. So sagen das Fach, der
+// Bedarf und Billbee dieselbe Zahl. Fertig ist ein Beutel ab dem Faelligkeitstag seiner Charge;
 // davor waechst er, und das steht daneben, mit dem Tag, an dem der erste
 // fertig wird. Eine Charge ohne Art zaehlt nicht: sie gehoert zu keinem Artikel.
 function _grainSaleStock(db, nowIso) {
@@ -16372,13 +16375,14 @@ function _grainSaleStock(db, nowIso) {
   const out = new Map();
   const rows = db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due, ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all();
   for (const r of rows) {
-    if (!imRegal.has(r.bag_id) || !GRAIN_SALE_KG.includes(Number(r.kg))) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
+    if (!GRAIN_SALE_KG.includes(Number(r.kg))) continue;
     const key = r.strain_id + ':' + Number(r.kg);
     const z = out.get(key) || { ready: 0, growing: 0, readyAt: null };
     if (!r.due || r.due <= nowIso) z.ready++;

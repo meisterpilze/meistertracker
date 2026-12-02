@@ -125,11 +125,11 @@ describe('Körnerbrut ohne Platz im Laborbestand', () => {
     assert.equal(fach('KB1').have, 1);
   });
 
-  it('was der Shop verkauft, bleibt bei Beuteln im Regal', () => {
-    // Billbee bekommt nur, was nach der Prüfung eingescannt ist
-    // (test/koernerbrut-verkauf.test.js); daran ändert sich nichts.
+  it('was der Shop verkauft, zählt die Beutel ohne Platz mit', () => {
+    // Auch ungeprüft geht Körnerbrut an Billbee (test/koernerbrut-verkauf.test.js),
+    // so sagen das Fach und der Shop dieselbe Zahl.
     koerner(d, sid, 'G-TA-200526-01', 2, 1, 26);
     const r = db.listSyringeStock(d, JETZT).find((x) => x.strainId === sid && x.type === 'GS' && x.kg === 1);
-    assert.equal(r.count, 0);
+    assert.equal(r.count, 2);
   });
 });
