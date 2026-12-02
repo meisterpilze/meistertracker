@@ -661,6 +661,25 @@ summary,
   body.admin-mode .sb-admin-nav {
     display: block;
   }
+  /* Einrichten: on a desk Pilzsorten is the first entry of this list, for
+     everyone (sn-strains), and not in the main list, where it needed a heading
+     of its own and the list went past the edge of a 768 px laptop. The phone
+     keeps it as a tile behind "Mehr". */
+  .sb-nav > #n-strains,
+  .sb-nav > .sb-group-label[data-group='einrichten'] {
+    display: none;
+  }
+}
+/* Not an admin: Einrichten holds Pilzsorten and nothing else. On a phone,
+   where Pilzsorten is a tile, the row is not there at all, as Admin was not. */
+body:not(.ist-admin) .sb-admin-nav .sb-btn[data-sub],
+body:not(.ist-admin) .sb-admin-nav .sb-group-label:not(.fuer-alle) {
+  display: none;
+}
+@media (max-width: 768px) {
+  body:not(.ist-admin) #n-settings {
+    display: none;
+  }
 }
 /* The footer button is the door, and one door needs one place: the same spot
    leads in and back out again. Solid green while inside says which side of it
@@ -2259,15 +2278,19 @@ summary.fs-meta {
     background: var(--c-border-light);
   }
 }
-/* A strip whose views are in the navigation is not on the page. The one case
-   that brings it back is a collapsed sidebar on a desk, which shows icons only
-   and so cannot carry the list. */
+/* A strip whose views are in the navigation: on a phone they are in the sheet
+   behind "Mehr", so the strip is not on the page. On a desk the strip is the
+   way to them. They stood as a list under the open page in the sidebar there,
+   which made the sidebar up to five rows taller on exactly the pages that have
+   views, and on a 1366×768 laptop pushed six entries below its edge. The
+   sidebar now keeps one height on every page (.sb-sub, THE SHELL). */
 .stabs.stabs-nav {
   display: none;
 }
 @media (min-width: 769px) {
-  body.sb-is-collapsed .stabs.stabs-nav {
+  .stabs.stabs-nav {
     display: flex;
+    flex-wrap: wrap;
   }
 }
 .sp {
@@ -12416,6 +12439,42 @@ button.wk-an-zeile:active {
 }
 .sb-btn.active:has(+ .sb-sub) {
   background: transparent;
+}
+/* A short screen: a laptop window below 760 px, or 1280×720. The list needs
+   532 px at the rows above, and 720 leaves it 496. Rows of 28 px and headings
+   of 28 px bring it to 460; 28 is still above the 24 px floor for a mouse
+   (--tap-sm on a desk, WCAG 2.5.8). 1366×768 keeps the rows it has. */
+@media (min-width: 769px) and (max-height: 760px) {
+  .sb-nav > .sb-btn {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+  .sb-nav > .sb-group-label {
+    padding-top: 6px;
+  }
+}
+/* A browser window on a 768 px laptop screen: tabs and the address bar leave
+   the page about 657 px, and the sidebar 433. Rows of 26 px, one apart, and
+   headings of 26 px: 418. */
+@media (min-width: 769px) and (max-height: 680px) {
+  .sb-nav > .sb-btn {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    margin-bottom: 1px;
+  }
+  .sb-nav > .sb-group-label {
+    padding-top: 4px;
+  }
+}
+/* On a desk the views of the open page are tabs on the page (.stabs-nav), not
+   a list under its entry: the entry is the one row marked, list or no list. */
+@media (min-width: 769px) {
+  .sb-nav > .sb-btn.active + .sb-sub {
+    display: none;
+  }
+  .sb-btn.active:has(+ .sb-sub) {
+    background: var(--c-bg);
+  }
 }
 .sb-footer {
   border-top: 0;

@@ -184,9 +184,23 @@ describe('the views of a page, in the navigation', () => {
     assert.match(INIT[0], /classList\.add\('stabs-nav'\)/, 'nothing marks a strip as carried by the navigation');
   });
 
-  it('gives the strip back when the sidebar is folded to its icons', () => {
-    // A column of icons cannot carry a list, so the page shows its strip again.
-    assert.match(CSS, /body\.sb-is-collapsed \.stabs\.stabs-nav \{\s*display: flex;/);
+  it('shows the strip on a desk, and no list under the open page in its sidebar', () => {
+    // Listed under the open page, the views made the sidebar up to five rows
+    // taller on exactly the pages that have them: on a 1366×768 laptop six
+    // entries went below its edge. On a desk the strip is the way to them.
+    const MIN_WIDTH_BLOCK = /@media[^{]*min-width: 769px[^{]*\{/g;
+    const desk = [...blocks(CSS, MIN_WIDTH_BLOCK)].map((b) => b.body).join('\n');
+    assert.match(desk, /\.stabs\.stabs-nav \{\s*display: flex;/, 'a desk has no way to the views of a page');
+    assert.match(
+      desk,
+      /\.sb-nav > \.sb-btn\.active \+ \.sb-sub \{\s*display: none;/,
+      'the open page lists its views in the sidebar again'
+    );
+    // Same specificity as the rule that takes the field off an entry with a
+    // list, so it must stand after it.
+    const aus = CSS.lastIndexOf('.sb-btn.active:has(+ .sb-sub) {\n  background: transparent;');
+    const an = CSS.lastIndexOf('.sb-btn.active:has(+ .sb-sub) {\n    background: var(--c-bg);');
+    assert.ok(aus > 0 && an > aus, 'the open page has no marked row in the sidebar of a desk');
   });
 
   it('keeps the mark on the view that is showing', () => {
@@ -225,7 +239,7 @@ describe('a view picked in the sheet on a phone', () => {
     assert.ok(base > 0 && kacheln > base, 'the rule stands before the rule it has to outrank');
   });
 
-  it('keeps the list under the open page only on a desk', () => {
+  it('lists the views under a page only inside a media rule', () => {
     const MIN_WIDTH_BLOCK = /@media[^{]*min-width[^{]*\{/g;
     let outside = CSS;
     for (const b of blocks(CSS, MAX_WIDTH_BLOCK)) outside = outside.replace(b.body, '');
@@ -582,19 +596,43 @@ describe('the mobile topbar title', () => {
     );
     assert.match(
       fn,
-      /el\.dataset\.i18n = key/,
+      /el\.dataset\.i18n = titel\[id\]\[0\]/,
       'the key does not travel with the text, so translatePage() cannot reach it'
     );
   });
 
-  it('names the view inside a page that has several', () => {
-    // The views of a page are entries of the navigation (sbSubInit). Inside one
-    // that is not the view the page opens on, the top of the page says its name.
+  // setPageTitle() run for real: a page with a strip, one tab open.
+  function titel(page, offen, { pageTitle = false } = {}) {
+    const el = (id) => ({ id, dataset: {}, textContent: '' });
+    const els = { 'page-head-title': el('page-head-title'), 'topbar-title': el('topbar-title') };
+    const tabs = ['erste', 'zweite'].map((v, i) => ({
+      id: 'st-' + page + '-' + v,
+      dataset: Object.assign({ i18n: page + '.' + v }, i === 0 && pageTitle ? { pageTitle: '' } : {}),
+      active: v === offen
+    }));
+    const strip = {
+      dataset: { stabDefault: 'st-' + page + '-erste' },
+      querySelector: (sel) => (sel === '.stab.active' ? tabs.find((x) => x.active) || null : null)
+    };
+    const nav = { querySelector: () => ({ dataset: { i18n: 'nav.' + page }, textContent: 'Seite' }) };
+    const doc = {
+      getElementById: (id) => els[id] || (id === 'n-' + page ? nav : null),
+      querySelector: (sel) => (sel === '#p-' + page + ' > .stabs.stabs-nav' ? strip : null)
+    };
     const fn = APP.match(/function setPageTitle\(page, navBtn\) \{[\s\S]*?\n\}/)[0];
-    assert.match(fn, /stab\.id !== strip\.dataset\.stabDefault/);
-    assert.match(APP.match(/function openStab\(page, sub\) \{[\s\S]*?\n\}/)[0], /setPageTitle\(page\)/);
-    // Bestellungen opens on the packing board and is named for it.
+    new Function('document', 't', fn + '\nsetPageTitle(' + JSON.stringify(page) + ');')(doc, (k) => 'T:' + k);
+    return { kopf: els['page-head-title'].dataset.i18n, bar: els['topbar-title'].dataset.i18n };
+  }
+
+  it('names the view in the phone bar inside a page that has several, and the page in the desk head', () => {
+    // On a phone nothing else on the screen says which view is open. On a desk
+    // the tabs under the head say it, so the head keeps the page's name.
+    assert.deepEqual(titel('lab', 'zweite'), { kopf: 'nav.lab', bar: 'lab.zweite' });
+    assert.deepEqual(titel('lab', 'erste'), { kopf: 'nav.lab', bar: 'nav.lab' });
+    // Bestellungen opens on the packing board and the bar is named for it.
+    assert.deepEqual(titel('orders', 'erste', { pageTitle: true }), { kopf: 'nav.orders', bar: 'orders.erste' });
     assert.match(HTML, /id="st-orders-pack"[^>]*data-page-title/);
+    assert.match(APP.match(/function openStab\(page, sub\) \{[\s\S]*?\n\}/)[0], /setPageTitle\(page\)/);
   });
 
   // A different `max-width` block from PHONE_BLOCK: the title's rules sit with

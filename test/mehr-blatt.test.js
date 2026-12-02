@@ -59,17 +59,20 @@ describe('the list is grouped by thing', () => {
       seiten: [...chunk.matchAll(/<button class="sb-btn[^"]*" id="(n-[a-z]+)"/g)].map((m) => m[1])
     }));
 
-  it('has seven groups, each page in one of them', () => {
+  it('opens on two pages without a heading, then four groups, each page in one place', () => {
+    // A heading over a single entry cost a row and said nothing the entry did
+    // not: Start, Lager and Auswerten went, and the list fits a 768 px laptop.
+    const oben = [
+      ...NAV.split(/<div class="sb-group-label"/)[0].matchAll(/<button class="sb-btn[^"]*" id="(n-[a-z]+)"/g)
+    ].map((m) => m[1]);
+    assert.deepEqual(oben, ['n-work', 'n-dash']);
     assert.deepEqual(
       gruppen.map((g) => [g.key, g.seiten]),
       [
-        ['start', ['n-work']],
         ['planen', ['n-bedarf', 'n-cal', 'n-proj']],
-        ['produktion', ['n-batch', 'n-lab', 'n-zones']],
+        ['produktion', ['n-batch', 'n-lab', 'n-zones', 'n-inv', 'n-print']],
         ['verkauf', ['n-orders', 'n-pickups']],
-        ['lager', ['n-inv']],
-        ['auswerten', ['n-dash']],
-        ['einrichten', ['n-strains', 'n-print']]
+        ['einrichten', ['n-strains']]
       ]
     );
   });

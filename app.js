@@ -656,9 +656,18 @@ function showLogoutName() {
   const el = document.getElementById('sb-logout-user');
   if (el) el.textContent = currentUser && currentUser.username ? currentUser.username : '';
 }
+// Einrichten, unten in der Seitenleiste. Am Schreibtisch für jeden, denn dort
+// steht Pilzsorten; wer nicht Admin ist, findet darin nur das (styles.css,
+// body:not(.ist-admin)). Auf dem Telefon nur für Admins, wie früher Admin.
 function showAdminNav() {
   const btn = document.getElementById('n-settings');
-  if (btn && currentUser && currentUser.role === 'admin') btn.style.display = '';
+  document.body.classList.toggle('ist-admin', !!(currentUser && currentUser.role === 'admin'));
+  if (btn && currentUser) btn.style.display = '';
+}
+// Seiten, die am Schreibtisch unter Einrichten stehen: die Seitenleiste zeigt
+// dort die Liste von Einrichten statt der Hauptliste (body.admin-mode).
+function unterEinrichten(page) {
+  return page === 'settings' || (page === 'strains' && !sbIsPhone());
 }
 
 // Produkt-Zuordnung und Kunden gehören zur Direktanbindung eines Shops. Wer
@@ -1869,13 +1878,18 @@ let lastMainPage = { page: 'dash', btnId: 'n-dash' };
 function go(page, btnId) {
   if (!mayLeavePage()) return;
   zurueckMerk(page, null);
-  if (page !== 'settings') lastMainPage = { page, btnId };
-  // Admin borrows the sidebar on a desktop; styles.css reads this flag.
-  document.body.classList.toggle('admin-mode', page === 'settings');
+  const einrichten = unterEinrichten(page);
+  if (!einrichten) lastMainPage = { page, btnId };
+  // Einrichten borrows the sidebar on a desktop; styles.css reads this flag.
+  document.body.classList.toggle('admin-mode', einrichten);
   // The footer button changes job with it. Sighted users read that off the
   // arrow and the green; a screen reader reads only the label, so say it.
   const adminBtn = document.getElementById('n-settings');
-  if (adminBtn) adminBtn.setAttribute('aria-label', t(page === 'settings' ? 'nav.adminBack' : 'nav.admin'));
+  if (adminBtn) adminBtn.setAttribute('aria-label', t(einrichten ? 'nav.adminBack' : 'nav.admin'));
+  // A page in the Einrichten list is marked there; the admin sections mark
+  // themselves when their tab opens (openStab).
+  document.querySelectorAll('.sb-admin-nav .sb-btn[data-page]').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
+  if (page !== 'settings') document.querySelectorAll('.sb-admin-nav .sb-btn[data-sub]').forEach((b) => b.classList.remove('active'));
   document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
   document.querySelectorAll('.sb-nav .sb-btn, .sb-footer .sb-btn').forEach((b) => b.classList.remove('active'));
   document.querySelectorAll('.bottom-nav-btn').forEach((b) => b.classList.remove('active'));
@@ -2153,12 +2167,12 @@ function stabDrillInit() {
   });
 }
 // ── Sub-views in the navigation ─────────────────────────────────────────────
-// A page with more than one view carried a strip of tabs above its content, and
-// on a phone an index with a back row. Both took the top of the page, which is
-// where the page's own work belongs. The views are entries of the navigation
-// now, under the page they belong to and only while that page is open: in the
-// sidebar on a desk, in the same list behind "Mehr" on a phone. Admin already
-// worked this way on a desk (.sb-admin-nav) and keeps its own list.
+// A page with more than one view carries a strip of tabs above its content. On
+// a phone the views are entries of the sheet behind "Mehr" instead, under the
+// page they belong to, and the strip is not on the page. On a desk the strip
+// is the way to them: listed under the open page in the sidebar, they made the
+// sidebar taller on exactly those pages, past the edge of a laptop screen
+// (styles.css, .stabs-nav). Admin keeps its own list (.sb-admin-nav).
 //
 // The list is read off the strip in the markup, which stays where it is and
 // keeps every handler. An entry here forwards its click to its tab, the way the
@@ -2299,11 +2313,14 @@ function mehrInit() {
 // The name at the top of the page: the phone's bar and the desk's page head.
 // A page is named by its entry in the navigation, read off that entry rather
 // than a second table of names, so a page added to the sidebar is named here
-// without anyone remembering to and a renamed one is renamed once. Inside a
-// view other than the one the page opens on, the view's own name stands there
-// instead: that is where the person is. Two pages say something else where
-// they open: Arbeitsgänge asks its question, and Bestellungen opens on the
-// packing board and says so in the markup (data-page-title on that tab).
+// without anyone remembering to and a renamed one is renamed once. Arbeitsgänge
+// asks its question instead.
+//
+// On a phone, inside a view other than the one the page opens on, the bar
+// says the view's name: that is where the person is, and nothing else on the
+// screen says it. Bestellungen opens on the packing board and says so there
+// (data-page-title on that tab). On a desk the tabs under the head name the
+// view, so the head keeps the page's name.
 function setPageTitle(page, navBtn) {
   const nav = navBtn || document.getElementById('n-' + page);
   const label = nav && nav.querySelector('[data-i18n]');
@@ -2314,17 +2331,17 @@ function setPageTitle(page, navBtn) {
     key = 'work.title';
     text = t(key);
   }
+  const titel = { 'page-head-title': [key, text], 'topbar-title': [key, text] };
   const strip = document.querySelector('#p-' + page + ' > .stabs.stabs-nav');
   const stab = strip && strip.querySelector('.stab.active');
   if (stab && stab.dataset.i18n && (stab.id !== strip.dataset.stabDefault || stab.dataset.pageTitle !== undefined)) {
-    key = stab.dataset.i18n;
-    text = t(key);
+    titel['topbar-title'] = [stab.dataset.i18n, t(stab.dataset.i18n)];
   }
-  for (const id of ['topbar-title', 'page-head-title']) {
+  for (const id in titel) {
     const el = document.getElementById(id);
     if (!el) continue;
-    el.dataset.i18n = key;
-    el.textContent = text;
+    el.dataset.i18n = titel[id][0];
+    el.textContent = titel[id][1];
   }
 }
 
@@ -38988,6 +39005,18 @@ function initEventListeners() {
   $('sb-admin-nav').addEventListener('click', (e) => {
     const btn = e.target.closest('.sb-btn');
     if (!btn) return;
+    // Pilzsorten is a page of its own, not a tab of the settings page.
+    if (btn.dataset.page) {
+      go(btn.dataset.page, 'n-' + btn.dataset.page);
+      sbCloseMobile();
+      return;
+    }
+    // A section from Pilzsorten: its tab is on the settings page, so open that
+    // first, or the tab changes on a page nobody sees.
+    if (!document.getElementById('p-settings').classList.contains('active')) {
+      go('settings', 'n-settings');
+      if (!document.getElementById('p-settings').classList.contains('active')) return;
+    }
     const stab = document.getElementById('st-settings-' + btn.dataset.sub);
     if (stab) stab.click();
     sbCloseMobile();
@@ -38996,7 +39025,8 @@ function initEventListeners() {
   // way back, which is where a thumb already is and where the eye last looked.
   $('n-settings').addEventListener('click', () => {
     if (document.body.classList.contains('admin-mode')) go(lastMainPage.page, lastMainPage.btnId);
-    else go('settings', 'n-settings');
+    else if (document.body.classList.contains('ist-admin')) go('settings', 'n-settings');
+    else go('strains', 'n-strains');
   });
   $('sync-dot').addEventListener('click', loadData);
   $('lang-sel').addEventListener('change', function () {
