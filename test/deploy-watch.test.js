@@ -203,6 +203,10 @@ describe('deploy-watch: the job', () => {
 // restarts (a stand-in pm2 that "boots" the commit git last reset to, unless
 // it is the one in MT_STUB_CRASH) and writes the record.
 describe('deploy-watch: handed over by the chain', () => {
+  // The second copy runs in the checkout and ends a moment after it writes the
+  // record. Windows will not remove a folder that is some process's working
+  // directory (EBUSY), so the clean-up tries again for a few seconds.
+  const weg = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
   function checkout() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt watch '));
     const bin = path.join(dir, 'bin');
@@ -319,7 +323,7 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.deepEqual(r.record, { status: 'success', ...ATTEMPT });
       assert.equal(r.ran.filter((l) => l.startsWith('pm2 restart')).length, 1);
     } finally {
-      fs.rmSync(co.dir, { recursive: true, force: true });
+      weg(co.dir);
     }
   });
 
@@ -331,7 +335,7 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.equal(r.record.status, 'success');
       assert.equal(r.locked, false, 'the lock was neither taken over nor given back');
     } finally {
-      fs.rmSync(co.dir, { recursive: true, force: true });
+      weg(co.dir);
     }
   });
 
@@ -345,7 +349,7 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.ok(r.ran.includes('git reset --hard ' + ROLLBACK), r.ran.join('\n'));
       assert.equal(JSON.parse(fs.readFileSync(co.boot, 'utf8')).commit, ROLLBACK);
     } finally {
-      fs.rmSync(co.dir, { recursive: true, force: true });
+      weg(co.dir);
     }
   });
 });
