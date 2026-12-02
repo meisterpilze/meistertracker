@@ -137,14 +137,52 @@ function census(dbFile) {
 /**
  * Tables that lost rows. An added table is fine, a dropped one is reported, and
  * a table that shrank is the thing this exists to refuse.
+ *
+ * Unless a migration that ran here said it deletes from that table (`loescht`
+ * in db.js): then the shrink is meant, and `allowed` holds the table's name.
+ * A dropped table is refused all the same.
  */
-function losses(before, after) {
+function losses(before, after, allowed) {
+  const ok = allowed || new Set();
   const bad = [];
   for (const [name, count] of Object.entries(before)) {
     if (!(name in after)) bad.push(name + ': table gone (had ' + count + ' rows)');
-    else if (after[name] < count) bad.push(name + ': ' + count + ' rows before, ' + after[name] + ' after');
+    else if (after[name] < count && !ok.has(name)) {
+      bad.push(name + ': ' + count + ' rows before, ' + after[name] + ' after');
+    }
   }
   return bad;
+}
+
+/**
+ * The tables the migrations that just ran delete from on purpose: the
+ * `loescht` lists of the migrations whose versions are in `ran`. By the set of
+ * versions, not a range: two branches can add migrations out of order, and a
+ * database can then receive v131 after it already has v132.
+ */
+function declaredDeletes(migrations, ran) {
+  const tables = new Set();
+  for (const m of migrations || []) {
+    if (ran.has(m.version)) for (const t of m.loescht || []) tables.add(t);
+  }
+  return tables;
+}
+
+/** The migration versions a database has applied, from schema_version. */
+function appliedVersions(dbFile) {
+  const conn = new DatabaseSync(dbFile, { readOnly: true });
+  try {
+    return new Set(
+      conn
+        .prepare('SELECT version FROM schema_version')
+        .all()
+        .map((r) => r.version)
+    );
+  } catch {
+    return new Set();
+  } finally {
+    conn.close();
+  }
 }
 
 function main(argv, opts) {
@@ -184,6 +222,7 @@ function main(argv, opts) {
 
     // 2. What is in it now.
     const before = census(copy);
+    const versionsBefore = appliedVersions(copy);
     const beforeVersions = new DatabaseSync(copy, { readOnly: true });
     let priorVersion = 0;
     try {
@@ -207,14 +246,23 @@ function main(argv, opts) {
     const newVersion = handle.prepare('SELECT MAX(version) AS v FROM schema_version').get().v || 0;
     handle.close();
 
-    // 4. Did anything vanish?
+    // 4. Did anything vanish? Not counting a table a migration that ran here
+    // said it deletes from (`loescht` in db.js).
     const after = census(copy);
-    const lost = losses(before, after);
+    const afterVersions = appliedVersions(copy);
+    const ran = new Set([...afterVersions].filter((v) => !versionsBefore.has(v)));
+    const meant = declaredDeletes(db.MIGRATIONS, ran);
+    const lost = losses(before, after, meant);
     if (lost.length) {
       warn('MIGRATION LOST DATA:');
       for (const l of lost) warn('  ' + l);
       warn('The running server has not been touched. Do not deploy.');
       return 1;
+    }
+    if (!quiet) {
+      for (const t of meant) {
+        if (after[t] < before[t]) say(t + ': ' + (before[t] - after[t]) + ' rows deleted, as the migration declares');
+      }
     }
     if (!quiet) {
       say(
@@ -280,7 +328,7 @@ function main(argv, opts) {
   }
 }
 
-module.exports = { main, census, losses, snapshot, MODULES };
+module.exports = { main, census, losses, declaredDeletes, appliedVersions, snapshot, MODULES };
 
 if (require.main === module) {
   let code;
