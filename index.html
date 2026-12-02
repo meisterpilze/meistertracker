@@ -129,17 +129,15 @@
     <div class="modal-bg" id="m-lb" role="dialog" aria-modal="true" aria-labelledby="m-lb-title" hidden>
       <div class="modal">
         <h3 id="m-lb-title"></h3>
-        <label class="lb-prog">
-          <input type="checkbox" id="m-lb-prog" />
-          <span>
-            <b data-i18n="lb.programm">Im Programm</b>
-            <small data-i18n="lb.programmHelp"
-              >Aus: Die App verlangt nichts mehr für diese Sorte (kein Soll, kein Körnerbrut-Plan, kein Minimum im
-              Fruchtzelt, keine Frage „Noch da?“, kein Ausbuchen). Nur offene Bestellungen zählen noch. Derselbe Schalter
-              wie oben auf der Seite Pilzsorten.</small
-            >
-          </span>
-        </label>
+        <!-- Ob die Sorte im Programm ist, steht hier; geschaltet wird es an einer
+             Stelle, oben auf der Seite Pilzsorten (renderSortenSchalter). Hier
+             stand ein zweiter Schalter, und in der Tabelle dort ein dritter. -->
+        <p class="lb-prog">
+          <b id="m-lb-prog"></b>
+          <button type="button" class="btn btn-sm" data-lb-act="programm" data-i18n="lb.progChange">
+            In Pilzsorten ändern
+          </button>
+        </p>
         <p class="lb-help" data-i18n="lb.sheetHelp">
           Der Bestand ist gezählt, aus Ansetzen, Verbrauchen und Rausscannen. Was nicht mehr da ist, unter Löschen
           antippen. Rechts steht, was du jetzt ansetzt.
@@ -733,8 +731,8 @@
         <div class="sec" id="ms-q-title">—</div>
         <div id="ms-q-sub" class="muted fs-meta" style="margin: 4px 0 10px"></div>
         <!-- One "Beimpft mit" field for every kind of inoculant — camera first,
-             since the barcode is on the thing in your hand. Applies to a Charge
-             and to new Grainspawn alike (scan the LC it came from). Steht ganz
+             since the barcode is on the thing in your hand. Applies to every
+             Laborarbeit and to new Grainspawn (scan the LC it came from). Steht ganz
              oben: was man in der Hand hat, scannt man zuerst, und es bringt Sorte
              und Stamm mit (msqInocAdd). -->
         <div id="ms-q-culture-wrap" style="display: none; margin-bottom: 10px">
@@ -808,8 +806,8 @@
              more than one size: same Flüssigkultur, same Charge. So the count does
              not live in the shared Anzahl stepper here — it lives per size, one
              counter each, the same shape as the syringes (kbMengenHtml). Shown for
-             Körnerbrut in either mode — as Laborarbeit and as the Charge of a
-             Körner-Sorte (see msQuickRender). -->
+             Körnerbrut, which is also where "+ Charge" of a Körner-Sorte lands
+             (msQuickCharge). -->
         <div id="ms-q-sizes-wrap" style="display: none; margin-bottom: 8px">
           <div
             id="ms-q-kb-head"
@@ -2708,7 +2706,7 @@
             d="M5.45 5.11L2 12v6a2 2 0 002 2h16a2 2 0 002-2v-6l-3.45-6.89A2 2 0 0016.76 4H7.24a2 2 0 00-1.79 1.11z"
           />
         </svg>
-        <span data-i18n="nav.packBar">Packen</span>
+        <span data-i18n="nav.ordersBar">Orders</span>
       </button>
       <button class="bottom-nav-btn" id="tgl-17" type="button" aria-haspopup="true">
         <svg
@@ -3904,8 +3902,8 @@
         <!-- ══ PILZSORTEN ══ -->
         <div class="page" id="p-strains">
           <!-- Was wir gerade anbauen (renderSortenSchalter): ein Knopf je Sorte, an
-               oder aus. Dieselbe Kennzeichnung wie "Im Programm" in der Tabelle
-               unten, nur auf einen Blick und fürs Handy. -->
+               oder aus. Der eine Schalter für "Im Programm"; die Tabelle unten und
+               das Blatt einer Art im Labor zeigen den Stand nur. -->
           <div class="card" id="ms-schalter-card">
             <div class="sec" id="ms-schalter-t" data-i18n="strains.switchTitle">Was wir gerade anbauen</div>
             <p class="fs-meta muted" data-i18n="strains.switchHelp">
@@ -4215,12 +4213,9 @@
                 <table>
                   <thead>
                     <tr>
-                      <!-- Which Sorten the farm is growing this season. It belongs
-                           here rather than on a tab of its own: it is a property
-                           of the Sorte, next to its Kürzel and its recipe, and
-                           this is the page somebody already opens to add or
-                           retire one. -->
-                      <th data-i18n="strains.imProgramm">Im Programm</th>
+                      <!-- Ob eine Sorte im Programm ist, schalten die Knöpfe oben
+                           (ms-schalter). Hier stand dafür eine eigene Spalte mit
+                           Häkchen; die Zeile zeigt den Stand jetzt am Namen. -->
                       <th data-i18n="strains.name">Name</th>
                       <th data-i18n="strains.kuerzel">Kürzel</th>
                       <th data-i18n="strains.descriptor">Genetik</th>
@@ -6800,15 +6795,9 @@
               Log delivery
             </button>
             <div id="inv-cards" class="g3" style="margin-bottom: 10px"></div>
+            <!-- Die Alarmschwellen stehen auf den Karten oben. Hier bleibt, womit die
+                 Karten "reicht für X Beutel" schätzen (renderThresholds). -->
             <div class="card">
-              <div class="sec" data-i18n="inv.alertThresholds">Alert thresholds</div>
-              <p class="fs-meta"
-                style="color: var(--c-text-muted); margin-bottom: 10px"
-                data-i18n="inv.alertThresholdsDesc"
-              >
-                Set the minimum stock level that triggers a low-stock warning. Also set the standard bag size used to
-                calculate "enough for X bags".
-              </p>
               <div id="inv-thresholds"></div>
             </div>
             <!-- Lieferanten je Rohstoff: wo nachbestellt wird. Eine eigene Ansicht
@@ -6846,6 +6835,7 @@
                       <option value="wheatbran" data-i18n="inv.wheatBran">Wheat bran</option>
                       <option value="gypsum" data-i18n="inv.gypsum">Gypsum</option>
                       <option value="calcium" data-i18n="inv.calcium">Calcium carbonate</option>
+                      <option value="corn" data-i18n="inv.corn">Corn meal</option>
                       <option value="grain" data-i18n="inv.grain">Grain</option>
                     </select>
                   </div>
@@ -6898,6 +6888,7 @@
                       <option value="wheatbran" data-i18n="inv.wheatBran">Wheat bran</option>
                       <option value="gypsum" data-i18n="inv.gypsum">Gypsum</option>
                       <option value="calcium" data-i18n="inv.calcium">Calcium carbonate</option>
+                      <option value="corn" data-i18n="inv.corn">Corn meal</option>
                       <option value="grain" data-i18n="inv.grain">Grain</option>
                     </select>
                   </div>

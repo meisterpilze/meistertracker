@@ -1990,6 +1990,9 @@ function go(page, btnId) {
   // same thirteen entries on top of the thirteen behind it.
   sbCloseMobile();
 }
+// Die Laboransichten, über denen "+ Laborarbeit anlegen" steht. 'work' ist das
+// Formular hinter dem Dialog.
+const LAB_WORK_VIEWS = ['stock', 'grain', 'cultures', 'work'];
 function openStab(page, sub) {
   zurueckMerk(page, sub);
   document.querySelectorAll(`#p-${page} .stab`).forEach((b) => b.classList.remove('active'));
@@ -2029,6 +2032,13 @@ function openStab(page, sub) {
   }
   if (page === 'lab' && sub === 'lineage') fillLineageSelect();
   if (page === 'lab' && sub === 'contam') renderContamReports();
+  // "+ Laborarbeit anlegen" steht über den Ansichten, in denen etwas angelegt
+  // wird. In Abstammung und Kontamination wird nichts angelegt; dort stand er
+  // trotzdem, als Hauptknopf über einem Stammbaum und einer Berichtsliste.
+  if (page === 'lab') {
+    const lw = document.getElementById('btn-lab-work');
+    if (lw) lw.hidden = !LAB_WORK_VIEWS.includes(sub);
+  }
   if (page === 'inv' && sub === 'stock') {
     renderInvStock();
     renderSuppliers();
@@ -8957,16 +8967,16 @@ function bulkSectionToFruiting(bucket) {
     }
   );
 }
-// Colonised grain → make blocks from it. Opens the same quick-create dialog as
-// the dashboard's "Neue Charge" with this grain's Sorte preselected, so the
-// recipe is already right. The grain itself is then picked under "Beimpft mit":
-// that list is per bag, not per batch, so a multi-bag grain batch has no single
-// bag we could honestly preselect — the worker scans the one they opened.
+// Colonised grain → make blocks from it. Opens "Charge anlegen" with this
+// grain's Sorte preselected, so the recipe is already right. The grain itself
+// is then picked under "Beimpft mit": that list is per bag, not per batch, so a
+// multi-bag grain batch has no single bag we could honestly preselect — the
+// worker scans the one they opened.
 function inoculateFromBatch(batchId) {
   const b = batches.find((x) => x.batchId === batchId);
   const ms = b && b.strainId ? mushroomStrains.find((x) => x.id === b.strainId) : null;
-  if (ms && ms.recBatchType) msQuickOpen('charge', ms);
-  else msQuickChargeNew();
+  if (ms) msQuickCharge(ms.id);
+  else wkbOpen();
 }
 // Collapsible dashboard reference sections (KPIs / Live status / Lab). No saved
 // choice → open on desktop, collapsed on phones (less scrolling); each toggle
@@ -9922,7 +9932,7 @@ function lbSheetRender() {
     return;
   }
   document.getElementById('m-lb-title').textContent = sp.name;
-  document.getElementById('m-lb-prog').checked = !!sp.imProgramm;
+  document.getElementById('m-lb-prog').textContent = t(sp.imProgramm ? 'lb.programm' : 'lb.progAus');
   document.getElementById('m-lb-items').innerHTML = sp.items.map((i) => _lbSheetZeile(i, sp)).join('');
   lbSheetKnopf(sp);
 }
@@ -10138,12 +10148,17 @@ async function lbSollSave(strainId, i, soll) {
   if (!r || r.error) setFb('err', (r && r.error) || t('common.error'));
   loadLabStock();
 }
-// Das Häkchen "Im Programm" im Blatt einer Art: derselbe Weg wie die Knöpfe auf
-// der Seite Pilzsorten (sorteProgramm), mit demselben Zurück, wenn das Speichern
-// nicht klappt, und dem Blatt, das danach den bestätigten Stand zeigt.
-function lbProgramm(an) {
-  if (!_lbSheet) return;
-  sorteProgramm(_lbSheet.strainId, an);
+// "In Pilzsorten ändern" im Blatt einer Art: zu dem einen Schalter, mit dem
+// Knopf dieser Sorte im Fokus.
+function lbProgrammAendern() {
+  const id = _lbSheet && _lbSheet.strainId;
+  lbSheetClose();
+  go('strains', 'n-strains');
+  const knopf = document.querySelector('[data-ms-schalter="' + id + '"]');
+  if (knopf) {
+    knopf.scrollIntoView({ block: 'center' });
+    knopf.focus();
+  }
 }
 
 // ─── RACKS ───────────────────────────────────────────────────
@@ -20448,18 +20463,25 @@ function renderInvStock() {
           ' <span class="fs-micro" style="color:var(--c-text-muted)">' +
           t('inv.avgEstimate') +
           '</span>';
-      return `<div style="background:${MAT_BG[mat]};border:1px solid ${low ? 'var(--c-red)' : MAT_BORDER[mat]};border-radius:10px;padding:14px 16px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+      // Die Karte selbst ist der Weg zur Lieferung, mit diesem Rohstoff schon
+      // gewählt. Ein eigener Knopf je Karte stand siebenmal unter dem einen
+      // oben, und öffnete das Formular ohne zu sagen, wofür.
+      // Die Alarmschwelle steht als Feld auf der Karte, wo man sie liest; die
+      // Tabelle darunter, die dieselbe Zahl ein zweites Mal führte, ist weg.
+      return `<div class="inv-card" style="background:${MAT_BG[mat]};border:1px solid ${low ? 'var(--c-red)' : MAT_BORDER[mat]}">
+      <button type="button" class="inv-card-main" data-del-mat="${mat}" aria-label="${esc(t('inv.deliveryFor', { mat: MAT_LABELS[mat] }))}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
         <div class="fs-meta" style="font-weight:600;color:${MAT_COLORS[mat]}">${MAT_LABELS[mat]}</div>
-        ${low ? `<span class="fs-micro" style="background:var(--c-red-light);color:var(--c-red-dark);padding:2px 7px;border-radius:99px;font-weight:600">${t('inv.lowStock')}</span>` : ''}
+        <span style="display:flex;align-items:center;gap:6px">${low ? `<span class="fs-micro" style="background:var(--c-red-light);color:var(--c-red-dark);padding:2px 7px;border-radius:99px;font-weight:600">${t('inv.lowStock')}</span>` : ''}<span class="inv-card-go" aria-hidden="true">›</span></span>
       </div>
       <div class="fs-floor" style="--fs-own:1.625rem;font-weight:700;color:var(--c-text);margin-bottom:2px">${stock.toFixed(1)} <span class="fs-floor" style="--fs-own:0.875rem;font-weight:400;color:var(--c-text-muted)">kg</span></div>
       <div style="height:5px;border-radius:3px;background:rgba(0,0,0,.08);overflow:hidden;margin-bottom:8px">
         <div style="height:100%;border-radius:3px;background:${low ? 'var(--c-red)' : MAT_COLORS[mat]};width:${pct}%;transition:width .3s"></div>
       </div>
       <div class="fs-meta" style="color:var(--c-text-sec);line-height:1.6">${estNote}</div>
-      ${thresh.minKg > 0 ? `<div class="fs-xs" style="color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'};margin-top:2px">${t('inv.alertBelow', { n: thresh.minKg })}</div>` : ''}
-      <button class="btn btn-sm fs-xs" onclick="openStab('inv','delivery')" style="margin-top:8px">${t('inv.logDelivery')}</button>
+      </button>
+      <label class="inv-alarm fs-xs" style="color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'}">${t('inv.thAlertBelow')}
+        <input type="text" inputmode="decimal" value="${esc(String(thresh.minKg || 0))}" data-inv-alarm="${mat}" /></label>
       ${(() => {
         const sups = getSuppliersForMat(mat);
         if (!sups.length) return '';
@@ -20479,27 +20501,8 @@ function renderThresholds() {
   if (!el) return;
   const c = getAvgComp();
 
-  // Per-material alert thresholds
-  const threshHtml = `<div style="overflow-x:auto;margin-bottom:16px"><table>
-    <thead><tr><th>${t('inv.thMaterial')}</th><th>${t('inv.thInStock')}</th><th>${t('inv.thAlertBelow')}</th><th>${t('inv.thEstBags')}</th></tr></thead>
-    <tbody>
-    ${Object.keys(MAT_LABELS)
-      .map((mat) => {
-        const stock = inventory.stock[mat] || 0;
-        const t = inventory.thresholds[mat] || { minKg: 0 };
-        const { bags } = estBagsFromMat(mat, stock);
-        return `<tr>
-        <td style="font-weight:500;color:${MAT_COLORS[mat]}">${MAT_LABELS[mat]}</td>
-        <td style="font-weight:600">${stock.toFixed(2)} kg</td>
-        <td><input class="fs-meta" type="text" inputmode="decimal" value="${esc(t.minKg)}" style="width:80px;padding:3px 6px" onchange="updateThreshold('${mat}','minKg',this.value)" /></td>
-        <td class="fs-meta" style="color:var(--c-text-sec)">${bags == null ? '–' : `~${bags} bags <span class="fs-micro" style="color:var(--c-text-muted)">(avg)</span>`}</td>
-      </tr>`;
-      })
-      .join('')}
-    </tbody>
-  </table></div>`;
-
-  // Average composition settings
+  // Die Alarmschwellen stehen auf den Karten (renderInvStock). Hier bleibt die
+  // Zusammensetzung, mit der die Karten "reicht für X Beutel" schätzen.
   const compHtml = `<div style="background:var(--c-bg);border-radius:8px;padding:12px">
     <div class="fs-xs" style="font-weight:600;color:var(--c-text-muted);text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px">
       ${t('inv.avgCompTitle')}
@@ -20546,7 +20549,7 @@ function renderThresholds() {
       )}</div>
     </div>
   </div>`;
-  el.innerHTML = threshHtml + compHtml;
+  el.innerHTML = compHtml;
 }
 
 // Nur noch die Körnerbrut-Tüte: alles andere kommt aus den Rezepten und ließe
@@ -20565,6 +20568,15 @@ function updateThreshold(mat, key, val) {
   inventory.thresholds[mat][key] = parseDecimal(val) || 0;
   saveInvConfig();
   renderInvStock();
+}
+
+// "Lieferung erfassen" für einen Rohstoff: von seiner Karte aus. Ohne Rohstoff
+// (der Leitknopf oben) bleibt die Auswahl, wie sie war.
+function invLieferungFuer(mat) {
+  openStab('inv', 'delivery');
+  const sel = document.getElementById('del-mat');
+  if (sel && [...sel.options].some((o) => o.value === mat)) sel.value = mat;
+  delMatChange();
 }
 
 function delMatChange() {
@@ -25778,7 +25790,7 @@ function renderStrains() {
   renderStaemme();
   _msFillRecCopyOptions(parseInt((document.getElementById('ms-edit-id') || {}).value, 10) || null);
   if (!mushroomStrains.length) {
-    body.innerHTML = '<tr><td colspan="7" class="empty">' + t('strains.empty') + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="6" class="empty">' + t('strains.empty') + '</td></tr>';
     return;
   }
   // Count usage
@@ -25798,13 +25810,11 @@ function renderStrains() {
       const chargeBtn = ms.recBatchType
         ? `<button class="btn btn-sm btn-p" onclick="msQuickCharge(${ms.id})" style="padding:2px 7px" title="${t('strains.addChargeHint')}">${t('strains.addCharge')}</button> `
         : '';
-      // One tap, no dialog, no save button. This gets flipped twice a year for
-      // a handful of Sorten; a confirm step would cost more than a mis-tap,
-      // which is undone by tapping again.
+      // Der Stand "Im Programm" steht am Namen; geschaltet wird oben
+      // (ms-schalter), wie im Labor.
       const prog = ms.imProgramm !== false;
       return `<tr data-find="strain:${ms.id}"${prog ? '' : ' class="ms-off"'}>
-      <td><label class="ms-prog"><input type="checkbox" ${prog ? 'checked' : ''} data-action="toggle-programm" data-id="${ms.id}" aria-label="${esc(t('strains.imProgrammAria', { name: ms.name }))}" /><span>${prog ? esc(t('strains.progOn')) : esc(t('strains.progOff'))}</span></label></td>
-      <td style="font-weight:500">${esc(ms.name)}</td>
+      <td style="font-weight:500">${esc(ms.name)}${prog ? '' : ` <small class="lb-paused">${esc(t('lb.paused'))}</small>`}</td>
       <td><span class="fs-meta" style="font-family:monospace;background:var(--c-bg);padding:2px 7px;border-radius:4px">${esc(ms.kuerzel)}</span></td>
       <td class="fs-meta" style="color:var(--c-text-sec)">${ms.description ? esc(ms.description) : '<span style="color:var(--c-text-muted)">—</span>'}</td>
       <td class="fs-meta" style="color:var(--c-text-sec)">${msRecipeSummary(ms)}</td>
@@ -26508,20 +26518,6 @@ function _msRecipeToProd(rec) {
     prodGrainRhPct: rec.recGrainRhPct
   };
 }
-function _msStrainToRecipe(ms) {
-  return {
-    recBatchType: ms.recBatchType,
-    recSubstrate: ms.recSubstrate,
-    recBagKg: ms.recBagKg,
-    recRhPct: ms.recRhPct,
-    recHardwoodPct: ms.recHardwoodPct,
-    recWheatbranPct: ms.recWheatbranPct,
-    recCoirPct: ms.recCoirPct,
-    recGypsum: ms.recGypsum,
-    recGrainKg: ms.recGrainKg,
-    recGrainRhPct: ms.recGrainRhPct
-  };
-}
 const _MS_MAT_KEY = {
   grain: 'inv.grain',
   hardwood: 'inv.hardwood',
@@ -26636,36 +26632,41 @@ function msRecipeSummary(ms) {
   if ((type === 'allinone' || type === 'grain') && ms.recGrainKg) parts.push('Grain ' + ms.recGrainKg + ' kg');
   return '<span class="fs-xs">' + parts.join(' · ') + '</span>';
 }
-function msRecipeSummaryText(ms) {
-  // Plain-text variant of msRecipeSummary for the quick-create modal subtitle.
-  const div = document.createElement('div');
-  div.innerHTML = msRecipeSummary(ms);
-  return div.textContent || '';
-}
 
-// ── Quick-create: spin a Charge or Laborarbeit straight from a Sorte recipe ──
+// ── Quick-create: a Laborarbeit straight from a Sorte recipe ──
 let _msQuickCtx = null;
 
+// "+ Charge" an einer Sorte: Pilzsorten, Bedarf, die Tagesliste, eine
+// durchgewachsene Körnerbrut. Es gab dafür einen zweiten Dialog neben dem
+// Ablauf hinter "Neue Charge" und der Kachel, mit anderen Feldern ("Anzahl"
+// statt "Menge (Beutel)", kein Beutelgewicht) und den Knöpfen andersherum.
+// Jetzt führt jede Tür in denselben Ablauf, die Sorte schon gewählt.
+// Eine Sorte, deren Rezept auf Körner lautet, macht Körnerbrut: das ist
+// derselbe Ansatz wie Körnerbrut ansetzen (createGrainBatch), also derselbe
+// Dialog, mit den Inkubationstagen ihres Rezepts.
 function msQuickCharge(id) {
   const ms = mushroomStrains.find((x) => x.id === id);
   if (!ms) return;
-  if (!ms.recBatchType) {
-    toast(t('msq.noRecipe'), 'err');
+  if (ms.recBatchType !== 'grain') {
+    wkbOpenSorte(ms.id);
     return;
   }
-  msQuickOpen('charge', ms);
+  msQuickLabor(ms.id);
+  _msqPickType('KB');
+  const tage = document.getElementById('ms-q-days');
+  if (tage && ms.recIncDays > 0) tage.value = ms.recIncDays;
 }
 function msQuickLabor(id) {
   const ms = mushroomStrains.find((x) => x.id === id);
   if (!ms) return;
   msQuickOpen('labor', ms);
 }
-// Dashboard entry points: open the dialog with a Sorte dropdown (none preselected),
-// so "Neue Charge" / "Laborarbeit" go straight to the create dialog instead of the
-// Pilzsorten list. The recipe still comes from whichever Sorte is then chosen.
+// Ohne Sorte: der Ablauf, mit der ersten Sorte, die ein Rezept hat. Bleibt für
+// die Verknüpfung "Neue Charge" auf dem Startbildschirm (?action=newbatch).
 function msQuickChargeNew() {
-  msQuickOpen('charge', null);
+  wkbOpen();
 }
+// Laborarbeit ohne Sorte: der Dialog fragt sie als Erstes ab.
 function msQuickLaborNew() {
   msQuickOpen('labor', null);
 }
@@ -26729,28 +26730,6 @@ function _msqSaveQty(mode, qty) {
     /* storage disabled — next open just starts at 1 */
   }
 }
-// Why a recipe can't be turned into a Charge, or null if it can.
-// A recipe only needs rec_batch_type to qualify for the picker, but the columns
-// behind it all default to 0 — so a Sorte could be offered here and then be
-// rejected by createBatch for a missing bag weight or a substrate split that
-// doesn't total 100. Those rejections fire after msQuickClose(), i.e. against a
-// modal that is already gone, discarding whatever was typed. Catch it up front
-// and keep the reason on screen instead.
-function _msRecipeProblem(ms) {
-  const type = ms.recBatchType || '';
-  if (!type) return t('msq.noRecipe');
-  if (type === 'block' || type === 'allinone') {
-    if (!(ms.recBagKg > 0)) return t('msq.recNoBagKg');
-    if ((ms.recSubstrate || 'holzkleie') === 'cvg') {
-      if (!(ms.recCoirPct > 0)) return t('msq.recNoCoir');
-    } else {
-      const sum = (ms.recHardwoodPct || 0) + (ms.recWheatbranPct || 0);
-      if (Math.abs(sum - 100) > 0.01) return t('msq.recBadSplit', { sum });
-    }
-  }
-  if ((type === 'grain' || type === 'allinone') && !(ms.recGrainKg > 0)) return t('msq.recNoGrainKg');
-  return null;
-}
 // Shared opener. ms === null → show the Sorte picker (charge mode lists only Sorten
 // that have a recipe, since a Charge needs one).
 function msQuickOpen(mode, ms) {
@@ -26774,16 +26753,7 @@ function msQuickOpen(mode, ms) {
   const wrap = document.getElementById('ms-q-sorte-wrap');
   const sel = document.getElementById('ms-q-sorte');
   if (!ms && wrap && sel) {
-    let list = mushroomStrains.slice();
-    if (mode === 'charge') list = list.filter((x) => x.recBatchType);
-    // No Sorte has a production recipe yet: the dialog would open on an empty
-    // dropdown with Anlegen disabled and no hint why. Point at the page where a
-    // recipe is actually defined instead of opening a dead end.
-    if (mode === 'charge' && !list.length) {
-      _msQuickCtx = null;
-      confirm2(t('msq.noRecipesTitle'), t('msq.noRecipesMsg'), t('msq.noRecipesGo'), goCreateStrain);
-      return;
-    }
+    const list = mushroomStrains.slice();
     list.sort((a, b) => (a.name || '').localeCompare(b.name || ''));
     sel.innerHTML =
       '<option value="">' +
@@ -26821,11 +26791,15 @@ function msQuickRender() {
   const subEl = document.getElementById('ms-q-sub');
   const goEl = document.getElementById('ms-q-go');
   const intake = _msQuickCtx.intake || null;
+  // Der Dialog heißt wie der Knopf, der ihn öffnet: "Körnerbrut ansetzen" im
+  // Bedarf, in der Tagesliste und auf der Kachel öffnete "Laborarbeit anlegen".
+  // Derselbe Schlüssel wie auf den Knöpfen, damit beide nicht auseinanderlaufen.
+  // Wechselt die Art im Dialog, wechselt der Titel mit (msQuickLabTypeChanged).
   if (titleEl)
     titleEl.textContent = intake
       ? t('intake.dialogTitle', { id: intake.id })
-      : mode === 'charge'
-        ? t('msq.chargeTitle')
+      : !msqMehrere() && _msqIsGrainspawn()
+        ? t('todo.makeGrain')
         : t('msq.laborTitle');
   const lt = document.getElementById('ms-q-labtype-wrap');
   if (lt) lt.style.display = mode === 'labor' ? '' : 'none';
@@ -26852,7 +26826,7 @@ function msQuickRender() {
   // count-based culture types don't.
   const isKb = mehrere ? arten.includes('KB') : _msqIsGrainspawn();
   const dw = document.getElementById('ms-q-days-wrap');
-  if (dw) dw.style.display = mode === 'charge' || isKb ? '' : 'none';
+  if (dw) dw.style.display = isKb ? '' : 'none';
   const istDu = mode === 'labor' && !mehrere && !!artEl && artEl.value === 'DU';
   const stw = document.getElementById('ms-q-stueck-wrap');
   if (stw) stw.style.display = istDu ? '' : 'none';
@@ -26883,17 +26857,9 @@ function msQuickRender() {
     msQuickFillCulture();
     return;
   }
-  // An incomplete recipe is rejected downstream by createBatch, long after this
-  // dialog has closed — so block it here, while the reason is still readable.
-  const problem = mode === 'charge' ? _msRecipeProblem(ms) : null;
-  if (goEl) goEl.disabled = !!problem;
-  if (subEl)
-    subEl.textContent =
-      ms.name + (ms.kuerzel ? ' (' + ms.kuerzel + ')' : '') + (mode === 'charge' ? ' — ' + msRecipeSummaryText(ms) : '');
-  if (mode === 'charge') {
-    const d = document.getElementById('ms-q-days');
-    if (d) d.value = ms.recIncDays || 14;
-  } else if (isKb) {
+  if (goEl) goEl.disabled = false;
+  if (subEl) subEl.textContent = ms.name + (ms.kuerzel ? ' (' + ms.kuerzel + ')' : '');
+  if (isKb) {
     // Körnerbrut als Laborarbeit hat kein Rezept mit Inkubationstagen.
     const d = document.getElementById('ms-q-days');
     if (d && !(parseInt(d.value, 10) > 0)) d.value = 14;
@@ -26901,13 +26867,6 @@ function msQuickRender() {
   msQuickPreview();
   msQuickFillCulture();
   inocRender('ms-q');
-  if (problem) {
-    const prev = document.getElementById('ms-q-preview');
-    if (prev) {
-      prev.textContent = '⚠ ' + problem;
-      prev.style.color = 'var(--c-red-dark)';
-    }
-  }
 }
 // Woraus die gewählte Laborarbeit angesetzt werden darf, oder null, wenn der
 // Dialog keine Laborarbeit ist.
@@ -27048,12 +27007,10 @@ function _msqIsGrainspawn() {
   return !!el && el.value === 'KB';
 }
 // Koernerbrut in BEIDEM Sinn: als Laborarbeit (Art = KB) und als Charge einer
-// Sorte, deren Rezept auf Koerner lautet. Beide Wege landen in
-// createGrainBatch(), beide wiegen ihre Beutel -- und der zweite hatte bisher
-// gar kein Gewichtsfeld, sondern nahm stumm recGrainKg aus dem Rezept.
+// Sorte, deren Rezept auf Koerner lautet. Die zweite kam früher als eigener
+// Modus durch diesen Dialog; seit msQuickCharge sie als Körnerbrut ansetzt,
+// ist es dieselbe Frage.
 function _msqIsGrain() {
-  if (!_msQuickCtx) return false;
-  if (_msQuickCtx.mode === 'charge') return !!(_msQuickCtx.ms && _msQuickCtx.ms.recBatchType === 'grain');
   return _msqIsGrainspawn();
 }
 // Die Größe einer Spritze, im Schnelldialog: ein Tipp auf 10, 20 oder 50 ml.
@@ -27251,20 +27208,15 @@ function msqQtyStep(d) {
 function msQuickPreview() {
   const el = document.getElementById('ms-q-preview');
   if (!el) return;
-  el.style.color = ''; // clear the recipe-problem styling from a previous render
   if (!_msQuickCtx || !_msQuickCtx.ms) {
     el.textContent = '';
     return;
   }
   if (_msQuickCtx.mehrere) return msqMehrerePreview(el);
   const qty = parseInt(document.getElementById('ms-q-qty').value) || 0;
-  // Körnerbrut zuerst, auch wenn sie als Charge kommt: eine Körner-Sorte fiel
-  // vorher in den Charge-Zweig und wurde dort mit der Anzahl oben gerechnet —
-  // der Zahl, die es für sie nicht mehr gibt.
-  //
-  // Beide anderen Zweige rechnen die Menge ein, also darf keiner mehr "pro
-  // Stück:" darüberschreiben — der Vorspann des Rezepteditors, der dort mit
-  // Anzahl 1 rechnet und hier seit jeher die Summe beschriftet hat.
+  // Körnerbrut wird je Größe gezählt, nicht mit der Anzahl oben. Kein Zweig
+  // schreibt "pro Stück:" über die Summe — der Vorspann des Rezepteditors, der
+  // dort mit Anzahl 1 rechnet und hier seit jeher die Summe beschriftet hat.
   if (_msqIsGrain()) {
     // Drei Zahlen hingen an einer Überschrift, die zu keiner davon gehörte:
     // "pro Stück: 7.6 kg" stand unter 10 × 2 kg. 2 kg kommt in einen Beutel,
@@ -27292,9 +27244,6 @@ function msQuickPreview() {
         ' · ' +
         t('msq.grainDry', { dry: num(totalDry) })
       : '';
-  } else if (_msQuickCtx.mode === 'charge') {
-    const parts = qty > 0 ? _msNeedParts(_msStrainToRecipe(_msQuickCtx.ms), qty) : [];
-    el.textContent = parts.length ? t('msq.needFor', { n: qty }) + ' ' + parts.join(' · ') : '';
   } else if (document.getElementById('ms-q-labtype').value === 'SY') {
     // Die Größen stehen im Satz, damit vor dem Anlegen noch einmal dasteht, welche.
     const teile = syTeile(_msQuickCtx.intake ? { [_msQuickCtx.ml]: 1 } : syMengenLesen('ms-q'));
@@ -27305,7 +27254,7 @@ function msQuickPreview() {
   // Die Mengen oben sind, was ein Ansatz von heute nähme. Bestand aus der
   // Inventur nimmt nichts, und das muss danebenstehen, sonst liest man eine
   // Abbuchung, die nicht kommt. Kulturen buchen nie etwas, dort fehlt der Satz.
-  if (el.textContent && (_msqIsGrain() || _msQuickCtx.mode === 'charge') && anlageFrueher('ms-q')) {
+  if (el.textContent && _msqIsGrain() && anlageFrueher('ms-q')) {
     el.textContent += ' — ' + t('anlage.notBooked');
   }
 }
@@ -27320,20 +27269,13 @@ function msQuickFillCulture() {
     if (wrap) wrap.style.display = 'none';
     return;
   }
-  let types;
-  if (_msQuickCtx.mode === 'charge') {
-    // Körner aus Körnern: eine bestehende Körnerbrut darf die nächste ansetzen.
-    const ms = _msQuickCtx.ms;
-    types = ms && ms.recBatchType === 'grain' ? ['PD', 'LC', 'GS'] : ['PD', 'LC', 'G2G', 'GS'];
-  } else {
-    types = msqParentTypes();
-    // Eine Herkunft, die zur neuen Art nicht mehr passt, fällt heraus.
-    _inoc = _inoc.filter((x) => {
-      if (x.kind === 'bag') return kornAlsHerkunft(types);
-      const c = cultures.find((y) => y.id === x.id);
-      return !!c && types.includes(c.type);
-    });
-  }
+  const types = msqParentTypes();
+  // Eine Herkunft, die zur neuen Art nicht mehr passt, fällt heraus.
+  _inoc = _inoc.filter((x) => {
+    if (x.kind === 'bag') return kornAlsHerkunft(types);
+    const c = cultures.find((y) => y.id === x.id);
+    return !!c && types.includes(c.type);
+  });
   if (!types || !types.length) {
     sel.value = '';
     wrap.style.display = 'none';
@@ -27446,91 +27388,57 @@ async function msQuickConfirm() {
     msqMehrereAnlegen({ ms, strainText, angesetzt, quelle: sourceCulture, inoc: inocMit, zahlen, days });
     return;
   }
-  if (mode === 'labor') {
-    const labType = document.getElementById('ms-q-labtype').value || 'MC';
-    if (!intake) _msqSaveArt(labType);
-    // Grainspawn is not a culture: it is weighed, incubates and yields
-    // G-prefixed barcoded bags, so it goes through createGrainBatch like the
-    // full Körnerbrut form rather than logLabWork.
-    if (labType === 'KB') {
-      setv('lw-st', ms.id);
-      setv('lw-strain-text', strainText);
-      setv('lw-created', angesetzt);
-      gsSetLines(sizes);
-      setv('gs-days', parseInt(document.getElementById('ms-q-days').value) || 14);
-      // Die Feuchte der Sorte, nicht der Schnitt über alle: ms steht hier, und
-      // der Zweig 40 Zeilen tiefer liest sie längst so. getAvgComp() mittelt
-      // recGrainRhPct über die Rezepte — für eine Sorte, deren Rezept den Wert
-      // trägt, ist das die ungenauere Zahl, und sie entscheidet, wie viel
-      // trockenes Korn vom Lagerbestand abgeht.
-      setv('gs-rh', ms.recGrainRhPct != null ? ms.recGrainRhPct : 52);
-      fillCultureSelect('gs-culture', ['PD', 'LC', 'SY', 'GS']);
-      const gsc = document.getElementById('gs-culture');
-      if (gsc) gsc.value = sourceCulture;
-      setv('lw-notes', '');
-      msQuickClose();
-      // createGrainBatch() liest die Liste: die Kultur wird Herkunft, ein
-      // gescannter Körnerbeutel (Körner aus Körnern) geht als verbraucht raus.
-      _inoc = inocMit;
-      createGrainBatch();
-      return;
-    }
-    // Impfdübel aus einem Körnerbeutel: der Beutel steht als Quelle an den
-    // Dübeln und geht als verbraucht raus, sobald sie gespeichert sind.
-    const korn = labType === 'DU' ? inocMit.filter((x) => x.kind === 'bag').map((x) => x.id) : [];
-    const stueckEl = document.getElementById('ms-q-stueck');
-    const stueck = labType === 'DU' && stueckEl ? parseInt(stueckEl.value, 10) || null : null;
-    if (stueck) _msqSaveDuebelStueck(stueck);
-    setv('lw-type', labType);
+  const labType = document.getElementById('ms-q-labtype').value || 'MC';
+  if (!intake) _msqSaveArt(labType);
+  // Grainspawn is not a culture: it is weighed, incubates and yields
+  // G-prefixed barcoded bags, so it goes through createGrainBatch like the
+  // full Körnerbrut form rather than logLabWork.
+  if (labType === 'KB') {
     setv('lw-st', ms.id);
     setv('lw-strain-text', strainText);
     setv('lw-created', angesetzt);
-    setv('lw-qty', qty);
-    setv('lw-ml', _msQuickCtx.ml);
-    setv('lw-source', korn.join(', '));
-    setv('lw-notes', '');
-    msQuickClose();
-    // Kein Wechsel auf die Laborseite. Der ging dorthin, damit openStab()
-    // lwUpdate() rief — und ließ den Arbeiter dann auf dem langen Formular
-    // stehen, ohne ein Etikett. lwUpdate() füllt lw-parent auch so; das
-    // Etiketten-Fenster kommt aus logLabWork() von selbst, egal wo man steht.
-    lwUpdate();
-    const parent = document.getElementById('lw-parent');
-    if (parent) parent.value = sourceCulture; // valid: the modal used the same culture types
-    logLabWork(intake ? { id: intake.id } : syN ? { sy: syN } : labType === 'DU' ? { korn, stueck } : undefined);
-    return;
-  }
-  // Charge: prefill the existing Charge form from the recipe and reuse its
-  // create logic (validation, inventory deduction, zone picker, barcodes).
-  const days = parseInt(document.getElementById('ms-q-days').value) || ms.recIncDays || 14;
-  if (ms.recBatchType === 'grain') {
-    setv('lw-st', ms.id);
-    setv('lw-strain-text', strainText);
-    setv('lw-created', angesetzt);
-    // Die Größen aus dem Dialog, nicht mehr recGrainKg: das Rezept hat die
-    // Zeilen beim Öffnen gefüllt, danach gehören sie diesem einen Ansatz.
     gsSetLines(sizes);
-    setv('gs-days', days);
+    setv('gs-days', parseInt(document.getElementById('ms-q-days').value) || 14);
+    // Die Feuchte der Sorte, nicht der Schnitt über alle: ms steht hier.
+    // getAvgComp() mittelt
+    // recGrainRhPct über die Rezepte — für eine Sorte, deren Rezept den Wert
+    // trägt, ist das die ungenauere Zahl, und sie entscheidet, wie viel
+    // trockenes Korn vom Lagerbestand abgeht.
     setv('gs-rh', ms.recGrainRhPct != null ? ms.recGrainRhPct : 52);
     fillCultureSelect('gs-culture', ['PD', 'LC', 'SY', 'GS']);
     const gsc = document.getElementById('gs-culture');
     if (gsc) gsc.value = sourceCulture;
     setv('lw-notes', '');
     msQuickClose();
+    // createGrainBatch() liest die Liste: die Kultur wird Herkunft, ein
+    // gescannter Körnerbeutel (Körner aus Körnern) geht als verbraucht raus.
     _inoc = inocMit;
     createGrainBatch();
     return;
   }
-  // block / all-in-one — die Liste geht über nbFillFromStrain mit (inocMit).
-  // Formular bereitmachen, BEVOR das Rezept hineingeschrieben wird: beim ersten
-  // Mal in einer Sitzung setzt nbEnsureReady() die gemerkten Vorgaben, und die
-  // überschrieben sonst jedes Feld, das das Rezept gleich setzt. Ein Wechsel auf
-  // die Chargenseite ist dafür nicht nötig — der Etiketten-Dialog kommt von
-  // selbst hoch, egal wo man steht.
+  // Impfdübel aus einem Körnerbeutel: der Beutel steht als Quelle an den
+  // Dübeln und geht als verbraucht raus, sobald sie gespeichert sind.
+  const korn = labType === 'DU' ? inocMit.filter((x) => x.kind === 'bag').map((x) => x.id) : [];
+  const stueckEl = document.getElementById('ms-q-stueck');
+  const stueck = labType === 'DU' && stueckEl ? parseInt(stueckEl.value, 10) || null : null;
+  if (stueck) _msqSaveDuebelStueck(stueck);
+  setv('lw-type', labType);
+  setv('lw-st', ms.id);
+  setv('lw-strain-text', strainText);
+  setv('lw-created', angesetzt);
+  setv('lw-qty', qty);
+  setv('lw-ml', _msQuickCtx.ml);
+  setv('lw-source', korn.join(', '));
+  setv('lw-notes', '');
   msQuickClose();
-  nbEnsureReady();
-  nbFillFromStrain(ms, { qty, days, strainText, culture: sourceCulture, inoc: inocMit, created: angesetzt });
-  createBatch();
+  // Kein Wechsel auf die Laborseite. Der ging dorthin, damit openStab()
+  // lwUpdate() rief — und ließ den Arbeiter dann auf dem langen Formular
+  // stehen, ohne ein Etikett. lwUpdate() füllt lw-parent auch so; das
+  // Etiketten-Fenster kommt aus logLabWork() von selbst, egal wo man steht.
+  lwUpdate();
+  const parent = document.getElementById('lw-parent');
+  if (parent) parent.value = sourceCulture; // valid: the modal used the same culture types
+  logLabWork(intake ? { id: intake.id } : syN ? { sy: syN } : labType === 'DU' ? { korn, stueck } : undefined);
 }
 // Mehrere Arten aus einer Herkunft anlegen: jede Art ihre eigenen Nummern, alle
 // mit derselben Herkunft, Sorte, Stamm und demselben Tag. Erst die Kulturen,
@@ -39216,16 +39124,14 @@ function initEventListeners() {
       return;
     }
     // A supply row carries a Sorte, not a batch — the batch is what it is
-    // asking for. Both buttons open the quick-create the Pilzsorten page
-    // already uses, with the Sorte filled in.
+    // asking for. Both buttons open what "+ Charge" and "Körnerbrut ansetzen"
+    // open everywhere else, with the Sorte filled in.
     if (action === 'supply-make-grain' || action === 'supply-make-batch') {
       const ms = _strainByKey(el.dataset.sorte);
       if (!ms) {
         setFb('err', t('todo.supplyNoSorte'));
         return;
       }
-      // msQuickCharge() already says so itself when the Sorte carries no
-      // recipe, so there is nothing to check here.
       if (action === 'supply-make-grain') {
         msQuickLabor(ms.id);
         _msqPickType('KB');
@@ -39368,17 +39274,11 @@ function initEventListeners() {
     if (!b) return;
     if (b.dataset.lbAct === 'weg') lbWegLoeschen();
     else if (b.dataset.lbAct === 'close') lbSheetClose();
+    else if (b.dataset.lbAct === 'programm') lbProgrammAendern();
     else if (b.dataset.lbAct === 'make' && _lbSheet) lbAnsetzen(_lbSheet.strainId, _lbMengeSumme() ? _lbSheet.make : null);
   });
-  $('m-lb-prog').addEventListener('change', (e) => lbProgramm(e.target.checked));
-  // Which Sorten are in this season's programme. Delegated: the table is
-  // rebuilt on every sync, so a listener on the row would not survive.
-  $('strains-body').addEventListener('change', (e) => {
-    const box = e.target.closest('[data-action="toggle-programm"]');
-    if (!box) return;
-    sorteProgramm(parseInt(box.dataset.id, 10), box.checked);
-  });
-  // Dieselbe Kennzeichnung als Knöpfe oben auf der Seite (renderSortenSchalter).
+  // Welche Sorten im Programm sind: die Knöpfe oben auf der Seite Pilzsorten
+  // (renderSortenSchalter), der eine Schalter dafür.
   $('ms-schalter').addEventListener('click', msSchalterKlick);
   // One listener per registered sortable table, wired the same way, so a new
   // table needs only its entry in SORT_TABLES and data-sort on its headers.
@@ -39876,6 +39776,15 @@ function initEventListeners() {
   // Knopf zurück. Kein Reiter, denn es legt etwas an.
   $('btn-inv-delivery').addEventListener('click', () => openStab('inv', 'delivery'));
   $('btn-inv-delivery-back').addEventListener('click', () => openStab('inv', 'stock'));
+  // Die Karten werden bei jedem Zeichnen neu geschrieben, darum am Behälter.
+  $('inv-cards').addEventListener('click', (e) => {
+    const karte = e.target.closest('[data-del-mat]');
+    if (karte) invLieferungFuer(karte.dataset.delMat);
+  });
+  $('inv-cards').addEventListener('change', (e) => {
+    const feld = e.target.closest('[data-inv-alarm]');
+    if (feld) updateThreshold(feld.dataset.invAlarm, 'minKg', feld.value);
+  });
   $('st-inv-log').addEventListener('click', () => {
     openStab('inv', 'log');
   });
@@ -39950,7 +39859,7 @@ document.addEventListener('DOMContentLoaded', function () {
         if (actionParam === 'scan') {
           if (typeof openCamScan === 'function') openCamScan();
         } else if (actionParam === 'newbatch') {
-          // Old New-batch form is hidden; open the Sorte-driven create dialog directly.
+          // Dieselbe "Charge anlegen" wie hinter "Neue Charge".
           if (typeof msQuickChargeNew === 'function') msQuickChargeNew();
         } else if (actionParam === 'dash') {
           if (typeof go === 'function') go('dash', 'n-dash');
@@ -40865,6 +40774,17 @@ function wkbOpen() {
   WKF.step = 'detail';
   WKF.receipt = null;
   wkf('m-work-flow').classList.add('open');
+  wkbRender();
+}
+
+// "Charge anlegen" für eine bestimmte Sorte (msQuickCharge). wkbOpen() selbst
+// hängt als Klick-Handler und bekäme dort das Ereignis als Argument, deshalb
+// eine eigene Tür statt eines Parameters.
+function wkbOpenSorte(strainId) {
+  wkbOpen();
+  if (!mushroomStrains.some((x) => x.id === strainId)) return;
+  WKB.strainId = strainId;
+  wkbQuelleVorgabe();
   wkbRender();
 }
 

@@ -53,7 +53,14 @@ describe('Etiketten nach Laborarbeit', () => {
   });
 
   it('und für eine Charge auch nicht — das Formular ist Ablage, nicht Ziel', () => {
-    for (const name of ['msQuickConfirm', 'wkbCreateFromShelf']) {
+    // Der Schnelldialog legt keine Charge mehr an (charge-eine-tuer.test.js):
+    // das lange Formular füllt nur noch der geführte Ablauf.
+    assert.doesNotMatch(
+      hebeFunktion('msQuickConfirm', SRC),
+      /nbFillFromStrain\(/,
+      'der Schnelldialog legt wieder Chargen an'
+    );
+    for (const name of ['wkbCreateFromShelf']) {
       const f = hebeFunktion(name, SRC);
       assert.doesNotMatch(f, /openStab\('batch', 'new'\)/, name + ' schlägt noch das lange Chargenformular auf');
       assert.doesNotMatch(f, /go\('batch'/, name + ' springt noch auf die Chargenseite');

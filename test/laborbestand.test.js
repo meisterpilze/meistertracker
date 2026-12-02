@@ -558,13 +558,14 @@ describe('Laborbestand: ansetzen und das Soll', () => {
     assert.doesNotMatch(_hf('lbMakeStep', APP), /api(Patch|Put|Post)/, 'ansetzen-Zahl speichert nichts');
   });
 
-  it('ein Tipp auf + oder − gilt sofort, ohne Rückfrage, und "Im Programm" schaltet die Sorte', () => {
+  it('ein Tipp auf + oder − gilt sofort, ohne Rückfrage, und "Im Programm" führt zum Schalter', () => {
     const f = _hf('lbSollStep', APP);
     assert.match(f, /setTimeout\(\(\) => lbSollSave/);
     assert.doesNotMatch(f, /confirm/);
-    // "Im Programm" geht denselben Weg wie die Knöpfe auf der Seite Pilzsorten,
-    // der dann { imProgramm } speichert (test/sorten-schalter.test.js).
-    assert.match(_hf('lbProgramm', APP), /sorteProgramm\(_lbSheet\.strainId, an\)/);
+    // "Im Programm" wird an einer Stelle geschaltet, oben auf der Seite
+    // Pilzsorten; das Blatt zeigt den Stand und führt dorthin
+    // (test/sorten-schalter.test.js).
+    assert.match(_hf('lbProgrammAendern', APP), /go\('strains', 'n-strains'\)/);
     assert.match(_hf('sorteProgramm', APP), /\{ imProgramm: want \}/);
   });
 });

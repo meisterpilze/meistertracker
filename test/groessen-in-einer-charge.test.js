@@ -62,12 +62,14 @@ describe('Größen im Schnelldialog', () => {
   });
 
   it('gilt auch für die Charge einer Körner-Sorte, nicht nur für Laborarbeit', () => {
-    // Eine Sorte, deren Rezept auf Körner lautet, kommt als Charge durch den
+    // Eine Sorte, deren Rezept auf Körner lautet, kam als Charge durch den
     // Dialog — und hatte dort gar kein Gewichtsfeld, sondern nahm stumm
-    // recGrainKg. Damit war genau der Weg ohne Größen, den die Kachel anbietet.
-    const f = hebeFunktion('_msqIsGrain', SRC);
-    assert.match(f, /recBatchType === 'grain'/, '_msqIsGrain erkennt die Körner-Charge nicht');
-    assert.match(f, /_msqIsGrainspawn\(\)/, '_msqIsGrain erkennt die Laborarbeit nicht');
+    // recGrainKg. Heute setzt ihr "+ Charge" sie als Körnerbrut an, also mit
+    // denselben Zählern je Größe wie die Kachel.
+    const f = hebeFunktion('msQuickCharge', SRC);
+    assert.match(f, /recBatchType !== 'grain'/, 'msQuickCharge erkennt die Körner-Sorte nicht');
+    assert.match(f, /_msqPickType\('KB'\)/, 'die Körner-Sorte kommt nicht als Körnerbrut in den Dialog');
+    assert.match(hebeFunktion('_msqIsGrain', SRC), /_msqIsGrainspawn\(\)/, '_msqIsGrain erkennt die Laborarbeit nicht');
   });
 });
 

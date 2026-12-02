@@ -3277,6 +3277,42 @@ button {
 .inv-back {
   margin-bottom: 10px;
 }
+/* Rohstoffe: die Karte ist der Weg zur Lieferung (renderInvStock). Ihr oberer
+   Teil ist ein Knopf; Alarmfeld und Lieferanten darunter sind selbst
+   bedienbar und stehen darum nicht in ihm. */
+.inv-card {
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.inv-card-main {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.inv-card-go {
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--c-text-muted);
+}
+.inv-card-main:hover .inv-card-go {
+  color: var(--c-text);
+}
+.inv-alarm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.inv-alarm input {
+  width: 6.5em;
+  flex: none;
+}
 /* Ein Formular ist so breit wie seine Felder, nicht so breit wie das Fenster.
    Die beiden Karten, die das hier tragen, standen bis vor kurzem nebeneinander
    in einem Zwei-Spalten-Raster und waren für dessen halbe Breite gebaut; als
@@ -5190,22 +5226,13 @@ button.lb-st {
 /* The species sheet (m-lb). */
 .lb-prog {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
   gap: 10px;
   margin: 8px 0 6px;
   padding-bottom: 10px;
   border-bottom: 1px solid var(--c-border-light);
-  cursor: pointer;
-}
-.lb-prog input {
-  width: auto;
-  margin-top: 3px;
-}
-.lb-prog small {
-  display: block;
-  color: var(--c-text-muted);
-  font-size: max(0.75rem, var(--fs-min));
-  line-height: 1.35;
 }
 .lb-line {
   display: flex;
@@ -6133,36 +6160,8 @@ button.lb-st {
 }
 
 /* ═══ SORTE IN THE PROGRAMME ═════════════════════════════════════ */
-.ms-prog {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  cursor: pointer;
-  font-size: max(0.75rem, var(--fs-min));
-  color: var(--c-text-sec);
-  user-select: none;
-}
-.ms-prog input {
-  width: auto;
-  margin: 0;
-  /* Der Schalter ist die Tippfläche, nicht das Label darum: Das Label ist
-     `inline-flex` und genau so hoch wie sein Inhalt, also hilft es nicht.
-     20 px stand hier mit dem Kommentar „coarse pointers get a real target" —
-     das war 20, und die Marken sind 24 (Maus, WCAG 2.5.8 AA) und 44 (Finger).
-     Gemessen vom Messstand über das ganze Band auf beiden Achsen; der
-     Kommentar hat eine Absicht beschrieben und keine Zahl geprüft.
-
-     `--tap-sm-min` und nicht `--tap-min`: Das ist die 48er-Marke für Chrom,
-     das auf jedem Bildschirm mitfährt, nicht die 56er für eine Feld-Fläche.
-     Am Rechner sind es 24 px, in der Hand 48. */
-  min-width: max(20px, var(--tap-sm-min));
-  min-height: max(20px, var(--tap-sm-min));
-}
 tr.ms-off td {
   opacity: 0.6;
-}
-tr.ms-off .ms-prog {
-  opacity: 1;
 }
 
 /* ═══ BATCH ROW FLASH ═══════════════════════════════════════════ */

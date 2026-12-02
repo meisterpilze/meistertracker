@@ -471,19 +471,19 @@ describe('Jeder Weg trägt Stamm und Tag bis zum Anlegen', () => {
     }
   });
 
-  it('der Schnelldialog gibt Stamm und Tag an alle vier Zweige weiter', () => {
+  it('der Schnelldialog gibt Stamm und Tag an beide Laborzweige weiter', () => {
     const f = hebeFunktion('msQuickConfirm', SRC);
     assert.match(f, /const angesetzt = anlageLesen\('ms-q'\)/);
     assert.match(f, /const strainText = await stammFertig\('ms-q'\)/);
-    // Körnerbrut als Laborarbeit, Kultur, Körner-Sorte als Charge: je ein
-    // setv('lw-created') vor dem Aufruf, der es liest.
+    // Körnerbrut und Kultur: je ein setv('lw-created') vor dem Aufruf, der es
+    // liest. Eine Charge legt der Schnelldialog nicht mehr an; die Körner-Sorte
+    // kommt als Körnerbrut, die Block-Charge über den geführten Ablauf (unten).
     const setzen = [...f.matchAll(/setv\('lw-created', angesetzt\)/g)].map((m) => m.index);
     const aufrufe = [...f.matchAll(/\b(createGrainBatch\(\)|logLabWork\([^;()]*\));/g)].map((m) => m.index);
-    assert.equal(setzen.length, 3, 'nicht jeder Laborzweig setzt lw-created');
-    assert.equal(aufrufe.length, 3);
+    assert.equal(setzen.length, 2, 'nicht jeder Laborzweig setzt lw-created');
+    assert.equal(aufrufe.length, 2);
     setzen.forEach((s, i) => assert.ok(s < aufrufe[i], 'lw-created wird erst nach dem Anlegen gesetzt'));
-    // Die Block-Charge über das lange Formular.
-    assert.match(f, /nbFillFromStrain\(ms, \{[^}]*created: angesetzt[^}]*\}\)/);
+    assert.doesNotMatch(f, /nbFillFromStrain\(/);
   });
 
   it('die Anlegefunktionen nehmen ihr Datum aus dem Feld, nicht von der Uhr', () => {

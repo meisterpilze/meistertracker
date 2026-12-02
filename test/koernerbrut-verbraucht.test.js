@@ -507,16 +507,19 @@ describe('Beim Anlegen: Körnerbrut, deren Antwort feststeht, ohne Frage ausbuch
 describe('Der Schnelldialog gibt seine Beimpf-Liste weiter', () => {
   const q = hebe('msQuickConfirm');
 
-  it('an die Körnerbrut, auf beiden Wegen dorthin', () => {
+  it('an die Körnerbrut', () => {
     // msQuickClose() leert die Liste. Vorher ging sie auf dem Weg zur
     // Körnerbrut verloren: kein Elternteil, kein verbrauchter Körnerbeutel.
+    // Ein Weg: die Charge einer Körner-Sorte kommt seit msQuickCharge als
+    // Körnerbrut durch denselben Zweig (charge-eine-tuer.test.js).
     const wege = q.split('createGrainBatch();').slice(0, -1);
-    assert.equal(wege.length, 2, 'zwei Wege zu createGrainBatch');
+    assert.equal(wege.length, 1, 'ein Weg zu createGrainBatch');
     for (const w of wege) assert.match(w.slice(-200), /msQuickClose\(\);[\s\S]*_inoc = inocMit;\s*$/);
   });
 
-  it('an die Charge Blöcke, wie bisher', () => {
-    assert.match(q, /nbFillFromStrain\(ms, \{[^}]*inoc: inocMit/);
+  it('an die Charge Blöcke: die legt der geführte Ablauf an, mit seiner Liste', () => {
+    assert.doesNotMatch(q, /nbFillFromStrain\(/, 'der Schnelldialog legt wieder Chargen an');
+    assert.match(hebe('wkbCreateFromShelf'), /nbFillFromStrain\(ms, \{[\s\S]*?inoc: inoc \|\| \[\]/);
   });
 
   it('und nimmt die gescannte Kultur als Herkunft, wo das versteckte Feld leer ist', () => {
