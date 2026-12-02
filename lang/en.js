@@ -1678,7 +1678,7 @@ window.LANG['en'] = {
   'duckdns.subdomainPlaceholder': 'myserver',
   'duckdns.token': 'DuckDNS token',
   'duckdns.tokenHint':
-    'You can find the token on <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> after login.',
+    'You can find the token on <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> after login.',
   'duckdns.updateNow': 'Update IP now',
   'le.title': "Let's Encrypt TLS certificate",
   'le.desc':

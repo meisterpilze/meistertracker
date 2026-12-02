@@ -1273,7 +1273,7 @@ window.LANG['pt'] = {
   'duckdns.subdomainPlaceholder': 'meuservidor',
   'duckdns.token': 'Token DuckDNS',
   'duckdns.tokenHint':
-    'Encontra o token em <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> ap\u00f3s o login.',
+    'Encontra o token em <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> ap\u00f3s o login.',
   'duckdns.updateNow': 'Atualizar IP agora',
   'le.title': "Certificado TLS Let's Encrypt",
   'le.desc':

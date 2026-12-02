@@ -2600,7 +2600,7 @@ function _obOrderCard(o, mode) {
     `<span class="ob-when">${esc(_obDay(o.orderDay))}</span>` +
     _obBillbee(o) +
     (o.webUrl
-      ? `<a class="ob-link" href="${esc(o.webUrl)}" target="_blank" rel="noopener">${esc(t('orders.board.openBillbee'))}</a>`
+      ? `<a class="ob-link" href="${esc(o.webUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('orders.board.openBillbee'))}</a>`
       : '') +
     '</div>';
   const notes = [];
@@ -20457,7 +20457,7 @@ function renderInvStock() {
         if (!sups.length) return '';
         return `<div class="fs-xs" style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(0,0,0,.06);color:var(--c-text-sec)">
           <span style="font-weight:600;color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'}">${low ? t('inv.reorderFrom') : t('inv.suppliers')}:</span>
-          ${sups.map((s) => (safeHref(s.url) ? `<a href="${safeHref(s.url)}" target="_blank" rel="noopener" style="color:var(--c-blue);margin-left:4px">${esc(s.name)}</a>` : `<span style="margin-left:4px">${esc(s.name)}</span>`)).join(',')}
+          ${sups.map((s) => (safeHref(s.url) ? `<a href="${safeHref(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--c-blue);margin-left:4px">${esc(s.name)}</a>` : `<span style="margin-left:4px">${esc(s.name)}</span>`)).join(',')}
         </div>`;
       })()}
     </div>`;
@@ -20833,7 +20833,7 @@ function renderSuppliers() {
           .map(
             (s) => `<tr>
           <td style="font-weight:500">${esc(s.name)}</td>
-          <td>${safeHref(s.url) ? `<a class="fs-meta" href="${safeHref(s.url)}" target="_blank" rel="noopener" style="color:var(--c-blue)">${esc(s.url)}</a>` : esc(s.url) || '-'}</td>
+          <td>${safeHref(s.url) ? `<a class="fs-meta" href="${safeHref(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--c-blue)">${esc(s.url)}</a>` : esc(s.url) || '-'}</td>
           <td class="fs-meta">${s.phone ? esc(s.phone) : '-'}</td>
           <td class="fs-meta" style="color:var(--c-text-sec)">${s.notes ? esc(s.notes) : '-'}</td>
           <td style="white-space:nowrap">

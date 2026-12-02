@@ -7071,7 +7071,10 @@ function handleRequest(req, res) {
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-reports"
   );
   if (protocol === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  // same-origin: a link out of the app (a shop's order page, a supplier,
+  // duckdns.org) told the site it leads to which instance it came from, and
+  // an instance's address is not something to hand out.
+  res.setHeader('Referrer-Policy', 'same-origin');
   // API answers carry what only a logged-in user may see: customers, orders,
   // the lab's data. None of it belongs in the browser's disk cache, where it
   // outlived the logout on a shared tablet. A route that wants revalidation
