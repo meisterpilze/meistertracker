@@ -255,9 +255,11 @@ describe('both entry points go through it', () => {
   });
 
   it('the CalDAV path uses the same counters', () => {
-    const at = SRC.indexOf("req.url.startsWith('/caldav')");
-    const block = SRC.slice(at, at + 800);
-    assert.match(block, /afterLoginDelay\(caldavUser\.toLowerCase\(\)/);
+    // Inside handleCaldav since the wait moved behind its checks; see
+    // test/caldav-login-delay.test.js.
+    const at = SRC.indexOf('\nfunction handleCaldav(');
+    const block = SRC.slice(at, SRC.indexOf('\nfunction caldavLogin(', at));
+    assert.match(block, /afterLoginDelay\(caldavUsername\.toLowerCase\(\)/);
     assert.match(block, /429/);
   });
 });

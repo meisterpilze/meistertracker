@@ -194,7 +194,9 @@ describe('both doors to the same KDF', () => {
     // the more expensive door open, and CalDAV is on by default (migration v10).
     const i = SRC.indexOf('const caldavUser = checkCaldavAuth(req);');
     assert.ok(i > 0, 'the CalDAV auth call has moved');
-    const davor = SRC.slice(i - 1200, i);
+    // The hash runs in caldavLogin, after handleCaldav's wait; the token is
+    // taken in handleCaldav, before it.
+    const davor = SRC.slice(SRC.indexOf('\nfunction handleCaldav('), i);
     assert.match(davor, /takeLoginKdfToken\(caldavIP\)/, 'the budget is not asked before the CalDAV hash');
     assert.match(SRC.slice(i, i + 1200), /refundLoginKdfToken\(caldavIP\)/, 'a correct CalDAV login must cost nothing');
   });

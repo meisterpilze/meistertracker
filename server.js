@@ -5614,6 +5614,39 @@ function handleCaldav(req, res) {
     return;
   }
 
+  // S-19: the per-account wait, on the counters the login route uses: a stale
+  // password in a calendar client slows itself down instead of locking the
+  // person out of the web UI. It comes last, as on /api/auth/login. Every
+  // waiting request counts against LOGIN_DELAY_MAX_PENDING, which all logins
+  // share, and this wait used to run in handleRequest before any check above:
+  // with CalDAV off and from one address, anybody could keep that allowance
+  // full for a chosen account, and its owner got 429 on the login page. Now an
+  // address waits only with a token it holds, so it parks a handful at most.
+  if (!caldavUsername) return caldavLogin(req, res, caldavIP);
+  const accepted = afterLoginDelay(caldavUsername.toLowerCase(), () => {
+    try {
+      caldavLogin(req, res, caldavIP);
+    } catch (e) {
+      refundLoginKdfToken(caldavIP);
+      log('error', 'CalDAV request error', { error: e.message });
+      if (!res.headersSent) {
+        res.writeHead(500);
+        res.end('Internal server error');
+      }
+    }
+  });
+  if (!accepted) {
+    // Nothing was hashed, so the reservation goes back.
+    refundLoginKdfToken(caldavIP);
+    res.writeHead(429, { 'Content-Type': 'text/plain', 'Retry-After': '2' });
+    res.end('Too many login attempts. Try again shortly.');
+  }
+}
+
+// The half of handleCaldav that runs once the per-account wait has elapsed:
+// the password check, then the request.
+function caldavLogin(req, res, caldavIP) {
+  const caldavUsername = extractBasicAuthUsername(req);
   // Auth check — returns user account object or false
   const caldavUser = checkCaldavAuth(req);
   if (!caldavUser) {
@@ -7125,18 +7158,9 @@ function handleRequest(req, res) {
   }
 
   // ── CalDAV requests ──
+  // S-19's per-account wait runs inside handleCaldav, after its own checks.
   if (req.url.startsWith('/caldav')) {
-    // S-19: the per-account wait, applied before the handler runs. CalDAV
-    // re-authenticates on every request, so this is the same throttle the login
-    // route uses, on the same counters — a stale password in a calendar client
-    // slows itself down instead of locking the person out of the web UI.
-    const caldavUser = extractBasicAuthUsername(req);
-    if (!caldavUser) return handleCaldav(req, res);
-    const accepted = afterLoginDelay(caldavUser.toLowerCase(), () => handleCaldav(req, res));
-    if (!accepted) {
-      res.writeHead(429, { 'Content-Type': 'text/plain', 'Retry-After': '2' });
-      res.end('Too many login attempts. Try again shortly.');
-    }
+    handleCaldav(req, res);
     return;
   }
 
