@@ -133,6 +133,44 @@ describe('PUT /api/experiment-photos/:id/original', () => {
     assert.equal(a.status, 200);
   });
 
+  // Bis zu 40 MB kommen herein, bevor 'end' feuert. Wer das Foto nicht
+  // hochgeladen hat, oder wer ein entferntes Foto meint, bekam sein Nein erst
+  // danach, und jedes Konto konnte beliebig viele davon zugleich schicken.
+  it('sagt Nein, bevor ein Byte des Originals gelesen ist', async () => {
+    const fremd = { user_id: 8, username: 'ben', role: 'user' };
+    let a = await r.anfrage('PUT', '/api/experiment-photos/' + foto + '/original', MIT_ORT(), fremd);
+    assert.equal(a.status, 403);
+    assert.equal(a.req.destroyed, true, 'the upload goes on after the refusal');
+    assert.equal(a.req.listenerCount('data'), 0, 'the body is still read');
+    a = await r.anfrage('PUT', '/api/experiment-photos/99999/original', MIT_ORT());
+    assert.equal(a.status, 404);
+    assert.equal(a.req.listenerCount('data'), 0);
+    r.db.removeExperimentPhoto(r.database, foto);
+    a = await r.anfrage('PUT', '/api/experiment-photos/' + foto + '/original', MIT_ORT());
+    assert.equal(a.status, 409);
+    assert.equal(a.req.listenerCount('data'), 0);
+  });
+
+  it('nimmt von einem Konto ein Original zur Zeit, das neueste', async () => {
+    const zweites = await fotoAnlegen(r, versuch);
+    // Das erste kommt nie zu Ende: ein Handy, das das Netz gewechselt hat und
+    // es noch einmal schickt.
+    const erstes = r.anfrage('PUT', '/api/experiment-photos/' + foto + '/original');
+    const neu = await r.anfrage('PUT', '/api/experiment-photos/' + zweites + '/original', MIT_ORT());
+    assert.equal(neu.status, 200);
+    const alt = await erstes;
+    assert.equal(alt.req.destroyed, true, 'the older upload is still held open');
+  });
+
+  it('laesst zwei Konten zugleich hochladen', async () => {
+    const admin = { user_id: 1, username: 'admin', role: 'admin' };
+    const erstes = r.anfrage('PUT', '/api/experiment-photos/' + foto + '/original');
+    const zweites = await fotoAnlegen(r, versuch);
+    const neu = await r.anfrage('PUT', '/api/experiment-photos/' + zweites + '/original', MIT_ORT(), admin);
+    assert.equal(neu.status, 200);
+    assert.equal((await erstes).req.destroyed, false);
+  });
+
   it('nimmt kein Bild als Original, das nicht zum Foto passt', async () => {
     // Ein Hochformatfoto, 960 × 1280 verkleinert.
     const a = await r.anfrage('POST', '/api/experiment-photos', {

@@ -115,7 +115,17 @@ const WORKTREE_MODE = process.env.WORKTREE_MODE === '1' || process.env.WORKTREE_
 // measuring stand spawns this file against a fixture database whose only
 // account is an admin, and on the LAN that is an open door for as long as the
 // run takes. Set HOST=127.0.0.1 there.
-const HOST = process.env.HOST || '0.0.0.0';
+//
+// Behind a reverse proxy (TRUST_PROXY, DEPLOYMENT.md Path B) the default is
+// loopback instead. The client address then comes from X-Real-IP, so anybody
+// who could reach this port directly could send their own and step around
+// every per-address limit. A proxy on another machine or in another container
+// needs HOST set explicitly, and this port closed to everyone else.
+const HOST =
+  process.env.HOST || (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1' ? '127.0.0.1' : '0.0.0.0');
+if (!process.env.HOST && HOST === '127.0.0.1') {
+  log('info', 'TRUST_PROXY is set and HOST is not: listening on 127.0.0.1 only, for a proxy on this machine');
+}
 const DIR = __dirname;
 const CERT_KEY = path.join(DIR, 'certs', 'server.key');
 const CERT_CRT = path.join(DIR, 'certs', 'server.crt');
@@ -192,6 +202,17 @@ const PRINT_BRIDGE_URL_ENV = (process.env.PRINT_BRIDGE_URL || '').replace(/\/+$/
 const PRINT_BRIDGE_TOKEN_ENV = process.env.PRINT_BRIDGE_TOKEN || '';
 
 const MAX_BODY_SIZE = 5 * 1024 * 1024; // 5 MB max request body
+// What a route that answers without a session reads at most: login, setup and
+// OAuth, whose bodies are a few hundred bytes. They buffer the body before
+// they can check anything, so with MAX_BODY_SIZE forty slow 5 MB logins held
+// 200 MB of memory. See also UNAUTH_BODY_MS.
+const PUBLIC_BODY_SIZE = 16 * 1024;
+// How long a request without a session has to send its body. PORT_LIMITS gives
+// a request a quarter of an hour, so that a 40 MB original or a 50 MB backup
+// makes it over a slow phone; those come with a session. Without one, a body
+// is a login, an OAuth exchange or a webhook, and a connection that dribbles
+// one in is only holding the connection and its buffer. See bodyDeadline.
+const UNAUTH_BODY_MS = 30 * 1000;
 const SESSION_TTL_SECONDS = db.SESSION_TTL_MS / 1000; // keep in sync with db.js
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1';
 
@@ -316,6 +337,29 @@ function closeAllMcpSessions() {
     }
   }
   mcpSessions.clear();
+}
+// Each session holds an McpServer, about a megabyte, for MCP_SESSION_TTL, and
+// every initialize made one: a client that never reuses its session id, or a
+// script, could keep adding them for as long as its token was good. One
+// identity (an OAuth user, or the static token) now keeps its most recently
+// used MCP_MAX_SESSIONS_PER_IDENTITY, and the process MCP_MAX_SESSIONS. A
+// client whose session was closed initializes again, as after a restart.
+const MCP_MAX_SESSIONS_PER_IDENTITY = 10;
+const MCP_MAX_SESSIONS = 50;
+function makeRoomForMcpSession(auth) {
+  const evict = (belongs, limit) => {
+    const held = [...mcpSessions].filter(([, s]) => belongs(s)).sort((a, b) => a[1].lastActive - b[1].lastActive);
+    for (const [sid, s] of held.slice(0, Math.max(0, held.length - limit + 1))) {
+      mcpSessions.delete(sid);
+      try {
+        s.server.close().catch(() => {});
+      } catch (e) {
+        /* best-effort */
+      }
+    }
+  };
+  evict((s) => !!s.auth && s.auth.userId === auth.userId, MCP_MAX_SESSIONS_PER_IDENTITY);
+  evict(() => true, MCP_MAX_SESSIONS);
 }
 setInterval(
   () => {
@@ -751,13 +795,31 @@ function writeData(data, wer) {
 // batch is an array and the SDK answers anything else malformed, and the order
 // import, which also takes a bare array of orders. Every other route uses
 // jsonBody.
-function anyJsonBody(req, res, cb) {
+function anyJsonBody(req, res, cb, limit = MAX_BODY_SIZE) {
+  // JSON only when it says it is. A form or a text/plain body is a "simple"
+  // request, which a page on any other site can make the browser send without
+  // asking; application/json needs a preflight, and no route here answers one.
+  // Read whatever its type, a cross-site form could post a login.
+  const type = String(req.headers['content-type'] || '')
+    .split(';')[0]
+    .trim()
+    .toLowerCase();
+  if (type !== 'application/json') {
+    jsonErr(res, 415, 'Content-Type must be application/json');
+    return;
+  }
+  // A body announced as too large is refused before a byte of it is read.
+  if (Number(req.headers['content-length']) > limit) {
+    jsonErr(res, 413, 'Payload too large');
+    req.destroy();
+    return;
+  }
   const body = [];
   let sz = 0;
   let aborted = false;
   req.on('data', (c) => {
     sz += c.length;
-    if (sz > MAX_BODY_SIZE) {
+    if (sz > limit) {
       aborted = true;
       jsonErr(res, 413, 'Payload too large');
       req.destroy();
@@ -806,22 +868,32 @@ function anyJsonBody(req, res, cb) {
 // read `data.<field>` without checking what `data` is, so null would throw, and
 // a number, a string or an array would pass as a body with no fields: a 200
 // that changed nothing.
-function jsonBody(req, res, cb) {
-  anyJsonBody(req, res, (e, data) => {
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-      jsonErr(res, 400, 'Request body must be a JSON object');
-      return;
-    }
-    cb(null, data);
-  });
+function jsonBody(req, res, cb, limit) {
+  anyJsonBody(
+    req,
+    res,
+    (e, data) => {
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        jsonErr(res, 400, 'Request body must be a JSON object');
+        return;
+      }
+      cb(null, data);
+    },
+    limit
+  );
 }
-function formBody(req, res, cb) {
+function formBody(req, res, cb, limit = MAX_BODY_SIZE) {
+  if (Number(req.headers['content-length']) > limit) {
+    jsonErr(res, 413, 'Payload too large');
+    req.destroy();
+    return;
+  }
   const body = [];
   let sz = 0;
   let aborted = false;
   req.on('data', (c) => {
     sz += c.length;
-    if (sz > MAX_BODY_SIZE) {
+    if (sz > limit) {
       aborted = true;
       jsonErr(res, 413, 'Payload too large');
       req.destroy();
@@ -843,6 +915,26 @@ function formBody(req, res, cb) {
     }
     cb(null, parsed);
   });
+}
+// Ends a request whose body has not fully arrived within `ms`. Returns a
+// function that lifts the deadline again, for a caller whose credentials turn
+// out to be good (CalDAV, /mcp). A request whose body is in is left alone,
+// however long its answer takes.
+function bodyDeadline(req, ms) {
+  const timer = setTimeout(() => {
+    if (!req.complete) req.destroy();
+  }, ms);
+  timer.unref();
+  const lift = () => clearTimeout(timer);
+  req.once('close', lift);
+  return lift;
+}
+// jsonBody and formBody for the routes anyone may call: PUBLIC_BODY_SIZE.
+function publicJsonBody(req, res, cb) {
+  jsonBody(req, res, cb, PUBLIC_BODY_SIZE);
+}
+function publicFormBody(req, res, cb) {
+  formBody(req, res, cb, PUBLIC_BODY_SIZE);
 }
 
 function verifyPkce(codeVerifier, storedCodeChallenge) {
@@ -926,6 +1018,13 @@ function clampInt(raw, min, max, fallback) {
 // the allowlist is fundamentally a registry of every validator message db.js
 // emits — keeping it next to the throw sites makes drift easier to catch.
 function safeErr(res, err) {
+  // A culture or bag id another phone has just taken (db.js _idTaken): 409 and
+  // which ids, so the phone can say so, fetch the list and print nothing.
+  if (err && err.code === 'ID_TAKEN') {
+    res.writeHead(409, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ error: 'id_taken', taken: err.taken }));
+    return;
+  }
   const msg = String((err && err.message) || '');
   if (db.isSafeError(msg)) {
     jsonErr(res, 400, msg);
@@ -1363,7 +1462,7 @@ function _oauthGc() {
   for (const [k, v] of _channelOAuth) if (v.created < cutoff) _channelOAuth.delete(k);
 }
 // Refresh a channel's OAuth access token if it's within 2 min of expiry, persist the
-// new token, and return the fresh config + provider. No-op for API-key channels (Wix).
+// new token, and return the fresh config + provider. No-op for API-key channels (Billbee).
 async function withFreshChannelToken(channel) {
   let cfg = db.getChannelConfig(database, channel);
   const prov = channels.getChannelProvider(channel);
@@ -1377,63 +1476,6 @@ async function withFreshChannelToken(channel) {
     cfg = db.getChannelConfig(database, channel);
   }
   return { cfg, prov };
-}
-// At most this many orders are handed to Billbee in one sync. Billbee's throttle
-// spaces the calls about 0.55s apart, so 50 is roughly half a minute — enough to
-// clear a backlog over a few polls, short enough that the first sync after
-// connecting Billbee does not sit there for ten minutes.
-const BILLBEE_PUSH_PER_RUN = 50;
-
-/**
- * Hand Wix orders to Billbee.
- *
- * Billbee reads every other shop through its own API and needs nothing from this
- * server. Wix is the exception: Billbee's Wix connector parses the order mail Wix
- * sends the merchant, and that mail carries no order data at all — so left alone,
- * a Wix sale reaches Billbee only if somebody types it in by hand. This server
- * does read the Wix API, so it forwards what it finds. See BILLBEE_SUPERSEDES in
- * db.js for why Billbee cannot simply be pointed at Wix instead.
- *
- * Every Wix order the sync saw is a candidate, not only the newly imported ones,
- * because the marks in `meta` are what decide. So an order whose push failed last
- * time is retried on its own, and connecting Billbee later backfills the history
- * that predates it. Best-effort throughout, like pushTracking: one order Billbee
- * refuses must not stop the rest, and none of it may fail the sync.
- */
-async function pushWixOrdersToBillbee(channel, orders) {
-  if (channel !== 'wix') return { pushed: 0, error: null };
-  const cfg = db.getChannelConfig(database, 'billbee');
-  if (!cfg.enabled || !cfg.apiKey || !cfg.clientId || !cfg.clientSecret) return { pushed: 0, error: null };
-  const waiting = orders.filter(
-    (o) => o.channel === 'wix' && o.channelOrderId != null && !db.billbeePushedAt(database, 'wix', o.channelOrderId)
-  );
-  if (!waiting.length) return { pushed: 0, error: null };
-  // Oldest first, so a backlog is filed in the order the sales actually happened.
-  waiting.sort((a, b) => String(a.orderDate || '').localeCompare(String(b.orderDate || '')));
-  const prov = channels.getChannelProvider('billbee');
-  let pushed = 0;
-  let error = null;
-  let inARow = 0;
-  for (const o of waiting.slice(0, BILLBEE_PUSH_PER_RUN)) {
-    try {
-      await prov.pushOrder(cfg, o);
-      // Marked only once Billbee has taken it. An order stays unmarked on any
-      // failure, and that is exactly what makes the next run pick it up again.
-      db.markBillbeePushed(database, 'wix', o.channelOrderId);
-      pushed++;
-      inARow = 0;
-    } catch (e) {
-      if (!error) error = e.message || 'Billbee-Push fehlgeschlagen';
-      log('warn', 'Billbee push failed', { order: String(o.channelOrderId), error: e.message });
-      // Three failures in a row is not three bad orders — it is a key that was
-      // never approved, or a Billbee that is down. Stop rather than spend the next
-      // half minute proving it 47 more times; nothing was marked, so the next sync
-      // resumes here.
-      if (++inARow >= 3) break;
-    }
-  }
-  if (pushed) log('info', 'Pushed Wix orders to Billbee', { pushed });
-  return { pushed, error };
 }
 
 /**
@@ -1505,18 +1547,13 @@ async function syncChannelOrders(channel, excludeRes) {
       }
       throw eTx;
     }
-    // Wix orders travel on to Billbee, which has no way to fetch them itself.
-    // After the commit and outside the transaction: it is network I/O, and a
-    // Billbee that is switched off or refusing must never cost an order that is
-    // already safely imported here.
-    const push = await pushWixOrdersToBillbee(channel, collected);
     // Partial success: earlier pages are committed. Record and report the error,
     // but keep the imported orders rather than throwing the whole run away
     // because a later page failed.
     const error = fetchErr ? fetchErr.message || 'sync failed' : null;
     db.setChannelSyncState(database, channel, { lastSync: new Date().toISOString(), lastError: error });
     broadcastSSE(excludeRes);
-    return { imported, error, pushedToBillbee: push.pushed, billbeeError: push.error };
+    return { imported, error };
   } catch (err) {
     const error = err.message || 'sync failed';
     db.setChannelSyncState(database, channel, { lastSync: new Date().toISOString(), lastError: error });
@@ -1952,6 +1989,23 @@ const ORIGINAL_MAX_BYTES = 40 * 1024 * 1024;
 const ORIGINAL_ASPECT_TOLERANCE = 0.02;
 // How long an original's upload may send nothing before it is dropped.
 const ORIGINAL_IDLE_MS = 60 * 1000;
+// The original each account is sending right now, by user id: one at a time.
+const originalUploads = new Map();
+// Whether an original for `foto` is taken from `user`: null, or [status,
+// message]. Asked before the first byte and again after the last, because the
+// photo can be removed while its original is on its way.
+function originalAbsage(foto, user) {
+  if (!foto || !foto.rel_path) return [404, 'photo not found'];
+  if (foto.removed_at) return [409, 'photo is removed'];
+  // Wer das Foto hochgeladen hat, oder ein Admin: das Original belegt im
+  // Laborbuch, was die Kamera aufgenommen hat, und laesst sich nicht
+  // ersetzen. Offen fuer jedes Konto, haette jeder ein beliebiges Bild als
+  // Original an ein fremdes, laengst gespeichertes Foto haengen koennen.
+  if (user.role !== 'admin' && !(foto.uploaded_by && foto.uploaded_by === user.user_id)) {
+    return [403, 'only whoever uploaded the photo, or an admin, can add its original'];
+  }
+  return null;
+}
 // Typed confirmation for the irreversible clean-slate reset. Must be echoed by
 // the client exactly, so the endpoint can't be fired by a stray/replayed POST.
 const RESET_CONFIRM_PHRASE = 'ALLES LOESCHEN';
@@ -2032,14 +2086,20 @@ function savePhotoToDisk(reportId, photo, authUser) {
   // baut der Server selbst. Die Pruefung steht hier trotzdem, weil ein Ordner-
   // name aus einem Aufrufer der Weg aus dem Verzeichnis heraus waere.
   if (!/^[A-Za-z0-9_-]+$/.test(String(reportId))) throw new Error('photo: invalid scope');
-  const main = _parseImageDataUrl(photo.data_url);
+  let main = _parseImageDataUrl(photo.data_url);
   if (!main) throw new Error('photo: invalid data_url (must be data:image/jpeg;base64,...)');
   if (!_isJpegMagic(main)) throw new Error('photo: payload is not a JPEG');
   if (main.length > PHOTO_MAX_BYTES) throw new Error('photo: too large (max 5 MB)');
-  const thumb = _parseImageDataUrl(photo.thumb_data_url || photo.data_url);
+  let thumb = _parseImageDataUrl(photo.thumb_data_url || photo.data_url);
   if (!thumb) throw new Error('photo: invalid thumb_data_url');
   if (!_isJpegMagic(thumb)) throw new Error('photo: thumb is not a JPEG');
   if (thumb.length > PHOTO_THUMB_MAX_BYTES) throw new Error('photo: thumb too large (max 200 KB)');
+  // Where the photo was taken does not go to disk. The app sends a picture it
+  // drew on a canvas, which carries no metadata; any other client sends what
+  // it has, a phone photo from the gallery with GPS in its EXIF and the video
+  // of a motion photo behind it. The same scrub as for an original.
+  main = jpegLocation.scrubLocation(main).buf;
+  thumb = jpegLocation.scrubLocation(thumb).buf;
 
   // R-15: enforce the photo-directory size cap before writing. The cached
   // total is refreshed every 5 minutes; we add the about-to-be-written
@@ -2194,6 +2254,38 @@ function contamReportTargets(data) {
   }));
 }
 
+// ── REQUESTS FROM OTHER SITES ───────────────────────────────
+// Whether a browser sent this for a page on another site. SameSite=Strict
+// keeps the session cookie off such a request, which protects every route
+// that needs a session and none of the ones that need none: a page anywhere
+// could log a visitor's browser in to an account of its choosing. The
+// browser names the page's site in Sec-Fetch-Site and its origin in Origin; a
+// client that is no browser (curl, a calendar or MCP client, a webhook) sends
+// neither and is not one. An Origin of "null" (a sandboxed frame, a data:
+// page) is never this site.
+function crossSiteRequest(req) {
+  if (req.headers['sec-fetch-site'] === 'cross-site') return true;
+  const origin = req.headers.origin;
+  if (origin === undefined) return false;
+  let o;
+  let h;
+  try {
+    o = new URL(origin);
+    h = new URL('http://' + (req.headers.host || ''));
+  } catch {
+    return true;
+  }
+  if (o.hostname.toLowerCase() !== h.hostname.toLowerCase()) return true;
+  // A Host without a port is what a proxy passes on ($host); the hostname
+  // has to do then.
+  if (!h.port) return false;
+  const port = o.port || (o.protocol === 'https:' ? '443' : o.protocol === 'http:' ? '80' : '');
+  return port !== h.port;
+}
+// Called from other origins on purpose, with CORS *, by browser-based MCP
+// clients, and authenticated without cookies.
+const CROSS_ORIGIN_ROUTES = /^\/(?:mcp|oauth\/token|oauth\/register)(?:\?|$)/;
+
 // ── AUTH HELPERS ─────────────────────────────────────────────
 // Session cookie name varies by transport:
 //   - HTTPS → "__Host-session" (the __Host- prefix forces the browser to
@@ -2203,8 +2295,19 @@ function contamReportTargets(data) {
 //     it cannot be used over plaintext; we keep the unprefixed name there).
 // We always parse BOTH names on incoming requests so a session minted
 // before the protocol changed (e.g. cert renewal cycle) still resolves.
-function sessionCookieName() {
-  return protocol === 'https' ? '__Host-session' : 'session';
+//
+// Behind a reverse proxy the transport here is plain HTTP while the browser's
+// is HTTPS, and the proxy says so in X-Forwarded-Proto. Read only with
+// TRUST_PROXY, like X-Real-IP: without a proxy the header is anybody's.
+function requestIsHttps(req) {
+  if (protocol === 'https') return true;
+  if (!TRUST_PROXY || !req || !req.headers) return false;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0];
+  return proto.trim().toLowerCase() === 'https';
+}
+
+function sessionCookieName(https) {
+  return https ? '__Host-session' : 'session';
 }
 
 function getSessionToken(req) {
@@ -2221,7 +2324,7 @@ function getSessionToken(req) {
   // `session=<their token>` and silently place a victim inside their account. It
   // also kept honouring non-Secure sessions minted during an HTTP fallback (what
   // happens on a cert-renewal failure) after TLS came back.
-  if (protocol === 'https') return null;
+  if (requestIsHttps(req)) return null;
   const m2 = cookies.match(/(?:^|;\s*)session=([a-f0-9]+)/);
   return m2 ? m2[1] : null;
 }
@@ -2242,14 +2345,17 @@ function sendUnauthorized(res, isApi) {
   }
 }
 
-function cookieFlags() {
-  return 'HttpOnly; SameSite=Strict; Path=/;' + (protocol === 'https' ? ' Secure;' : '');
+function cookieFlags(https) {
+  return 'HttpOnly; SameSite=Strict; Path=/;' + (https ? ' Secure;' : '');
 }
 
+// res.req is the request this answers; without it (a response built in a
+// test) the transport decides, as before.
 function setSessionCookie(res, token) {
+  const https = requestIsHttps(res.req);
   res.setHeader(
     'Set-Cookie',
-    sessionCookieName() + '=' + token + '; ' + cookieFlags() + ' Max-Age=' + SESSION_TTL_SECONDS
+    sessionCookieName(https) + '=' + token + '; ' + cookieFlags(https) + ' Max-Age=' + SESSION_TTL_SECONDS
   );
 }
 
@@ -2259,10 +2365,29 @@ function clearSessionCookie(res) {
   // cookie behind (and vice versa). Most browsers ignore the second
   // header line if it duplicates the first so emit them as a single
   // multi-value array instead.
+  const https = requestIsHttps(res.req);
   res.setHeader('Set-Cookie', [
-    'session=; ' + cookieFlags() + ' Max-Age=0',
-    '__Host-session=; ' + cookieFlags() + ' Max-Age=0'
+    'session=; ' + cookieFlags(https) + ' Max-Age=0',
+    '__Host-session=; ' + cookieFlags(https) + ' Max-Age=0'
   ]);
+}
+
+// What a restored backup brings back besides the data: every session, OAuth
+// token and authorization code it held. One revoked after the backup was taken
+// (a deleted account's cookie, a refresh token good for 30 days) is a row like
+// any other, and the swap put it back. They all end here, for everybody, and
+// the CalDAV cache goes too, since it can hold a password the backup does not.
+// The admin who restored gets a fresh session under the same name, if the
+// backup knows that name, so the page that sent the restore stays logged in.
+// Passwords, app passwords and the MCP token are as the backup has them; the
+// restore route says so in its answer.
+function endSessionsAfterRestore(req, res) {
+  db.revokeAllCredentials(database);
+  clearCaldavAuthCache();
+  const wer = req.authUser && db.getUserByUsername(database, req.authUser.username);
+  if (!wer) return { loggedIn: false };
+  setSessionCookie(res, db.createSession(database, wer.id));
+  return { loggedIn: true };
 }
 
 // Clean expired sessions + OAuth data on startup and hourly
@@ -2305,13 +2430,18 @@ const BACKUP_STATUS_FILE = path.join(BACKUP_DIR, '.backup-status.json');
 const OFFSITE_MARKER_FILE = path.join(BACKUP_DIR, '.offsite-sync.json');
 // R-14: webhook auto-deploy reliability — record each attempt + outcome to
 // a sentinel JSON file so an admin can see whether the last deploy actually
-// finished without scraping logs: in_progress, then success, or failed with
-// the step it stopped at (fetch, snapshot, prepare, update, install,
-// preflight, restart). See scripts/deploy-runner.js and deploy-chain.js.
+// finished without scraping logs: in_progress, restarting while the new server
+// starts, then success, or failed with the step it stopped at (fetch,
+// snapshot, prepare, update, install, preflight, restart, start). See
+// scripts/deploy-runner.js, deploy-chain.js and deploy-watch.js.
 const DEPLOY_STATE_FILE = path.join(DIR, 'data', 'deploy-state.json');
 // The GitHub deliveries that already deployed, so a replay does not deploy
 // again. See webhookDeliverySeen.
 const WEBHOOK_DELIVERIES_FILE = path.join(DIR, 'data', 'webhook-deliveries.json');
+// "This commit has started": written once the server listens (writeBootMarker).
+// After a deploy's restart, scripts/deploy-watch.js waits for it and puts the
+// previous commit back when it does not come.
+const BOOT_MARKER_FILE = path.join(DIR, 'data', 'booted.json');
 const deployRunner = require('./scripts/deploy-runner.js');
 // R-01: auto-backup rotation only touches files matching its own pattern, so
 // the pre-update snapshots (`meistertracker_YYYYMMDD_HHMMSS.db`) are never
@@ -2330,7 +2460,7 @@ if (!fs.existsSync(BACKUP_DIR)) fs.mkdirSync(BACKUP_DIR, { mode: 0o700 });
 // crashed between writeFileSync and renameSync, and the `.tmp-<hex>` an
 // atomic write (scripts/atomic-file.js) leaves when it dies half-way, such as
 // the off-site marker's.
-const { LEFTOVER: ATOMIC_LEFTOVER } = require('./scripts/atomic-file.js');
+const { LEFTOVER: ATOMIC_LEFTOVER, writeFileAtomic } = require('./scripts/atomic-file.js');
 try {
   fs.readdirSync(BACKUP_DIR)
     .filter((f) => f.startsWith('_') || /^\.backup-status\.json\.tmp\./.test(f) || ATOMIC_LEFTOVER.test(f))
@@ -2505,8 +2635,12 @@ function readBackupStatus() {
 // "Redeliver" sends the same id again, and that is how a deploy is recovered
 // whose first delivery failed, typically because the server was restarting and
 // answered 502. A delivery that stopped before its deploy started stays
-// redeliverable. While one is under way its id is held in memory only, so a
-// copy arriving meanwhile is refused as well.
+// redeliverable. So does one whose deploy failed after it started: the runner
+// and the restart watcher write the delivery's id into the failed record
+// (scripts/deploy-runner.js, deploy-watch.js), and a redelivery that finds it
+// there is let through (webhookDeployFailed). Before, the id stayed remembered
+// and the redelivery was answered as a duplicate. While one is under way its
+// id is held in memory only, so a copy arriving meanwhile is refused as well.
 //
 // The id is a header, and GitHub's signature does not cover headers: a captured
 // body sent with a new id passes this check. So the deploy itself is asked
@@ -2541,6 +2675,14 @@ function webhookDeliveryId(req) {
 
 function webhookDeliverySeen(id) {
   return _webhookDeliveriesUnderWay.has(id) || _webhookDeliveryList().includes(id);
+}
+
+// Did the deploy this delivery started fail? Only the latest record counts: a
+// deploy after it is of origin/main as it is by then, so redelivering that one
+// does the same.
+function webhookDeployFailed(id) {
+  const dep = readDeployState();
+  return !!dep && dep.status === 'failed' && dep.delivery === id;
 }
 
 function rememberWebhookDelivery(id) {
@@ -2711,8 +2853,9 @@ function deployGit(args) {
 // The GitHub webhook's deploy (scripts/deploy-runner.js). Its snapshot goes
 // through this process's own handle on the database, so it is taken by the
 // code that is running and the deploy chain never opens the live file. One
-// deploy runs at a time; a push that arrives meanwhile, or during a restore,
-// waits, across the restart if need be.
+// deploy runs at a time; a push that arrives meanwhile, during a restore, or
+// while update_server.sh or START.bat updates the checkout, waits, across the
+// restart if need be.
 const deploys = deployRunner.createDeployRunner({
   platform: process.platform,
   dir: DIR,
@@ -2721,6 +2864,10 @@ const deploys = deployRunner.createDeployRunner({
   stateFile: DEPLOY_STATE_FILE,
   pendingFile: path.join(DIR, 'data', 'deploy-pending.json'),
   logFile: path.join(DIR, 'data', 'deploy.log'),
+  bootFile: BOOT_MARKER_FILE,
+  // Shared with update_server.sh and START.bat: one update of this checkout
+  // at a time (scripts/deploy-lock.js).
+  lockFile: path.join(DIR, 'data', 'deploy.lock'),
   backupDir: BACKUP_DIR,
   git: deployGit,
   snapshot: (dest) => {
@@ -2975,7 +3122,10 @@ function startDuckdnsUpdater() {
   // points at the same file — but even with separate DBs the same DuckDNS
   // creds often get copied in. Skip the updater entirely so the worktree
   // never fights prod over the external A record.
-  return duckdns.start({ database, dbApi: db, log, skip: WORKTREE_MODE });
+  //
+  // getDb, not the handle: a restore closes it and opens a new one, and a loop
+  // holding the old one sent nothing until the next restart (duckdns.js).
+  return duckdns.start({ getDb: () => database, dbApi: db, log, skip: WORKTREE_MODE });
 }
 
 // Never let the DNS updater be the reason this process does not come up.
@@ -3006,8 +3156,10 @@ try {
 // Skipped in worktree mode for the same reason as DuckDNS: a second copy of the
 // server usually inherits the same .env, and two of them posting different
 // snapshots to one receiver is worse than one posting none.
+//
+// getDb for the same reason as the DuckDNS updater: a restore swaps the handle.
 function startHarvestFeed() {
-  return harvestFeed.start({ database, env: process.env, log, skip: WORKTREE_MODE, dbApi: db });
+  return harvestFeed.start({ getDb: () => database, env: process.env, log, skip: WORKTREE_MODE, dbApi: db });
 }
 startHarvestFeed();
 
@@ -4176,8 +4328,16 @@ function icsAppType(obj) {
 const _icsTooBigLogged = new Set();
 
 // DTSTART, DTEND or DUE as a day and, unless it is a whole day, a clock time.
-// The clock is read as written, the way the sync-back always has. null when
-// the property is missing or is neither a DATE nor a DATE-TIME.
+// The day and clock are Berlin's, the way the app keeps every task and event
+// time. A time in UTC (ending in Z) or with a TZID other than Berlin is
+// converted; a floating time, a Berlin one and a TZID Intl does not know (a
+// Windows zone name, say) are read as written, the way the sync-back always
+// read them. null when the property is missing or is neither a DATE nor a
+// DATE-TIME.
+//
+// Reading every clock as written moved a task saved by an app that writes UTC
+// by the Berlin offset: DUE:20261203T230000Z, midnight on the 4th, came back
+// as 23:00 on the 3rd.
 function icsDateTime(component, name) {
   const p = icsProp(component, name);
   if (!p) return null;
@@ -4185,9 +4345,63 @@ function icsDateTime(component, name) {
   const tag = /^(\d{4})(\d{2})(\d{2})$/.exec(v);
   if (tag) return { date: tag[1] + '-' + tag[2] + '-' + tag[3], time: null, allDay: true, value: v };
   if (p.params.VALUE === 'DATE') return null;
-  const zeit = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?Z?$/.exec(v);
+  const zeit = /^(\d{4})(\d{2})(\d{2})T(\d{2})(\d{2})(\d{2})?(Z?)$/.exec(v);
   if (!zeit) return null;
+  // RFC 5545 §3.3.5: a time ending in Z is UTC, whatever TZID stands beside it.
+  const zone = zeit[7] ? 'UTC' : p.params.TZID;
+  if (zone && zone !== 'Europe/Berlin') {
+    const berlin = _berlinFromZone(+zeit[1], +zeit[2], +zeit[3], +zeit[4], +zeit[5], +(zeit[6] || 0), zone);
+    if (berlin) return { date: berlin.date, time: berlin.time, allDay: false, value: v };
+  }
   return { date: zeit[1] + '-' + zeit[2] + '-' + zeit[3], time: zeit[4] + ':' + zeit[5], allDay: false, value: v };
+}
+
+// The wall clock in `zone` at the instant `ms`, as milliseconds read as if that
+// clock stood in UTC; the difference to `ms` is the zone's offset then. Throws
+// a RangeError for a zone Intl does not know. One formatter per zone: building
+// one costs more than the whole conversion, and the calendar import reads
+// every file of the shared calendars each time the calendar opens.
+const _zoneClocks = new Map();
+function _wallClockIn(zone, ms) {
+  let fmt = _zoneClocks.get(zone);
+  if (!fmt) {
+    fmt = new Intl.DateTimeFormat('en-US', {
+      timeZone: zone,
+      hourCycle: 'h23',
+      year: 'numeric',
+      month: 'numeric',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: 'numeric',
+      second: 'numeric'
+    });
+    _zoneClocks.set(zone, fmt);
+  }
+  const teile = {};
+  for (const t of fmt.formatToParts(ms)) teile[t.type] = +t.value;
+  return Date.UTC(teile.year, teile.month - 1, teile.day, teile.hour, teile.minute, teile.second);
+}
+
+// A date and clock time in `zone`, as the day ('YYYY-MM-DD') and clock time
+// ('HH:MM') it is in Europe/Berlin. null for a zone Intl does not know.
+//
+// The zone's offset is the one in force a day before or a day after: a clock
+// time near a change can only be read with one of the two. RFC 5545 §3.3.5
+// decides the rest. A clock time the zone passes twice in autumn is the first
+// one, and one it skips in spring is read with the offset from before the gap.
+function _berlinFromZone(y, mo, d, h, mi, s, zone) {
+  const wand = Date.UTC(y, mo - 1, d, h, mi, s);
+  let ms;
+  try {
+    const vorher = _wallClockIn(zone, wand - 864e5) - (wand - 864e5);
+    const nachher = _wallClockIn(zone, wand + 864e5) - (wand + 864e5);
+    const treffer = [wand - vorher, wand - nachher].filter((t) => _wallClockIn(zone, t) === wand);
+    ms = treffer.length ? Math.min(...treffer) : wand - vorher;
+  } catch {
+    return null;
+  }
+  const iso = new Date(_wallClockIn('Europe/Berlin', ms)).toISOString();
+  return { date: iso.slice(0, 10), time: iso.slice(11, 16) };
 }
 
 function generateUID() {
@@ -4334,8 +4548,11 @@ function checkCaldavAuth(req) {
   if (!authHeader.startsWith('Basic ')) return false;
   const raw = Buffer.from(authHeader.slice(6), 'base64');
 
-  // Try UTF-8 first (standard), then latin1 (legacy Basic Auth default per RFC 2617)
-  for (const encoding of ['utf8', 'latin1']) {
+  // Try UTF-8 first (standard), then latin1 (legacy Basic Auth default per RFC
+  // 2617). Only a byte from 0x80 up reads differently in the two; for an ASCII
+  // header the second try was the same text, hashed a second time.
+  const encodings = raw.some((b) => b >= 0x80) ? ['utf8', 'latin1'] : ['utf8'];
+  for (const encoding of encodings) {
     const decoded = raw.toString(encoding);
     const idx = decoded.indexOf(':');
     if (idx < 0) continue;
@@ -4372,7 +4589,13 @@ function checkCaldavAuth(req) {
 
     // Try exact username match, then case-insensitive fallback
     const account = db.getUserByUsername(database, user) || db.getUserByUsernameCaseInsensitive(database, user);
-    if (!account) continue;
+    if (!account) {
+      // Hashed all the same, against the dummy, as finishLogin does: skipping
+      // it answered an unknown name in milliseconds and a real one in most of
+      // a second, which told anybody which usernames exist.
+      db.verifyPassword(DUMMY_PASSWORD_HASH, DUMMY_PASSWORD_SALT, pass);
+      continue;
+    }
     if (db.verifyPassword(account.hash, account.salt, pass)) {
       // Insertion order is eviction order — drop the oldest entry at the cap so
       // a client cycling credentials cannot grow this without bound.
@@ -4986,26 +5209,60 @@ function autoDeleteBatchCaldav(batchId) {
   }
 }
 
+// The calendar files autoPushTaskCaldav writes a task to, as [calendar, file]:
+// the VTODO into the shared calendar unless the task is private and into the
+// personal calendar of each assignee, the due-date VEVENT into 'aufgaben'
+// unless the task is private. None for a task without a uid, which has not
+// been written anywhere under a name that can be found again.
+function taskCalendarFiles(task) {
+  if (!task || !task.caldavUid) return [];
+  const isPrivate = task.private === 1 || task.private === true;
+  const files = db.taskAssignees(task.assignee).map((name) => [db.caldavSlug(name), task.caldavUid + '.ics']);
+  if (!isPrivate) files.push(['meisterpilze', task.caldavUid + '.ics']);
+  if (task.dueDate && !isPrivate) files.push(['aufgaben', task.caldavUid + '-event.ics']);
+  return files;
+}
+
 // Push a task's VTODO + due-date VEVENT to CalDAV
-function autoPushTaskCaldav(task) {
+//
+// `before` is the stored row as it was before the change, where there is one.
+// Whatever the task was written to then and is not written to now is taken out
+// again: the calendar of someone taken off it, the shared calendars once it is
+// private, the due-date event once the date is gone. Writing alone left those
+// copies until the next full sync, at a restart or a settings save, and a task
+// handed on stood in the old assignee's calendar as theirs all that time.
+function autoPushTaskCaldav(task, before) {
   try {
     const cfg = db.readCaldavConfig(database);
     if (!cfg.enabled) return;
+    const hadUid = !!task.caldavUid;
     const isPrivate = task.private === 1 || task.private === true;
     // Shared calendar: all non-private tasks
     if (!isPrivate) {
       writeTaskToCalendar(task, 'meisterpilze');
     }
-    // Per-person calendar: if assigned
-    if (task.assignee) {
-      const slug = db.caldavSlug(task.assignee);
-      writeTaskToCalendar(task, slug);
+    // Per-person calendars: one for each assignee. The column is a list, and
+    // the slug of the whole list ("erika-max") names a calendar nobody has.
+    for (const name of db.taskAssignees(task.assignee)) {
+      writeTaskToCalendar(task, db.caldavSlug(name));
     }
     // Due-date VEVENT → aufgaben calendar: respect privacy
     if (task.dueDate && !isPrivate) {
       const { uid, ics } = taskDueToVEVENT(task);
       writeIcsFile('aufgaben', uid + '.ics', ics);
       deleteIcsFile('meisterpilze', uid + '.ics');
+    }
+    // A uid minted just now is kept. Otherwise the next change mints another,
+    // writes a second set of copies under it, and this set can no longer be
+    // found to be taken out.
+    if (!hadUid && task.caldavUid && task.id != null) {
+      db.updateTaskById(database, task.id, { caldavUid: task.caldavUid });
+    }
+    if (before) {
+      const now = new Set(taskCalendarFiles(task).map((f) => f.join('/')));
+      for (const [cal, file] of taskCalendarFiles(before)) {
+        if (!now.has(cal + '/' + file)) deleteIcsFile(cal, file);
+      }
     }
   } catch (e) {
     log('error', 'autoPushTaskCaldav failed', { error: e.message });
@@ -5021,10 +5278,9 @@ function autoDeleteTaskCaldav(task) {
     if (!task || !task.caldavUid) return;
     // Remove from shared calendar
     deleteTaskFromCalendar(task.caldavUid, 'meisterpilze');
-    // Remove from personal calendar if assigned
-    if (task.assignee) {
-      const slug = db.caldavSlug(task.assignee);
-      deleteTaskFromCalendar(task.caldavUid, slug);
+    // Remove from the personal calendar of each assignee
+    for (const name of db.taskAssignees(task.assignee)) {
+      deleteTaskFromCalendar(task.caldavUid, db.caldavSlug(name));
     }
     // Also remove VEVENT for due date (check aufgaben + legacy meisterpilze)
     for (const cal of ['aufgaben', 'meisterpilze']) deleteIcsFile(cal, task.caldavUid + '-event.ics');
@@ -5271,10 +5527,12 @@ function _doAutoSyncAllCaldav(data) {
       try {
         const isPriv = t.private === 1 || t.private === true;
         if (!isPriv) {
-          writeTaskToCalendar(t, 'meisterpilze');
+          // Counted as written, or the clean-up below deletes it again: the
+          // shared calendar is one of the category calendars it sweeps.
+          writtenPerCal['meisterpilze'].add(writeTaskToCalendar(t, 'meisterpilze') + '.ics');
         }
-        if (t.assignee) {
-          const slug = db.caldavSlug(t.assignee);
+        for (const name of db.taskAssignees(t.assignee)) {
+          const slug = db.caldavSlug(name);
           writeTaskToCalendar(t, slug);
           if (t.caldavUid) {
             if (!personalWrittenUids.has(slug)) personalWrittenUids.set(slug, new Set());
@@ -5399,10 +5657,10 @@ function syncAllTasksLocal(data) {
   for (const task of tasks) {
     try {
       const isPrivate = task.private === 1 || task.private === true;
-      if (!isPrivate) writeTaskToCalendar(task, 'meisterpilze');
-      if (task.assignee) {
-        const slug = db.caldavSlug(task.assignee);
-        writeTaskToCalendar(task, slug);
+      // Counted as written, or the clean-up below deletes it again.
+      if (!isPrivate) writtenPerCal['meisterpilze'].add(writeTaskToCalendar(task, 'meisterpilze') + '.ics');
+      for (const name of db.taskAssignees(task.assignee)) {
+        writeTaskToCalendar(task, db.caldavSlug(name));
       }
       results.pushed++;
     } catch (e) {
@@ -5496,6 +5754,161 @@ function syncAllTasksLocal(data) {
   return results;
 }
 
+// ── What a calendar may hold, and what reading it back may cost ──
+//
+// Every account may write into the shared calendars (checkCalendarAccess), and
+// a PUT was limited only per file, to CALDAV_MAX_ICS_BYTES: one worker could
+// write file after file until the disk was full. The calendar page's import
+// then read every one of them, synchronously, on each visit, and a
+// calendar-query REPORT built a single string of them all. The app's own
+// entries are a few hundred bytes each, so these limits leave a lab decades of
+// them; a client that writes past them is answered 507.
+const CALDAV_MAX_FILES = 10000;
+const CALDAV_MAX_CALENDAR_BYTES = 32 * 1024 * 1024;
+// How long a calendar's count stays trusted. handlePut adds its own writes;
+// the server's sync and a DELETE are seen at the next look at the folder.
+const CALDAV_USAGE_REFRESH_MS = 60 * 1000;
+// One REPORT answer, and one import across every calendar the caller sees.
+const CALDAV_REPORT_MAX_BYTES = 64 * 1024 * 1024;
+const CALDAV_IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+const caldavUsage = new Map(); // calName → { files, bytes, at }
+const _caldavImportCutLogged = { at: 0 };
+
+// How many .ics files a calendar holds and what they weigh, from a recent look.
+function caldavCalendarUsage(calName, dir) {
+  const now = Date.now();
+  const known = caldavUsage.get(calName);
+  if (known && now - known.at < CALDAV_USAGE_REFRESH_MS) return known;
+  const usage = { files: 0, bytes: 0, at: now };
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!f.endsWith('.ics')) continue;
+    usage.files++;
+    const st = fs.statSync(path.join(dir, f), { throwIfNoEntry: false });
+    if (st) usage.bytes += st.size;
+  }
+  caldavUsage.set(calName, usage);
+  return usage;
+}
+
+// Whether a PUT of `bytes` to dir/fileName fits: in the calendar, and on the
+// disk, which keeps the floor the small photos keep (PHOTO_SMALL_MIN_FREE_BYTES).
+// null when it does, otherwise what it would break. A file that is replaced
+// counts with what it adds.
+function caldavRoomFor(calName, dir, fileName, bytes) {
+  const usage = caldavCalendarUsage(calName, dir);
+  const st = fs.statSync(path.join(dir, fileName), { throwIfNoEntry: false });
+  const added = bytes - (st ? st.size : 0);
+  let refused = null;
+  if (!st && usage.files >= CALDAV_MAX_FILES) refused = 'calendar holds ' + CALDAV_MAX_FILES + ' files';
+  else if (added > 0 && usage.bytes + added > CALDAV_MAX_CALENDAR_BYTES) refused = 'calendar is over its bytes';
+  else if (added > 0) {
+    try {
+      photoCap.enforceFreeSpace(dir, added, PHOTO_SMALL_MIN_FREE_BYTES);
+    } catch {
+      refused = 'disk nearly full';
+    }
+  }
+  if (refused)
+    log('warn', 'CalDAV PUT refused for want of room', { calendar: calName, file: fileName, reason: refused });
+  return refused;
+}
+
+// The files of a REPORT, read in order a few at a time, up to
+// CALDAV_REPORT_MAX_BYTES. `contents` has one entry per path read (null for a
+// file that vanished); `full` says it stopped before the end.
+async function readReportFiles(paths) {
+  const contents = [];
+  let total = 0;
+  for (let i = 0; i < paths.length; i += 32) {
+    const batch = await Promise.all(
+      paths.slice(i, i + 32).map((p) => fs.promises.readFile(p, 'utf8').catch(() => null))
+    );
+    for (const c of batch) {
+      if (c !== null) {
+        total += c.length;
+        if (total > CALDAV_REPORT_MAX_BYTES) return { contents, full: true };
+      }
+      contents.push(c);
+    }
+  }
+  return { contents, full: false };
+}
+
+// The events of calendar files the app did not write itself, for the calendar
+// page: GET /api/caldav/import. Shared category calendars are visible to
+// everyone, the user's own slug is always visible, and admins see everything.
+// Read without blocking, and no more than CALDAV_IMPORT_MAX_BYTES in all.
+async function readCaldavImport(authUser) {
+  const imported = [];
+  const isAdmin = authUser && authUser.role === 'admin';
+  const callerSlug = authUser ? db.caldavSlug(authUser.username) : null;
+  const canSeeDir = (dir) => {
+    if (CALDAV_CATEGORY_CALS[dir]) return true;
+    if (isAdmin) return true;
+    return dir === callerSlug;
+  };
+  const dirs = [];
+  for (const d of await fs.promises.readdir(CAL_DIR).catch(() => [])) {
+    if (!canSeeDir(d)) continue;
+    const st = await fs.promises.stat(path.join(CAL_DIR, d)).catch(() => null);
+    if (st && st.isDirectory()) dirs.push(d);
+  }
+  let read = 0;
+  for (const dir of dirs) {
+    const files = (await fs.promises.readdir(path.join(CAL_DIR, dir)).catch(() => [])).filter((f) =>
+      f.endsWith('.ics')
+    );
+    for (const f of files) {
+      try {
+        // Read with the PUT path's parser, and only what a PUT may write. A
+        // file it cannot read cheaply is skipped rather than tried again on
+        // each visit.
+        const file = path.join(CAL_DIR, dir, f);
+        const size = (await fs.promises.stat(file)).size;
+        if (size > CALDAV_MAX_ICS_BYTES) {
+          if (!_icsTooBigLogged.has(file)) {
+            _icsTooBigLogged.add(file);
+            log('warn', 'CalDAV import: skipped a file over the size cap', { calendar: dir, file: f, bytes: size });
+          }
+          continue;
+        }
+        read += size;
+        if (read > CALDAV_IMPORT_MAX_BYTES) {
+          if (Date.now() - _caldavImportCutLogged.at > 60 * 60 * 1000) {
+            _caldavImportCutLogged.at = Date.now();
+            log('warn', 'CalDAV import: stopped at its byte cap, some events are missing', {
+              calendar: dir,
+              capMB: Math.round(CALDAV_IMPORT_MAX_BYTES / (1024 * 1024))
+            });
+          }
+          return imported;
+        }
+        const obj = readCalendarObject(unfoldIcs(await fs.promises.readFile(file, 'utf8')));
+        if (obj.error || !obj.items.length) continue;
+        // Skip meistertracker-generated events
+        if (icsAppType(obj)) continue;
+        const item = icsMaster(obj);
+        const start = icsDateTime(item, 'DTSTART');
+        if (!start) continue;
+        const end = icsDateTime(item, 'DTEND');
+        imported.push({
+          uid: obj.uid || f,
+          summary: (icsText(item, 'SUMMARY') || '(kein Titel)').replace(/\n/g, ' '),
+          date: start.date,
+          startTime: start.time,
+          endTime: end ? end.time : null,
+          allDay: start.allDay,
+          description: icsText(item, 'DESCRIPTION') || null,
+          calendar: dir
+        });
+      } catch (e) {
+        /* skip broken files */
+      }
+    }
+  }
+  return imported;
+}
+
 // ── CalDAV HTTP handler ─────────────────────────────────────
 // Handles requests under /caldav/
 function handleCaldav(req, res) {
@@ -5536,18 +5949,50 @@ function handleCaldav(req, res) {
   }
 
   // S-22: the same budget the login route spends from, because this reaches the
-  // same KDF — checkCaldavAuth runs db.verifyPassword, and it runs the decode
-  // loop twice, so a request here costs *two* hashes. Guarding only
-  // /api/auth/login left the more expensive door open, and CalDAV is on by
-  // default (migration v10). The username is spendable the same way there:
-  // checkCaldavAuth skips hashing for an unknown account, so "admin" is as good
-  // a guess as any and a fresh username buys nothing extra.
+  // same KDF — checkCaldavAuth runs db.verifyPassword, once, or twice for a
+  // header that also has to be tried as Latin-1. Guarding only /api/auth/login
+  // left this door open, and CalDAV is on by default (migration v10). An
+  // unknown username hashes against the dummy like a known one, so a fresh
+  // username buys nothing extra.
   if (!takeLoginKdfToken(caldavIP)) {
     res.writeHead(429, { 'Retry-After': '5' });
     res.end('Too many login attempts. Try again shortly.');
     return;
   }
 
+  // S-19: the per-account wait, on the counters the login route uses: a stale
+  // password in a calendar client slows itself down instead of locking the
+  // person out of the web UI. It comes last, as on /api/auth/login. Every
+  // waiting request counts against LOGIN_DELAY_MAX_PENDING, which all logins
+  // share, and this wait used to run in handleRequest before any check above:
+  // with CalDAV off and from one address, anybody could keep that allowance
+  // full for a chosen account, and its owner got 429 on the login page. Now an
+  // address waits only with a token it holds, so it parks a handful at most.
+  if (!caldavUsername) return caldavLogin(req, res, caldavIP);
+  const accepted = afterLoginDelay(caldavUsername.toLowerCase(), () => {
+    try {
+      caldavLogin(req, res, caldavIP);
+    } catch (e) {
+      refundLoginKdfToken(caldavIP);
+      log('error', 'CalDAV request error', { error: e.message });
+      if (!res.headersSent) {
+        res.writeHead(500);
+        res.end('Internal server error');
+      }
+    }
+  });
+  if (!accepted) {
+    // Nothing was hashed, so the reservation goes back.
+    refundLoginKdfToken(caldavIP);
+    res.writeHead(429, { 'Content-Type': 'text/plain', 'Retry-After': '2' });
+    res.end('Too many login attempts. Try again shortly.');
+  }
+}
+
+// The half of handleCaldav that runs once the per-account wait has elapsed:
+// the password check, then the request.
+function caldavLogin(req, res, caldavIP) {
+  const caldavUsername = extractBasicAuthUsername(req);
   // Auth check — returns user account object or false
   const caldavUser = checkCaldavAuth(req);
   if (!caldavUser) {
@@ -5562,6 +6007,7 @@ function handleCaldav(req, res) {
   }
   // Clear attempts on successful auth
   refundLoginKdfToken(caldavIP);
+  if (req.liftBodyDeadline) req.liftBodyDeadline();
   const successKey = caldavUser.username.toLowerCase();
   clearLoginAttempts(successKey + '@' + caldavIP);
   clearLoginAttemptsPerUser(successKey);
@@ -5948,26 +6394,34 @@ async function handleReport(parts, body, req, res) {
     // constant time and the scan is linear.
     const hrefMatches = body.match(/<(?:[a-zA-Z0-9]+:)?href(?:\s[^<>]*)?>([^<]+)<\/(?:[a-zA-Z0-9]+:)?href>/gi) || [];
     let responses = '';
+    let truncated = false;
 
     // If calendar-multiget with specific hrefs
     if (hrefMatches.length > 0) {
       // R-09: parallelize disk reads. Build the work list first, then read
       // all files concurrently with Promise.all so a 100-item REPORT runs at
       // the speed of one read instead of N.
+      //
+      // Each file once, however often the body names it: a 5 MB body names one
+      // 256 KB file about a hundred thousand times. readReportFiles stops at
+      // CALDAV_REPORT_MAX_BYTES.
       const targets = [];
+      const named = new Set();
       for (const hrefTag of hrefMatches) {
         const href = hrefTag.replace(/<\/?(?:[a-zA-Z0-9]+:)?href(?:\s[^>]*)?>/gi, '');
         const decoded = safeDecode(href.split('/').pop());
         if (decoded === null) continue;
         const filename = sanitizePart(decoded);
-        if (!filename) continue;
+        if (!filename || named.has(filename)) continue;
         const filePath = path.join(calDir, filename);
         if (fs.existsSync(filePath) && filename.endsWith('.ics')) {
+          named.add(filename);
           targets.push({ href, filename, filePath });
         }
       }
-      const reads = await Promise.all(targets.map((t) => fs.promises.readFile(t.filePath, 'utf8').catch(() => null)));
-      for (let i = 0; i < targets.length; i++) {
+      const { contents: reads, full } = await readReportFiles(targets.map((t) => t.filePath));
+      truncated = full;
+      for (let i = 0; i < reads.length; i++) {
         const content = reads[i];
         if (content == null) continue; // file vanished between exists() and read()
         const t = targets[i];
@@ -5986,10 +6440,9 @@ async function handleReport(parts, body, req, res) {
     } else {
       // calendar-query: return all items
       const files = listIcsFiles(calName);
-      const reads = await Promise.all(
-        files.map((f) => fs.promises.readFile(path.join(calDir, f), 'utf8').catch(() => null))
-      );
-      for (let i = 0; i < files.length; i++) {
+      const { contents: reads, full } = await readReportFiles(files.map((f) => path.join(calDir, f)));
+      truncated = full;
+      for (let i = 0; i < reads.length; i++) {
         const content = reads[i];
         if (content == null) continue;
         const f = files[i];
@@ -6007,6 +6460,16 @@ async function handleReport(parts, body, req, res) {
       }
     }
 
+    // An answer cut at CALDAV_REPORT_MAX_BYTES says so the way WebDAV does
+    // (RFC 5323 §2.4): the collection itself, with 507.
+    if (truncated) {
+      log('warn', 'CalDAV REPORT cut at its size cap', { calendar: calName, actor: req.caldavUser.username });
+      responses += `\n  <d:response>
+    <d:href>/caldav/calendars/${encodeURIComponent(calName)}/</d:href>
+    <d:status>HTTP/1.1 507 Insufficient Storage</d:status>
+    <d:error><d:number-of-matches-within-limits/></d:error>
+  </d:response>`;
+    }
     const xml = `<?xml version="1.0" encoding="utf-8"?>
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   ${responses}
@@ -6217,7 +6680,19 @@ function handlePut(parts, body, req, res) {
       return;
     }
 
+    // Room for it, in the calendar and on the disk; see caldavRoomFor.
+    const before = existed ? fs.statSync(filePath).size : 0;
+    if (caldavRoomFor(calName, dir, fileName, bytes)) {
+      res.writeHead(507);
+      res.end('Insufficient Storage');
+      return;
+    }
     fs.writeFileSync(filePath, body, 'utf8');
+    const usage = caldavUsage.get(calName);
+    if (usage) {
+      usage.bytes += bytes - before;
+      if (!existed) usage.files++;
+    }
     invalidateCtag(calName);
     recordChange(calName, fileName, 'changed');
 
@@ -6269,7 +6744,7 @@ function handlePut(parts, body, req, res) {
               db.updateTaskById(database, task.id, fields);
               // Re-read and push to all calendars for consistency
               const updated = db.readTaskById(database, task.id);
-              if (updated) autoPushTaskCaldav(updated);
+              if (updated) autoPushTaskCaldav(updated, task);
               broadcastSSE();
             }
           } else {
@@ -6523,6 +6998,7 @@ function handleDelete(parts, req, res) {
       res.end('Not found');
       return;
     }
+    caldavUsage.delete(calName);
 
     // Read content before deleting to sync back to DB
     let content = '';
@@ -6594,8 +7070,8 @@ function handleDelete(parts, req, res) {
             if (calName !== 'meisterpilze') {
               deleteIcsFile('meisterpilze', uid + '.ics');
             }
-            if (task.assignee) {
-              const slug = db.caldavSlug(task.assignee);
+            for (const name of db.taskAssignees(task.assignee)) {
+              const slug = db.caldavSlug(name);
               if (calName !== slug) {
                 deleteIcsFile(slug, uid + '.ics');
               }
@@ -6987,6 +7463,16 @@ function handleRequest(req, res) {
     res.end('{"error":"Too many requests"}');
     return;
   }
+  // Without a session a request has UNAUTH_BODY_MS for its body, not the
+  // quarter of an hour PORT_LIMITS gives an upload. CalDAV and /mcp lift it
+  // once their own credentials check out.
+  let hasSession = false;
+  try {
+    hasSession = !!checkAuth(req);
+  } catch {
+    /* no database to ask: the route below will say so */
+  }
+  req.liftBodyDeadline = hasSession ? null : bodyDeadline(req, UNAUTH_BODY_MS);
 
   // R-18: optional access logging — wires up at request entry so we capture
   // the round-trip even when downstream code throws before res.end().
@@ -7028,8 +7514,17 @@ function handleRequest(req, res) {
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-reports"
   );
-  if (protocol === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
-  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  if (requestIsHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  // same-origin: a link out of the app (a shop's order page, a supplier,
+  // duckdns.org) told the site it leads to which instance it came from, and
+  // an instance's address is not something to hand out.
+  res.setHeader('Referrer-Policy', 'same-origin');
+  // API answers carry what only a logged-in user may see: customers, orders,
+  // the lab's data. None of it belongs in the browser's disk cache, where it
+  // outlived the logout on a shared tablet. A route that wants revalidation
+  // (the photos, with their ETag) names its own Cache-Control in writeHead,
+  // which takes precedence over this default.
+  if (req.url.startsWith('/api/')) res.setHeader('Cache-Control', 'no-store');
   // Permissions-Policy: explicitly drop powerful APIs the app doesn't use.
   // camera=(self) is required for the html5-qrcode scanner; fullscreen=(self)
   // is left open for any future scanner-fullscreen UI. Everything else is
@@ -7039,6 +7534,17 @@ function handleRequest(req, res) {
     'Permissions-Policy',
     'camera=(self), microphone=(), geolocation=(), payment=(), usb=(), accelerometer=(), gyroscope=(), magnetometer=(), midi=(), autoplay=(), fullscreen=(self)'
   );
+
+  // A request another site's page made the browser send, for anything that
+  // changes something: refused before any route. See crossSiteRequest.
+  if (
+    (req.method === 'POST' || req.method === 'PUT' || req.method === 'PATCH' || req.method === 'DELETE') &&
+    !CROSS_ORIGIN_ROUTES.test(req.url) &&
+    crossSiteRequest(req)
+  ) {
+    jsonErr(res, 403, 'cross-site request refused');
+    return;
+  }
 
   // ── Well-known CalDAV discovery (RFC 6764) ──
   // Use 308 (Permanent Redirect) instead of 301 so that iOS/CalDAV clients
@@ -7050,18 +7556,9 @@ function handleRequest(req, res) {
   }
 
   // ── CalDAV requests ──
+  // S-19's per-account wait runs inside handleCaldav, after its own checks.
   if (req.url.startsWith('/caldav')) {
-    // S-19: the per-account wait, applied before the handler runs. CalDAV
-    // re-authenticates on every request, so this is the same throttle the login
-    // route uses, on the same counters — a stale password in a calendar client
-    // slows itself down instead of locking the person out of the web UI.
-    const caldavUser = extractBasicAuthUsername(req);
-    if (!caldavUser) return handleCaldav(req, res);
-    const accepted = afterLoginDelay(caldavUser.toLowerCase(), () => handleCaldav(req, res));
-    if (!accepted) {
-      res.writeHead(429, { 'Content-Type': 'text/plain', 'Retry-After': '2' });
-      res.end('Too many login attempts. Try again shortly.');
-    }
+    handleCaldav(req, res);
     return;
   }
 
@@ -7137,7 +7634,7 @@ function handleRequest(req, res) {
         res.end('{"error":"too_many_requests"}');
         return;
       }
-      jsonBody(req, res, (e, data) => {
+      publicJsonBody(req, res, (e, data) => {
         if (e) return;
         try {
           const redirectUris = data.redirect_uris;
@@ -7247,7 +7744,7 @@ function handleRequest(req, res) {
         return;
       }
       const ct = (req.headers['content-type'] || '').split(';')[0].trim();
-      const parser = ct === 'application/json' ? jsonBody : formBody;
+      const parser = ct === 'application/json' ? publicJsonBody : publicFormBody;
       parser(req, res, (e, data) => {
         if (e) return;
         try {
@@ -7641,6 +8138,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       res.end('{"error":"unauthorized"}');
       return;
     }
+    if (req.liftBodyDeadline) req.liftBodyDeadline();
     if (!checkMcpRate(req)) {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
       res.end('{"error":"rate limit exceeded"}');
@@ -7676,6 +8174,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
             const transport = new StreamableHTTPServerTransport({
               sessionIdGenerator: () => crypto.randomUUID(),
               onsessioninitialized: (sid) => {
+                makeRoomForMcpSession(mcpAuth);
                 mcpSessions.set(sid, { transport, server, lastActive: Date.now(), auth: mcpAuth });
               }
             });
@@ -7796,7 +8295,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       jsonErr(res, 403, 'setup must run from localhost or with a valid X-Setup-Token header');
       return;
     }
-    jsonBody(req, res, (e, data) => {
+    publicJsonBody(req, res, (e, data) => {
       if (e) {
         jsonErr(res, 400, e.message);
         return;
@@ -7827,7 +8326,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   }
 
   if (url === '/api/auth/login' && req.method === 'POST') {
-    jsonBody(req, res, (e, data) => {
+    publicJsonBody(req, res, (e, data) => {
       if (e) {
         jsonErr(res, 400, e.message);
         return;
@@ -7906,7 +8405,11 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     const token = getSessionToken(req);
     if (token) db.deleteSession(database, token);
     clearSessionCookie(res);
-    res.writeHead(200, { 'Content-Type': 'application/json' });
+    // The browser's HTTP cache goes with the session: whatever it still holds
+    // from before the API answered no-store. Only "cache": "storage" would
+    // take IndexedDB with it, where scans made offline wait for their owner,
+    // and the owed-logout flag in localStorage (app.js, doLogout).
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Clear-Site-Data': '"cache"' });
     res.end(JSON.stringify({ ok: true }));
     return;
   }
@@ -8817,7 +9320,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     const build = appBuild();
     const etag = '"v' + version + '-u' + (req.authUser.user_id || 0) + '-n' + unread + '-b' + build + '"';
     if (req.headers['if-none-match'] === etag) {
-      res.writeHead(304, { ETag: etag, 'Cache-Control': 'private, no-cache' });
+      res.writeHead(304, { ETag: etag, 'Cache-Control': 'no-store' });
       res.end();
       return;
     }
@@ -8859,10 +9362,14 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     // Welcher Stand der App hier ausgeliefert wird; das Telefon vergleicht ihn
     // mit dem, den es geladen hat (siehe appBuild()).
     payload.build = build;
+    // no-store, as for every API answer (handleRequest): the page keeps the
+    // ETag itself and sends If-None-Match by hand (loadData, pollSync), so the
+    // 304 above needs no copy in the browser's cache — and that copy was the
+    // whole lab's data, still on the disk after logging out.
     res.writeHead(200, {
       'Content-Type': 'application/json',
       ETag: etag,
-      'Cache-Control': 'private, no-cache'
+      'Cache-Control': 'no-store'
     });
     res.end(JSON.stringify(payload));
     return;
@@ -9936,10 +10443,12 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         }
         const result = db.addBagsToBatch(database, id, add, data.newQty, bagKg, userId);
         broadcastSSE(res);
+        // replay: these bags were already there, exactly so (db.addBagsToBatch).
         jsonOk(res, {
           ok: true,
           bagBarcodes: result ? result.bagBarcodes : {},
-          shelfMoves: (result && result.shelfMoves) || []
+          shelfMoves: (result && result.shelfMoves) || [],
+          ...(result && result.replay ? { replay: true } : {})
         });
       } catch (err) {
         safeErr(res, err);
@@ -10040,10 +10549,19 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         // client can discard the queued entry rather than trampling the more
         // recent move. expected_current_zone is OPTIONAL — entries without
         // it skip the check (preserves backward compat with older clients).
+        //
+        // An entry whose client_uuid is already stored is not checked: it is
+        // the same move again, sent because its answer never reached the phone
+        // (the retry after 3 s, or the offline queue). Checked, it found the
+        // bag at the place it moved it to itself and was answered "moved
+        // meanwhile", and the phone said the move had not happened while the
+        // server had it. appendScanEntries stores it once and returns its id.
+        const stored = database.prepare('SELECT 1 FROM scan_log WHERE client_uuid = ?');
         for (const e of entries) {
           if (e.action !== 'MOVE' && e.action !== 'MOVE_BATCH') continue;
           if (!e.expected_current_zone) continue;
           if (!e.bag) continue;
+          if (e.client_uuid && stored.get(e.client_uuid)) continue;
           const last = database
             .prepare(
               "SELECT action, \"to\" FROM scan_log WHERE bag = ? AND action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE') ORDER BY id DESC LIMIT 1"
@@ -10083,9 +10601,10 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   if (req.method === 'DELETE' && scanLastMatch) {
     if (requireAdmin(req, res)) return;
     try {
-      db.deleteLastScanEntries(database, parseInt(scanLastMatch[1]));
+      // The caller's own last N, not the newest N of everyone (db.deleteLastScanEntries).
+      const deleted = db.deleteLastScanEntries(database, parseInt(scanLastMatch[1]), req.authUser.user_id);
       broadcastSSE(res);
-      jsonOk(res);
+      jsonOk(res, { ok: true, deleted });
     } catch (err) {
       safeErr(res, err);
     }
@@ -10270,8 +10789,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       const autoMovedScanIds = [];
       const bookedOutScanIds = [];
       // Die Chargen, aus denen etwas gemeldet wurde (nicht bei einer
-      // nachgespielten Meldung), und was daraus an Pruefungen wurde.
-      const gemeldeteChargen = new Set();
+      // nachgespielten Meldung), je mit den gemeldeten Beuteln, und was daraus
+      // an Pruefungen wurde.
+      const gemeldeteChargen = new Map();
       const checks = [];
       try {
         if (data.type_id === undefined || data.type_id === null) {
@@ -10296,7 +10816,10 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
             reportIds.push(reportId);
             if (!cr.duplicate) {
               const charge = target.batch_id || db.batchOfBag(database, target.bag_id);
-              if (charge) gemeldeteChargen.add(charge);
+              if (charge) {
+                if (!gemeldeteChargen.has(charge)) gemeldeteChargen.set(charge, []);
+                if (target.bag_id) gemeldeteChargen.get(charge).push(target.bag_id);
+              }
             }
             // On an offline-replay duplicate (same report_uuid) the report, photos
             // and auto-MOVE already committed the first time — skip re-running the
@@ -10401,8 +10924,8 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
           }
           // Erst nach dem Ausbuchen: gezaehlt wird, was von der Charge noch steht.
           const melder = req.authUser ? req.authUser.user_id : null;
-          for (const charge of gemeldeteChargen) {
-            const c = db.openBatchCheck(database, charge, melder);
+          for (const [charge, beutel] of gemeldeteChargen) {
+            const c = db.openBatchCheck(database, charge, melder, beutel);
             if (c) checks.push(c);
           }
           database.exec('COMMIT');
@@ -10784,7 +11307,12 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         }
         const result = db.insertCultures(database, arr);
         broadcastSSE(res);
-        jsonOk(res, { ok: true, cultureBarcodes: result ? result.cultureBarcodes : {} });
+        // replay: these cultures were already there, exactly so (db.insertCultures).
+        jsonOk(res, {
+          ok: true,
+          cultureBarcodes: result ? result.cultureBarcodes : {},
+          ...(result && result.replay ? { replay: true } : {})
+        });
       } catch (err) {
         safeErr(res, err);
       }
@@ -11015,14 +11543,13 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       }
       try {
         const incoming = Array.isArray(data) ? data : Array.isArray(data && data.orders) ? data.orders : [data];
-        const ids = [];
-        for (const o of incoming) {
-          if (!o || !o.channel || o.channelOrderId == null) {
-            jsonErr(res, 400, 'each order needs channel + channelOrderId');
-            return;
-          }
-          ids.push(db.upsertOrder(database, o));
+        // All or nothing: a bad third order used to answer 400 although the first
+        // two were already in.
+        if (incoming.some((o) => !o || !o.channel || o.channelOrderId == null)) {
+          jsonErr(res, 400, 'each order needs channel + channelOrderId');
+          return;
         }
+        const ids = db.withSavepoint(database, 'mt_import', () => incoming.map((o) => db.upsertOrder(database, o)));
         broadcastSSE(res);
         jsonOk(res, { imported: ids.length, ids });
       } catch (err) {
@@ -11044,7 +11571,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         broadcastSSE(res);
         jsonOk(res, { ok: true });
       } catch (err) {
-        safeErr(res, err);
+        // A re-sync replaced the order lines the caller read: reload, then retry.
+        if (err.code === 'ORDER_LINES_CHANGED') jsonErr(res, 409, err.message);
+        else safeErr(res, err);
       }
     });
     return;
@@ -11412,7 +11941,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         const prevAssigneeIds = prevTask ? resolveUsernamesToIds(parseTaskAssigneeCsv(prevTask.assignee)) : [];
         db.updateTaskById(database, id, data);
         const t = db.readTaskById(database, id);
-        if (t) autoPushTaskCaldav(t);
+        if (t) autoPushTaskCaldav(t, prevTask);
         if (Object.prototype.hasOwnProperty.call(data, 'assignee') && t) {
           const newIds = resolveUsernamesToIds(parseTaskAssigneeCsv(t.assignee));
           const prevSet = new Set(prevAssigneeIds);
@@ -11900,6 +12429,31 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   const originalTreffer = url.match(/^\/api\/experiment-photos\/(\d+)\/original$/);
   if (req.method === 'PUT' && originalTreffer) {
     const fotoId = parseInt(originalTreffer[1], 10);
+    const user = req.authUser || {};
+    // Wer es schicken darf, steht vor dem ersten Byte fest. Bis hierher kam
+    // das Nein erst nach bis zu 40 MB, und so oft zugleich, wie jemand wollte.
+    let vorab;
+    try {
+      vorab = originalAbsage(db.getExperimentPhotoById(database, fotoId), user);
+    } catch (err) {
+      safeErr(res, err);
+      req.destroy();
+      return;
+    }
+    if (vorab) {
+      jsonErr(res, vorab[0], vorab[1]);
+      req.destroy();
+      return;
+    }
+    // Ein Original je Konto zur Zeit, das neueste: eines, das noch laeuft,
+    // ist meist von einem Handy, das das Netz gewechselt hat und es noch
+    // einmal schickt, und haelt sonst bis ORIGINAL_IDLE_MS seine Verbindung.
+    const laufend = originalUploads.get(user.user_id);
+    if (laufend) laufend.destroy();
+    originalUploads.set(user.user_id, req);
+    req.once('close', () => {
+      if (originalUploads.get(user.user_id) === req) originalUploads.delete(user.user_id);
+    });
     const teile = [];
     let groesse = 0;
     let zuGross = false;
@@ -11927,22 +12481,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       let geschrieben = null;
       try {
         const foto = db.getExperimentPhotoById(database, fotoId);
-        if (!foto || !foto.rel_path) {
-          jsonErr(res, 404, 'photo not found');
-          return;
-        }
-        if (foto.removed_at) {
-          jsonErr(res, 409, 'photo is removed');
-          return;
-        }
-        // Wer das Foto hochgeladen hat, oder ein Admin: das Original belegt im
-        // Laborbuch, was die Kamera aufgenommen hat, und laesst sich nicht
-        // ersetzen. Offen fuer jedes Konto, haette jeder ein beliebiges Bild
-        // als Original an ein fremdes, laengst gespeichertes Foto haengen
-        // koennen.
-        const user = req.authUser || {};
-        if (user.role !== 'admin' && !(foto.uploaded_by && foto.uploaded_by === user.user_id)) {
-          jsonErr(res, 403, 'only whoever uploaded the photo, or an admin, can add its original');
+        const absage = originalAbsage(foto, user);
+        if (absage) {
+          jsonErr(res, absage[0], absage[1]);
           return;
         }
         const roh = Buffer.concat(teile);
@@ -13025,7 +13566,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
             let pushError = null;
             if (
               live &&
-              ['wix', 'ebay', 'etsy', 'billbee'].includes(order.channel) &&
+              ['ebay', 'etsy', 'billbee'].includes(order.channel) &&
               db.getChannelConfig(database, order.channel).enabled
             ) {
               try {
@@ -13148,7 +13689,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     }
     return;
   }
-  const chanCfgMatch = req.url.match(/^\/api\/channels\/(wix|etsy|ebay|billbee)$/);
+  const chanCfgMatch = req.url.match(/^\/api\/channels\/(etsy|ebay|billbee)$/);
   if (req.method === 'PATCH' && chanCfgMatch) {
     if (requireAdmin(req, res)) return;
     jsonBody(req, res, (e, data) => {
@@ -13185,7 +13726,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     });
     return;
   }
-  const chanTestMatch = req.url.match(/^\/api\/channels\/(wix|etsy|ebay|billbee)\/test$/);
+  const chanTestMatch = req.url.match(/^\/api\/channels\/(etsy|ebay|billbee)\/test$/);
   if (req.method === 'POST' && chanTestMatch) {
     if (requireAdmin(req, res)) return;
     (async () => {
@@ -13199,7 +13740,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     })();
     return;
   }
-  const chanSyncMatch = req.url.match(/^\/api\/channels\/(wix|etsy|ebay|billbee)\/sync$/);
+  const chanSyncMatch = req.url.match(/^\/api\/channels\/(etsy|ebay|billbee)\/sync$/);
   if (req.method === 'POST' && chanSyncMatch) {
     if (requireAdmin(req, res)) return;
     (async () => {
@@ -13499,7 +14040,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       // leaked `state` alone can't complete the connect from another browser/account.
       res.setHeader(
         'Set-Cookie',
-        'mt_oauth=' + state + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=900' + (protocol === 'https' ? '; Secure' : '')
+        'mt_oauth=' + state + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=900' + (requestIsHttps(req) ? '; Secure' : '')
       );
       const url = channels.buildAuthorizeUrl(channel, cfg, {
         redirectUri: _channelCallbackUrl(channel),
@@ -13520,7 +14061,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     const sendHtml = (ok, msg) => {
       res.writeHead(ok ? 200 : 400, {
         'Content-Type': 'text/html; charset=utf-8',
-        'Set-Cookie': 'mt_oauth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' + (protocol === 'https' ? '; Secure' : '')
+        'Set-Cookie': 'mt_oauth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' + (requestIsHttps(req) ? '; Secure' : '')
       });
       res.end(_oauthResultHtml(channel, ok, msg));
     };
@@ -13614,10 +14155,11 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     // POST — acknowledge unconditionally and fast: eBay retries, and eventually
     // disables, an endpoint that errors or stalls. Read the body directly instead
     // of via jsonBody(), which answers malformed JSON with a 400 of its own.
+    // A notification is under a kilobyte, and anyone can send one.
     let body = '';
     req.on('data', (c) => {
       body += c;
-      if (body.length > MAX_BODY_SIZE) {
+      if (body.length > PUBLIC_BODY_SIZE) {
         log('error', 'eBay deletion notification oversized — dropped');
         req.destroy();
       }
@@ -14319,6 +14861,19 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       jsonErr(res, 500, 'webhook secret not configured');
       return;
     }
+    // Asked before the body is buffered: GitHub always sends both, and nothing
+    // without them is worth holding up to MAX_BODY_SIZE for. That limit stays,
+    // because a push of many commits carries a long list of them.
+    const sig = req.headers['x-hub-signature-256'];
+    if (!sig) {
+      jsonErr(res, 401, 'missing signature');
+      return;
+    }
+    if (Number(req.headers['content-length']) > MAX_BODY_SIZE) {
+      jsonErr(res, 413, 'Payload too large');
+      req.destroy();
+      return;
+    }
     // Buffers, not a string: the HMAC must be computed over the exact bytes
     // GitHub signed. `raw += c` decoded each chunk separately, so a push payload
     // over ~64 KiB containing a non-ASCII commit message got a U+FFFD at the
@@ -14345,11 +14900,6 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       // bubble to `uncaughtException` and terminate the process.
       try {
         const rawBody = Buffer.concat(rawChunks);
-        const sig = req.headers['x-hub-signature-256'];
-        if (!sig) {
-          jsonErr(res, 401, 'missing signature');
-          return;
-        }
         const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
         // Length check first — timingSafeEqual throws RangeError on mismatched
         // byte lengths, and the attacker controls the X-Hub-Signature-256
@@ -14366,9 +14916,12 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         // after the signature, so an unsigned request learns nothing.
         const deliveryId = webhookDeliveryId(req);
         if (deliveryId && webhookDeliverySeen(deliveryId)) {
-          log('warn', 'GitHub webhook: repeated delivery, not deployed', { delivery: deliveryId });
-          jsonOk(res, { ok: true, msg: 'duplicate delivery' });
-          return;
+          if (_webhookDeliveriesUnderWay.has(deliveryId) || !webhookDeployFailed(deliveryId)) {
+            log('warn', 'GitHub webhook: repeated delivery, not deployed', { delivery: deliveryId });
+            jsonOk(res, { ok: true, msg: 'duplicate delivery' });
+            return;
+          }
+          log('info', 'GitHub webhook: redelivery of a deploy that failed', { delivery: deliveryId });
         }
         const event = req.headers['x-github-event'];
         if (event === 'ping') {
@@ -14402,7 +14955,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         if (deliveryId) _webhookDeliveriesUnderWay.add(deliveryId);
         jsonOk(res, { ok: true, message: 'Restarting...' });
         setTimeout(() => {
-          const delivered = deploys.deliver({ sha: targetSha, sender, onlyIfNew: true });
+          const delivered = deploys.deliver({ sha: targetSha, sender, onlyIfNew: true, delivery: deliveryId });
           delivered
             .then((result) => {
               // 'stopped' is a deploy that failed before it started: that one
@@ -15349,15 +15902,36 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         } catch (e) {
           log('error', 'Failed to record the restore in the lab history', { error: e.message });
         }
+        // The logins the backup brought back end here; see endSessionsAfterRestore.
+        let anmeldung;
+        try {
+          anmeldung = endSessionsAfterRestore(req, res);
+        } catch (e) {
+          log('error', 'Restore: could not end the logins the backup brought back', { error: e.message });
+          jsonErr(res, 500, 'The backup was restored, but the logins it holds could not be ended; restore it again');
+          return;
+        }
         // Trigger auto-sync of CalDAV after restore
         try {
           autoSyncAllCaldav(readData());
         } catch (ce) {
           log('error', 'CalDAV post-restore sync failed', { error: ce.message });
         }
+        // The feed reads its settings once, when it starts; the restored file
+        // has its own. Re-armed, it posts what Settings now shows, and the shop
+        // hears the restored figures at once.
+        try {
+          startHarvestFeed();
+        } catch (fe) {
+          log('error', 'Harvest feed not re-armed after restore', { error: fe.message });
+        }
         log('info', 'Backup restored successfully', { actor: req.authUser.username });
         broadcastSSE(res);
-        jsonOk(res);
+        jsonOk(res, {
+          ok: true,
+          loggedIn: anmeldung.loggedIn,
+          credentialsFromBackup: ['passwords', 'caldavAppPasswords', 'mcpToken']
+        });
       } catch (err) {
         if (tmpPath)
           try {
@@ -15501,10 +16075,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         if (!isPrivate) {
           uid = writeTaskToCalendar(task, 'meisterpilze');
         }
-        // Personal calendar: if assigned
-        if (task.assignee) {
-          const slug = db.caldavSlug(task.assignee);
-          uid = writeTaskToCalendar(task, slug);
+        // Personal calendars: one for each assignee
+        for (const name of db.taskAssignees(task.assignee)) {
+          uid = writeTaskToCalendar(task, db.caldavSlug(name));
         }
         // Private + unassigned: no calendar to write to, just generate a UID
         if (!uid) {
@@ -15627,74 +16200,16 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
 
   // GET /api/caldav/import — read external events from calendar files
   if (req.method === 'GET' && req.url === '/api/caldav/import') {
-    try {
-      const imported = [];
-      // Determine which calendar directories the caller may see.
-      // Shared category calendars are visible to everyone, the user's own
-      // slug is always visible, and admins see everything.
-      const isAdmin = req.authUser && req.authUser.role === 'admin';
-      const callerSlug = req.authUser ? db.caldavSlug(req.authUser.username) : null;
-      const canSeeDir = (dir) => {
-        if (CALDAV_CATEGORY_CALS[dir]) return true;
-        if (isAdmin) return true;
-        return dir === callerSlug;
-      };
-      if (fs.existsSync(CAL_DIR)) {
-        const dirs = fs
-          .readdirSync(CAL_DIR)
-          .filter((d) => fs.statSync(path.join(CAL_DIR, d)).isDirectory())
-          .filter(canSeeDir);
-        for (const dir of dirs) {
-          const files = fs.readdirSync(path.join(CAL_DIR, dir)).filter((f) => f.endsWith('.ics'));
-          for (const f of files) {
-            try {
-              // Read with the PUT path's parser, and only what a PUT may write.
-              // This route runs every time the calendar opens, over every file
-              // of the shared calendars, so a file it cannot read cheaply is
-              // skipped rather than tried again on each visit.
-              const file = path.join(CAL_DIR, dir, f);
-              const size = fs.statSync(file).size;
-              if (size > CALDAV_MAX_ICS_BYTES) {
-                if (!_icsTooBigLogged.has(file)) {
-                  _icsTooBigLogged.add(file);
-                  log('warn', 'CalDAV import: skipped a file over the size cap', {
-                    calendar: dir,
-                    file: f,
-                    bytes: size
-                  });
-                }
-                continue;
-              }
-              const obj = readCalendarObject(unfoldIcs(fs.readFileSync(file, 'utf8')));
-              if (obj.error || !obj.items.length) continue;
-              // Skip meistertracker-generated events
-              if (icsAppType(obj)) continue;
-              const item = icsMaster(obj);
-              const start = icsDateTime(item, 'DTSTART');
-              if (!start) continue;
-              const end = icsDateTime(item, 'DTEND');
-              imported.push({
-                uid: obj.uid || f,
-                summary: (icsText(item, 'SUMMARY') || '(kein Titel)').replace(/\n/g, ' '),
-                date: start.date,
-                startTime: start.time,
-                endTime: end ? end.time : null,
-                allDay: start.allDay,
-                description: icsText(item, 'DESCRIPTION') || null,
-                calendar: dir
-              });
-            } catch (e) {
-              /* skip broken files */
-            }
-          }
-        }
+    readCaldavImport(req.authUser).then(
+      (imported) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(imported));
+      },
+      () => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
       }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(imported));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify([]));
-    }
+    );
     return;
   }
 
@@ -16129,6 +16644,7 @@ const PORT_LIMITS = {
   // From the first byte of a request until its last body byte (Node's
   // requestTimeout). The largest bodies, an original photo of 40 MB and a
   // backup of 50 MB to restore, still make it at half a megabit per second.
+  // A request without a session has UNAUTH_BODY_MS instead (handleRequest).
   requestMs: 15 * 60 * 1000,
   // How often Node looks for requests past their deadline.
   checkMs: 5 * 1000,
@@ -16369,7 +16885,25 @@ listenServer.listen(PORT, HOST, () => {
   } catch (e) {
     log('error', 'CalDAV startup sync failed', { error: e.message });
   }
+  writeBootMarker();
 });
+
+// Says that this server has started: listening, and past the end of this file,
+// where the uncaughtException handler below is registered. Until then a throw
+// ends the process, and pm2 starts it again and again; a deploy's restart
+// waits for this file to know the difference (scripts/deploy-watch.js). The
+// full commit, so a marker from the version before cannot pass for this one.
+function writeBootMarker() {
+  execFile('git', ['rev-parse', 'HEAD'], { cwd: DIR, timeout: 5000, windowsHide: true }, (err, out) => {
+    const head = String(out || '').trim();
+    const marker = { commit: !err && /^[0-9a-f]{40}$/.test(head) ? head : null, pid: process.pid };
+    marker.at = new Date().toISOString();
+    fs.promises
+      .mkdir(path.dirname(BOOT_MARKER_FILE), { recursive: true })
+      .then(() => writeFileAtomic(BOOT_MARKER_FILE, JSON.stringify(marker)))
+      .catch((e) => log('warn', 'Could not write the boot marker', { error: e.message }));
+  });
+}
 
 // ── GRACEFUL SHUTDOWN ────────────────────────────────────────
 function shutdown(signal) {

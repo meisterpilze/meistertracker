@@ -1035,6 +1035,13 @@ describe('Das Zurueckspielen ueber die Route', () => {
   // ist hier eine Attrappe, die die Datei so durchreicht (das echte prueft
   // backup-crypto.test.js); alles danach ist der Code des Servers.
   const PASSWORT = 'ein Passwort nur fuer den Test';
+  // Die Antwort auf ein gelungenes Zurueckspielen. "chef" steht in keiner der
+  // Sicherungen, ist danach also abgemeldet (test/restore-ends-sessions.test.js).
+  const GELUNGEN = {
+    ok: true,
+    loggedIn: false,
+    credentialsFromBackup: ['passwords', 'caldavAppPasswords', 'mcpToken']
+  };
   function route(ordner) {
     const src = quelle('server.js');
     const von = src.indexOf('// -- Backup Restore (encrypted .db) --');
@@ -1060,9 +1067,12 @@ describe('Das Zurueckspielen ueber die Route', () => {
       const requireAdmin = () => false;
       const closeAllMcpSessions = () => {};
       const autoSyncAllCaldav = () => {};
+      const startHarvestFeed = () => {};
       const readData = () => ({});
       const broadcastSSE = () => {};
-      ${['jsonOk', 'jsonErr', 'swapRestoredDatabase'].map((n) => hebeFunktion(n, src)).join('\n')}
+      const clearCaldavAuthCache = () => {};
+      const setSessionCookie = () => {};
+      ${['jsonOk', 'jsonErr', 'swapRestoredDatabase', 'endSessionsAfterRestore'].map((n) => hebeFunktion(n, src)).join('\n')}
       function handle(req, res) {
         ${src.slice(von, bis)}
         return false;
@@ -1117,7 +1127,7 @@ describe('Das Zurueckspielen ueber die Route', () => {
       const mittag = path.join(ordner, 'mittag.db');
       d().prepare('VACUUM INTO ?').run(mittag);
 
-      assert.deepEqual(await r.zurueckspielen(morgen), { status: 200, json: { ok: true } });
+      assert.deepEqual(await r.zurueckspielen(morgen), { status: 200, json: GELUNGEN });
       const erste = fuerDasGanze(d());
       assert.equal(erste.username, 'chef');
       assert.equal(erste.record.discarded, 3);
@@ -1125,7 +1135,7 @@ describe('Das Zurueckspielen ueber die Route', () => {
 
       db.updateExperiment(d(), a, { outcome: 'nachmittags' }, ADMIN);
       const b = Number(db.insertExperiment(d(), { code: 'RT-2', title: 'Danach' }, ADMIN));
-      assert.deepEqual(await r.zurueckspielen(mittag), { status: 200, json: { ok: true } });
+      assert.deepEqual(await r.zurueckspielen(mittag), { status: 200, json: GELUNGEN });
       const zweite = fuerDasGanze(d());
       assert.equal(zweite.record.counted, 'chain');
       assert.equal(zweite.record.discarded, 4);

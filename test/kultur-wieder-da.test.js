@@ -39,6 +39,7 @@ function baue(cultures) {
     const showUndoBar = (text, cb) => { welt.undoText = text; welt.undo = cb; };
     ${zeile(/^const KULTUR_NOCHMAL_MS = \d+;$/m, 'KULTUR_NOCHMAL_MS')}
     ${zeile(/^let _kulturNochmal = \{ id: null, at: 0 \};$/m, '_kulturNochmal')}
+    ${zeile(/^let _scanImBildGeblieben = false;$/m, '_scanImBildGeblieben')}
     ${hebeFunktion('kulturNochmalGescannt')}
     return kulturNochmalGescannt;`
   )(welt);

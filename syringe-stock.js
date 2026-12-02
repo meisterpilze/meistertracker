@@ -52,7 +52,9 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
   let timer = null;
   let interval = null;
   let inFlight = false;
-  let again = false;
+  // What was asked for while a run was going: the strongest flags of every
+  // request, and the callers waiting to hear how the run that answers them went.
+  let queued = null;
   let lastResend = 0;
 
   /**
@@ -122,23 +124,46 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
     return { pushed, errors };
   }
 
-  /** One run at a time; a request during a run folds into one more run after it. */
-  async function run(opts) {
-    if (inFlight) {
-      again = true;
-      return { busy: true };
-    }
-    inFlight = true;
+  /** runOnce, with an error as the outcome instead of a throw. */
+  async function runCaught(opts) {
     try {
-      let r = await runOnce(opts);
-      while (again) {
-        again = false;
-        r = await runOnce();
-      }
-      return r;
+      return await runOnce(opts);
     } catch (e) {
       log('warn', 'Syringe stock sync errored', { error: e.message });
       return { error: e.message };
+    }
+  }
+
+  /**
+   * One run at a time; a request during a run folds into one more run after it.
+   * Each caller gets the outcome of the run that answers it: the one it started,
+   * or the one after the run it found going.
+   *
+   * ⚠️ **The follow-up run carries the strongest flags anyone asked for.** It
+   * used to run plain, and a request during a run was answered { busy: true } at
+   * once. "Jetzt an Billbee melden" pressed while a run was going — and every
+   * data change starts one five seconds later — read "0 Artikel an Billbee
+   * gemeldet", and a confirmed drop to zero stayed held back.
+   */
+  async function run(opts) {
+    const { force = false, resend = false } = opts || {};
+    if (inFlight) {
+      if (!queued) queued = { force: false, resend: false, waiting: [] };
+      queued.force = queued.force || force;
+      queued.resend = queued.resend || resend;
+      const waiting = queued.waiting;
+      return new Promise((resolve) => waiting.push(resolve));
+    }
+    inFlight = true;
+    try {
+      const r = await runCaught({ force, resend });
+      while (queued) {
+        const next = queued;
+        queued = null;
+        const n = await runCaught({ force: next.force, resend: next.resend });
+        for (const resolve of next.waiting) resolve(n);
+      }
+      return r;
     } finally {
       inFlight = false;
     }
@@ -164,7 +189,7 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
       run(due ? { resend: true } : undefined).then((r) => {
         // Counted as done only when it went through, so a Billbee that was down
         // gets the resend on the next tick instead of six hours later.
-        if (due && r && !r.skipped && !r.busy && !r.error && !r.held && !(r.errors && r.errors.length)) {
+        if (due && r && !r.skipped && !r.error && !r.held && !(r.errors && r.errors.length)) {
           lastResend = Date.now();
         }
       });

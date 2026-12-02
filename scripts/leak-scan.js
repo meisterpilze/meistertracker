@@ -306,6 +306,9 @@ function redact(text, opts) {
           ? full.slice(0, full.length - value.length) + '<redacted>'
           : full
       );
+      // The match ends on the town's first letter, which stays: the street and
+      // the postcode say where somebody is, the town alone does not.
+      out = out.replace(POSTAL_RE, (full, code) => (code === '00000' ? full : '<redacted-address> ' + full.slice(-1)));
       out = out.replace(PHONE_RE, (full) => (looksLikePhone(full) ? '<redacted-phone>' : full));
       return out;
     })

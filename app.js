@@ -2544,6 +2544,7 @@ function _obWhoWhen(m) {
 }
 // The shop an order came from. Billbee orders name it; the direct connections
 // are their own shop. The pill colour follows the shop, the text is its name.
+// 'wix' stays among them: the connection is gone, the orders it brought in are not.
 function _obShop(o) {
   const name = o.shop || _ohChannelLabel(o.channel);
   const n = String(name).toLowerCase();
@@ -2599,7 +2600,7 @@ function _obOrderCard(o, mode) {
     `<span class="ob-when">${esc(_obDay(o.orderDay))}</span>` +
     _obBillbee(o) +
     (o.webUrl
-      ? `<a class="ob-link" href="${esc(o.webUrl)}" target="_blank" rel="noopener">${esc(t('orders.board.openBillbee'))}</a>`
+      ? `<a class="ob-link" href="${esc(o.webUrl)}" target="_blank" rel="noopener noreferrer">${esc(t('orders.board.openBillbee'))}</a>`
       : '') +
     '</div>';
   const notes = [];
@@ -4148,7 +4149,9 @@ function isContamLoc(loc) {
   const z = loc ? ZONE_BY_ID[toZone(loc)] : null;
   return !!(z && z.role === 'contaminated');
 }
-function _statusFromCounts(c, hasScans, batchType) {
+// neu: bags of the batch that never had a place (see _buildStatusByBatch). They
+// stand in no zone, so c does not count them.
+function _statusFromCounts(c, hasScans, batchType, neu = 0) {
   let total = 0;
   for (const k in c) total += c[k];
   const byRole = {};
@@ -4168,6 +4171,11 @@ function _statusFromCounts(c, hasScans, batchType) {
   } else if (byRole.spawn > 0) {
     status = 'SPAWN RUN';
     action = t('status.action.monitorSpawn');
+  } else if (neu > 0) {
+    // Printed, and not on any shelf yet: since #887 and #891 that is every new
+    // batch until someone scans its Fach and then its bags. It is running;
+    // EMPTY would put it in the archive, where nobody looks for fresh grain.
+    status = 'NEW';
   } else if (byRole.contaminated > 0) {
     status = 'CONTAM';
     action = t('status.action.discard');
@@ -4175,7 +4183,7 @@ function _statusFromCounts(c, hasScans, batchType) {
     // Scan events exist for this batch but no remaining bags — DONE
     status = 'DONE';
   }
-  return { c, total, status, action };
+  return { c, total, status, action, neu };
 }
 function _buildStatusByBatch() {
   // For each batch, find the last scan-log event per bag. Pre-bucket by
@@ -4183,7 +4191,13 @@ function _buildStatusByBatch() {
   // by server id (see db.js getScanLog ORDER BY s.id), so a simple
   // forward iteration makes the highest-id entry win for each bag.
   const lastByBatchBag = new Map(); // batchId -> Map<bagKey, event>
+  // Bags that ever had a place: an ADD, MOVE or REMOVE, as in
+  // buildLastPlacementByBag, whatever batch the entry names (a contamination
+  // report filed by bag only books the bag out without one).
+  const gestellt = new Set();
   for (const e of scanLog) {
+    if (e.bag && (e.action === 'ADD' || e.action === 'MOVE' || e.action === 'MOVE_BATCH' || e.action === 'REMOVE'))
+      gestellt.add(String(e.bag).toUpperCase());
     if (!e.batch) continue;
     let m = lastByBatchBag.get(e.batch);
     if (!m) {
@@ -4196,7 +4210,13 @@ function _buildStatusByBatch() {
   // batch -> type, so stageOf() can tell grain from a block without a lookup
   // inside the per-zone loop.
   const typeById = new Map();
-  for (const b of batches) typeById.set(b.batchId, b.batchType);
+  // And how many of its bags never had a place.
+  const neuById = new Map();
+  for (const b of batches) {
+    typeById.set(b.batchId, b.batchType);
+    const neu = (b.bags || []).filter((bag) => !gestellt.has(String(bag).toUpperCase())).length;
+    if (neu) neuById.set(b.batchId, neu);
+  }
   const out = new Map();
   for (const [batchId, m] of lastByBatchBag) {
     const c = {};
@@ -4206,7 +4226,12 @@ function _buildStatusByBatch() {
       const tz = toZone(e.to);
       if (tz && c[tz] !== undefined) c[tz]++;
     }
-    out.set(batchId, _statusFromCounts(c, true, typeById.get(batchId)));
+    out.set(batchId, _statusFromCounts(c, true, typeById.get(batchId), neuById.get(batchId) || 0));
+  }
+  // A batch without a single scan whose bags are printed and wait for a place.
+  for (const [batchId, neu] of neuById) {
+    if (out.has(batchId)) continue;
+    out.set(batchId, _statusFromCounts(_emptyStatus().c, false, typeById.get(batchId), neu));
   }
   return out;
 }
@@ -4214,7 +4239,7 @@ function getStatus(id) {
   if (!_statusByBatch) _statusByBatch = _buildStatusByBatch();
   const cached = _statusByBatch.get(id);
   if (cached) return cached;
-  // No scan events for this batch yet — return EMPTY.
+  // No scan events for this batch and no bag waiting for a place — EMPTY.
   return _emptyStatus();
 }
 const getHarvested = (id) => harvests.filter((h) => h.batch === id).reduce((s, h) => s + (h.grams || 0), 0);
@@ -4307,8 +4332,14 @@ function sorteName(b) {
 // the last scan per bag — so the tiles cannot disagree with the row beneath
 // them. stageOf() is what folds grain jars into 'spawn' regardless of the zone
 // they sit in.
+//
+// Bags that never had a place (a new batch since #887 and #891) sit in no zone,
+// so the batch decides their stage, as stageOf() does anywhere that is not a
+// fruiting or contamination room: grain is spawn, a block is incubating. Before
+// #891 the app booked new blocks into their incubation room on its own, and
+// they counted there from the first day.
 function _stageBagsOf(b) {
-  const { c } = getStatus(b.batchId);
+  const { c, neu } = getStatus(b.batchId);
   const out = { spawn: 0, incubation: 0, fruiting: 0, contaminated: 0 };
   for (const z of zones) {
     const n = c[z.id] || 0;
@@ -4316,6 +4347,7 @@ function _stageBagsOf(b) {
     const st = stageOf(z.role, b.batchType);
     if (out[st] !== undefined) out[st] += n;
   }
+  if (neu) out[stageOf(null, b.batchType)] += neu;
   return out;
 }
 
@@ -5391,6 +5423,16 @@ async function takeKpiSnapshot() {
   }
 }
 
+// One cell of a CSV export, quoted. Text that begins with =, +, -, @, a tab or
+// a carriage return is read as a formula by Excel and LibreOffice, and names in
+// an export are free text: a species called "=HYPERLINK(...)" was evaluated
+// when an admin opened the file. Such text gets an apostrophe in front, which
+// the spreadsheet shows as text. Numbers are left alone, negative ones too.
+function csvCell(c) {
+  let s = c == null ? '' : String(c);
+  if (typeof c !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return '"' + s.replace(/"/g, '""') + '"';
+}
 function exportOverviewCSV() {
   const nowDate = new Date();
   const now = Date.now();
@@ -5514,9 +5556,7 @@ function exportOverviewCSV() {
     }
   }
 
-  const csv =
-    '\uFEFF' +
-    rows.map((r) => r.map((c) => '"' + String(c == null ? '' : c).replace(/"/g, '""') + '"').join(';')).join('\r\n');
+  const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
   const a = document.createElement('a');
   a.href = URL.createObjectURL(blob);
@@ -11256,18 +11296,23 @@ function chargeOrtName(loc) {
   return raum + ' · ' + rackLabel(String(loc).split(':')[0]);
 }
 // Wo die Beutel einer Charge stehen, die noch im Bestand sind: je Platz eine
-// Zahl, die meisten zuerst. Kontaminationszonen zählen nicht.
+// Zahl, die meisten zuerst. Kontaminationszonen zählen nicht. Beutel, die noch
+// nie einen Platz hatten (eine neue Charge seit #887 und #891), stehen als
+// eigene Zeile da; der Server zählt sie mit (db.batchStockBags).
 function chargeOrte(batchId) {
+  const platz = placementByBag();
   const je = new Map();
-  for (const e of placementByBag().values()) {
+  for (const e of platz.values()) {
     if (e.batch !== batchId || e.action === 'REMOVE' || !e.to) continue;
     const zone = ZONE_BY_ID[toZone(e.to)];
     if (zone && zone.role === 'contaminated') continue;
     je.set(e.to, (je.get(e.to) || 0) + 1);
   }
-  return [...je]
-    .map(([loc, n]) => ({ loc, n, name: chargeOrtName(loc) }))
-    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  const orte = [...je].map(([loc, n]) => ({ loc, n, name: chargeOrtName(loc) }));
+  const ch = batchById(batchId);
+  const ohne = ((ch && ch.bags) || []).filter((bag) => !platz.has(String(bag).toUpperCase())).length;
+  if (ohne) orte.push({ loc: null, n: ohne, name: t('bagInfo.notPlaced') });
+  return orte.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
 }
 function renderChargePruefen() {
   const card = document.getElementById('wk-charge');
@@ -14756,7 +14801,8 @@ function updateSortIndicators(table, activeState) {
 // Archived = terminal/wrapped-up states. CONTAM lands here once bags are moved
 // to the contam zone (worker has acted; resolution is tracked in Contamination
 // reports). DONE/EMPTY = no active bags left. Pipeline KPIs still count these
-// — only the Batches list view filters them out by default.
+// — only the Batches list view filters them out by default. NEW (printed, no
+// bag placed yet) is not archived: the batch has only just started.
 const ARCHIVED_STATUSES = ['DONE', 'EMPTY', 'CONTAM'];
 const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 
@@ -15118,10 +15164,14 @@ function kbZeige(id) {
 // die fälligste zuerst. Neben dem Namen steht, wenn einer Sorte der Nachschub
 // fehlt (sorteRollup, dieselbe Rechnung wie die Tagesliste). Im Archiv:
 // fertig, kontaminiert, ohne Beutel, die jüngste zuerst.
+//
+// Neue Blöcke, die noch in keinem Fach stehen, zuletzt: vorgewählt wird der
+// erste Eintrag, und Umziehen kann nichts bewegen, das noch keinen Platz hat.
 const CH_PHASEN = [
   ['INCUBATING', 'stage.incubation'],
   ['FRUITING', 'stage.fruiting'],
-  ['SPAWN RUN', 'stage.spawn']
+  ['SPAWN RUN', 'stage.spawn'],
+  ['NEW', 'stage.new']
 ];
 const CH_ARCHIV = [
   ['DONE', 'sl.st.done'],
@@ -15535,6 +15585,9 @@ function _batchIstRhTag(b) {
 }
 let addBagsBatchId = null;
 let _lastNewBags = [];
+// Das Speichern der zuletzt ergänzten Beutel: wird true, wenn der Server sie
+// hat. printNewBags() wartet darauf (siehe dort).
+let _abSaved = null;
 // Wohin die neuen Beutel kommen, wenn das Fenster aus einem gescannten Beutel
 // heraus geöffnet wurde: dorthin, wo der steht. Ein Block, der zu einer Charge
 // dazukommt, steht ja neben den anderen. Dann wird auch gleich gedruckt. Ohne
@@ -15593,7 +15646,14 @@ function confirmAddBags() {
   const prevQty = b.qty;
   // Festhalten: das Fenster kann inzwischen für eine andere Charge offen sein.
   const zone = _abZone;
-  const lastNum = parseInt(b.bags[b.bags.length - 1].split('-').pop()) || b.bags.length;
+  // Die höchste Nummer, nicht die des letzten Beutels in der Liste: die ist nach
+  // Text sortiert, und ab hundert Beuteln steht "-99" hinten. Daraus wurde
+  // "-100", den es schon gibt, und das bei jedem Versuch wieder.
+  const lastNum =
+    b.bags.reduce((mx, id) => {
+      const n = parseInt(String(id).split('-').pop(), 10);
+      return Number.isFinite(n) && n > mx ? n : mx;
+    }, 0) || b.bags.length;
   const newBags = Array.from({ length: qty }, (_, i) => b.batchId + '-' + String(lastNum + 1 + i).padStart(2, '0'));
   b.bags = [...b.bags, ...newBags];
   b.qty = b.bags.length;
@@ -15604,20 +15664,32 @@ function confirmAddBags() {
     if (!b.bagWeights) b.bagWeights = {};
     for (const id of newBags) b.bagWeights[id] = bagKg;
   }
-  apiPatch('/api/batches/' + encodeURIComponent(b.batchId) + '/bags', {
+  _abSaved = apiPatch('/api/batches/' + encodeURIComponent(b.batchId) + '/bags', {
     add: newBags,
     newQty: b.qty,
     ...(bagKg > 0 ? { bagKg } : {})
   })
     .then((r) => {
-      if (r && r.error) {
+      // Ein anderes Telefon hat diese Beutel gerade angelegt: 409 id_taken, oder
+      // replay, wenn es genau dieselben waren (dieses Telefon schickt nie
+      // zweimal). Vorher ließ der Server sie still fallen, antwortete "ok" mit
+      // den Barcodes der fremden Beutel, und hier wurden sie noch einmal
+      // gedruckt. Zurücknehmen, sagen, und den Stand neu holen.
+      const vergeben = !!r && (r.error === 'id_taken' || r.replay === true);
+      if (r && (r.error || vergeben)) {
         b.bags = prevBags;
         b.qty = prevQty;
         if (b.bagWeights) for (const id of newBags) delete b.bagWeights[id];
-        setFb('err', t('common.error') + ': ' + r.error);
+        setFb(
+          'err',
+          vergeben
+            ? t('addBags.idsTaken', { ids: (r.taken || newBags).join(', ') })
+            : t('common.error') + ': ' + r.error
+        );
+        if (vergeben) syncNow();
         document.getElementById('ab-phase-input').style.display = '';
         document.getElementById('ab-phase-result').style.display = 'none';
-        return;
+        return false;
       }
       if (r && r.bagBarcodes) {
         for (const [id, bc] of Object.entries(r.bagBarcodes)) {
@@ -15635,6 +15707,7 @@ function confirmAddBags() {
         });
         if (addBagsBatchId === b.batchId && _lastNewBags === newBags) printNewBags();
       }
+      return true;
     })
     .finally(() => {
       if (confirmBtn) confirmBtn.disabled = false;
@@ -15661,6 +15734,12 @@ function confirmAddBags() {
   renderBatches();
 }
 async function printNewBags() {
+  // Erst speichern lassen, dann drucken, wie printCultureLabelsInline(). Die
+  // Quittung mit dem Drucken-Knopf steht schon da, bevor der Server antwortet;
+  // ein schneller Daumen holte dann über ensureBagBarcodes() die Barcodes der
+  // Beutel, die ein anderes Telefon unter denselben Kennungen angelegt hatte,
+  // und druckte sie ein zweites Mal. Nicht gespeichert heißt kein Etikett.
+  if (_abSaved && !(await _abSaved.catch(() => false))) return;
   const b = batches.find((x) => x.batchId === addBagsBatchId);
   if (!b || !_lastNewBags.length) return;
   await ensureBagBarcodes(_lastNewBags);
@@ -16337,30 +16416,6 @@ async function loadChannelsSettings() {
   try {
     const r = await authFetch('/api/channels');
     const d = await r.json();
-    const wix = (d.channels || []).find((c) => c.channel === 'wix') || {};
-    const en = document.getElementById('wix-enabled');
-    if (en) en.checked = !!wix.enabled;
-    const sid = document.getElementById('wix-siteid');
-    if (sid) sid.value = wix.siteId || '';
-    const aid = document.getElementById('wix-accountid');
-    if (aid) aid.value = wix.clientId || '';
-    const ak = document.getElementById('wix-apikey');
-    if (ak) {
-      ak.value = '';
-      ak.placeholder = wix.hasApiKey ? t('channels.keySet') : 'API-Key';
-    }
-    const st = document.getElementById('wix-status');
-    // Also shown when it has never synced but Billbee is standing in for it:
-    // "why is nothing arriving from Wix" is asked at this line, and a blank one
-    // answers nothing.
-    if (st && (wix.lastSync || wix.supersededBy)) {
-      st.style.display = 'block';
-      st.textContent = wix.supersededBy
-        ? t('channels.supersededByBillbee')
-        : wix.lastError
-          ? '⚠ ' + wix.lastError
-          : '✓ ' + t('channels.lastSync', { time: fmtDt(wix.lastSync) });
-    }
     // eBay + Etsy (OAuth): client_id / secret / RuName + connection status.
     const fillOauth = (prefix, ch) => {
       const en = document.getElementById(prefix + '-enabled');
@@ -16562,14 +16617,7 @@ async function pushSyringeStockNow() {
 }
 async function saveChannel(channel) {
   let body;
-  if (channel === 'wix') {
-    body = {
-      enabled: document.getElementById('wix-enabled').checked,
-      apiKey: (document.getElementById('wix-apikey').value || '').trim(),
-      siteId: (document.getElementById('wix-siteid').value || '').trim(),
-      clientId: (document.getElementById('wix-accountid').value || '').trim()
-    };
-  } else if (channel === 'ebay') {
+  if (channel === 'ebay') {
     body = {
       enabled: document.getElementById('ebay-enabled').checked,
       clientId: (document.getElementById('ebay-clientid').value || '').trim(), // App-ID
@@ -20417,7 +20465,7 @@ function renderInvStock() {
         if (!sups.length) return '';
         return `<div class="fs-xs" style="margin-top:8px;padding-top:6px;border-top:1px solid rgba(0,0,0,.06);color:var(--c-text-sec)">
           <span style="font-weight:600;color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'}">${low ? t('inv.reorderFrom') : t('inv.suppliers')}:</span>
-          ${sups.map((s) => (safeHref(s.url) ? `<a href="${safeHref(s.url)}" target="_blank" rel="noopener" style="color:var(--c-blue);margin-left:4px">${esc(s.name)}</a>` : `<span style="margin-left:4px">${esc(s.name)}</span>`)).join(',')}
+          ${sups.map((s) => (safeHref(s.url) ? `<a href="${safeHref(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--c-blue);margin-left:4px">${esc(s.name)}</a>` : `<span style="margin-left:4px">${esc(s.name)}</span>`)).join(',')}
         </div>`;
       })()}
     </div>`;
@@ -20793,7 +20841,7 @@ function renderSuppliers() {
           .map(
             (s) => `<tr>
           <td style="font-weight:500">${esc(s.name)}</td>
-          <td>${safeHref(s.url) ? `<a class="fs-meta" href="${safeHref(s.url)}" target="_blank" rel="noopener" style="color:var(--c-blue)">${esc(s.url)}</a>` : esc(s.url) || '-'}</td>
+          <td>${safeHref(s.url) ? `<a class="fs-meta" href="${safeHref(s.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--c-blue)">${esc(s.url)}</a>` : esc(s.url) || '-'}</td>
           <td class="fs-meta">${s.phone ? esc(s.phone) : '-'}</td>
           <td class="fs-meta" style="color:var(--c-text-sec)">${s.notes ? esc(s.notes) : '-'}</td>
           <td style="white-space:nowrap">
@@ -21653,9 +21701,19 @@ function restoreBackup() {
           setStatus(st, e.error || 'Restore failed', false);
           return;
         }
-        setStatus(st, 'Restored successfully. Reloading…', true);
+        const d = await r.json().catch(() => ({}));
+        setStatus(st, t('settings.restoreDone'), true);
         document.getElementById('backup-restore-pw').value = '';
-        setTimeout(() => window.location.reload(), 1500);
+        // The restore ended every login, and what the backup holds as a
+        // secret is back as it was: said once, before the page reloads.
+        const reload = () => window.location.reload();
+        confirm2(
+          t('settings.restoreDone'),
+          d.loggedIn ? t('settings.restoreCredentials') : t('settings.restoreLoggedOut'),
+          t('settings.restoreReload'),
+          reload,
+          reload
+        );
       } catch (err) {
         setStatus(st, 'Restore failed', false);
       }
@@ -27835,9 +27893,9 @@ function fillParentSelect(types) {
 }
 // Highest numeric suffix currently in use for a culture-id prefix. Generating
 // the next id from this (not from the count) means deleting an earlier culture
-// and creating a new one can't reuse an id — the server's
-// INSERT … ON CONFLICT(id) DO UPDATE would otherwise silently overwrite the
-// surviving culture's data.
+// and creating a new one can't reuse an id — the server refuses an id that is
+// taken (409 id_taken), and used to silently overwrite the surviving culture's
+// data with it.
 function maxCultureSuffix(prefix) {
   return cultures.reduce((mx, c) => {
     if (!c.id || !c.id.startsWith(prefix)) return mx;
@@ -27983,22 +28041,36 @@ function kulturenAnlegen(spec) {
   }));
   cultures.push(...newC);
   const saved = apiPost('/api/cultures', { cultures: newC }).then((r) => {
+    // Die Nummer hat inzwischen ein anderes Telefon vergeben: der Server sagt
+    // 409 id_taken, oder replay, wenn dort genau dasselbe schon angelegt ist.
+    // Dieses Telefon schickt eine Anlage nie zweimal, also ist auch ein replay
+    // nicht seine Kultur. Vorher schrieb der Server die zweite über die erste,
+    // und beide Telefone druckten denselben Barcode. Wie ein Fehler, und dazu
+    // den Stand neu holen: die nächste Anlage zählt dann hinter den vergebenen
+    // Nummern weiter.
+    const vergeben = !!r && (r.error === 'id_taken' || r.replay === true);
     // Abgewiesen: vorher blieb die Kultur hier stehen, bis die App neu lud, und
     // das Etikett druckte trotzdem — ein Glas mit einem Etikett, das danach
     // "nicht im System" hieß. Jetzt geht sie gleich wieder raus, und es steht da.
-    if (r && r.error) {
+    if (r && (r.error || vergeben)) {
       const ids = new Set(newC.map((c) => c.id));
       cultures = cultures.filter((c) => !ids.has(c.id));
       renderLabLog();
+      if (vergeben) syncNow();
       // spec.leise: einer von mehreren Posten in einem Fenster (Beimpfen,
       // Mehrere). Dann sagt meldeSpeicherFehler(), was fehlt, und das Fenster
       // bleibt für die anderen offen. Am 23.11.2026 schloss ein Fehler bei den
       // Petrischalen es und nahm die gespeicherten Beutel und Spritzen mit.
       if (!spec.leise) {
         cprClose();
-        toast(t('lab.saveFailed', { msg: r.error }), 'err');
+        toast(
+          vergeben
+            ? t('lab.idTaken', { ids: (r.taken || [...ids]).join(', ') })
+            : t('lab.saveFailed', { msg: r.error }),
+          'err'
+        );
       }
-      throw new Error(r.error);
+      throw new Error(vergeben ? t('lab.idTakenWhy') : r.error);
     }
     if (r && r.cultureBarcodes) {
       for (const [id, bc] of Object.entries(r.cultureBarcodes)) {
@@ -33361,10 +33433,18 @@ function cultureBackHint(c) {
 // angesetzt, und das Fenster der Kultur kann es noch immer.
 const KULTUR_NOCHMAL_MS = 60000;
 let _kulturNochmal = { id: null, at: 0 };
+// true, solange processScan ein Lesen der Kamera verarbeitet, bei dem das
+// Etikett seit seinem letzten Lesen im Bild lag (_camImBildGeblieben). Die
+// Kamera nimmt dasselbe Etikett nach SCAN_DEDUP_MS von selbst wieder an: wer
+// die Schale beim Lesen der Meldung vor der Kamera ließ, hatte sie nach drei
+// Sekunden wieder im Bestand und als Herkunft eingetragen. So ein Lesen ist
+// kein zweiter Scan. Aus dem Bild und wieder davor, oder der Handscanner, schon.
+let _scanImBildGeblieben = false;
 function kulturNochmalGescannt(c) {
   if (c.status === 'contam') return false;
   const jetzt = Date.now();
   const nochmal = _kulturNochmal.id === c.id && jetzt - _kulturNochmal.at < KULTUR_NOCHMAL_MS;
+  if (nochmal && _scanImBildGeblieben) return false;
   _kulturNochmal = nochmal ? { id: null, at: 0 } : { id: c.id, at: jetzt };
   if (!nochmal) return false;
   const vorher = c.status;
@@ -33965,11 +34045,66 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ─── USER MANAGEMENT ─────────────────────────────────────────
+// Abmelden, also without a connection.
+//
+// The session cookie is HttpOnly: only the server can end the session. Offline
+// the logout POST never reached it (the service worker answers 503), and the
+// page went to the login page all the same, which found the session still valid
+// and forwarded straight back into the app. On a shared tablet the next person
+// then worked under the previous one's name.
+//
+// So the login page comes only after the server has said yes. Until then the
+// logout is owed: a flag in localStorage that this page and login.js both read.
+// It is sent again when the network comes back, every few seconds while the
+// page is open (navigator.onLine stays true when only the server is out of
+// reach), and first thing when the app or the login page opens.
+const LOGOUT_PENDING_KEY = 'mt-logout-pending';
+const LOGOUT_RETRY_MS = 10000;
+let _logoutRetryTimer = null;
+function logoutPending() {
+  try {
+    return localStorage.getItem(LOGOUT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+// True once the server has ended the session; nothing is owed after that.
+async function sendLogout() {
+  try {
+    const r = await fetch('/api/auth/logout', { method: 'POST' });
+    if (!r.ok) return false;
+  } catch {
+    return false;
+  }
+  try {
+    localStorage.removeItem(LOGOUT_PENDING_KEY);
+  } catch {
+    /* nothing could be stored, so nothing is left behind */
+  }
+  return true;
+}
+// Sends the owed logout. `tell`: say so when it cannot, which a tap and the
+// start of the app do and the quiet retries do not.
+async function finishLogout(tell) {
+  if (await sendLogout()) {
+    clearInterval(_logoutRetryTimer);
+    window.location.href = '/login.html';
+    return true;
+  }
+  if (tell) loadLang(currentLang).catch(() => {}).then(() => toast(t('users.logoutOffline'), 'err'));
+  if (!_logoutRetryTimer) {
+    _logoutRetryTimer = setInterval(() => finishLogout(false), LOGOUT_RETRY_MS);
+    window.addEventListener('online', () => finishLogout(false));
+  }
+  return false;
+}
 async function doLogout() {
   try {
-    await authFetch('/api/auth/logout', { method: 'POST' });
-  } catch {}
-  window.location.href = '/login.html';
+    localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+  } catch {
+    /* no storage: the retries of this page still send it */
+  }
+  await finishLogout(true);
 }
 
 async function loadUsersTab() {
@@ -37852,6 +37987,9 @@ for (const ev of ['click', 'keyup', 'change']) {
 
 initEventListeners();
 sbSyncInert();
+// A logout that could not reach the server is sent before anything else
+// (doLogout); the loads below then end on the login page.
+if (logoutPending()) finishLogout(true);
 loadCurrentUser();
 loadAppUsers();
 loadData();
@@ -38039,6 +38177,38 @@ const SCAN_PAUSE_MS = 800;
 const ZC_SCAN_PAUSE_MS = 250;
 let _camLastDecoded = '';
 let _camLastDecodedAt = 0;
+// Ob ein Etikett seit seinem letzten angenommenen Lesen aus dem Bild war. Der
+// Doppel-Filter oben lässt dasselbe Etikett nach SCAN_DEDUP_MS wieder durch,
+// auch wenn es die ganze Zeit vor der Kamera lag; wo ein zweiter Scan "ja"
+// heißt (kulturNochmalGescannt), darf so ein Lesen nicht mitzählen.
+//
+// Gezählt wird in Bildern, nicht in Sekunden: nach jedem Scan liest die Kamera
+// eine Weile gar nicht (SCAN_PAUSE_MS, länger, wenn das Video hängt), und in
+// der Zeit war das Etikett nicht weg. Aus dem Bild heißt: CAM_WEG_BILDER Bilder
+// hintereinander ohne dieses Etikett, ein bis zwei Sekunden. Je Etikett, damit
+// ein zweites daneben im Bild es nicht wegnimmt; je Kamera, damit zu und
+// wieder auf als neu gilt.
+const CAM_WEG_BILDER = 20;
+let _camSicht = { scanner: null, bild: 0, codes: new Map() };
+// Ein Bild ist gelesen worden: code ist, was darauf erkannt wurde, sonst null.
+function _camGesehen(scanner, code) {
+  if (_camSicht.scanner !== scanner) _camSicht = { scanner, bild: 0, codes: new Map() };
+  const s = _camSicht;
+  s.bild++;
+  if (code == null) return;
+  const c = s.codes.get(code);
+  if (!c || s.bild - c.bild > CAM_WEG_BILDER) s.codes.set(code, { bild: s.bild, auftritt: s.bild, gelesen: 0 });
+  else c.bild = s.bild;
+}
+// Beim Annehmen eines Lesens: true, wenn dieses Etikett seit dem letzten
+// angenommenen Lesen ununterbrochen im Bild lag.
+function _camImBildGeblieben(code) {
+  const c = _camSicht.codes.get(code);
+  if (!c) return false;
+  const blieb = c.gelesen === c.auftritt;
+  c.gelesen = c.auftritt;
+  return blieb;
+}
 // Persisted between sessions so workers who flipped to the front camera once
 // (e.g. to scan a label they were holding up to themselves) don't have to flip
 // every time. Falls back to 'environment' (rear) for first-time / desktop use.
@@ -38288,6 +38458,9 @@ function openCamScan() {
       },
       function (decoded) {
         if (scanner !== _camScanner) return;
+        // Vor allem Verwerfen: auch ein Lesen, das nicht angenommen wird, heißt,
+        // das Etikett ist noch im Bild (_camImBildGeblieben).
+        _camGesehen(scanner, decoded);
         // Solange die Zielliste über dem Bild liegt, wird nichts gelesen: ein
         // Beutel, der dabei noch im Bild ist, würde sonst gebucht, bevor das
         // Ziel feststeht — oder sein Beutel-Fenster öffnete sich über der Liste.
@@ -38315,14 +38488,22 @@ function openCamScan() {
         // trotzdem weiter, statt stehen zu bleiben. Ob sie noch offen ist, prüft
         // _camWeiter.
         setTimeout(() => _camWeiter(scanner, 0), pauseMs);
+        // Lag das Etikett seit dem letzten Lesen im Bild, ist das kein neuer
+        // Scan — nur für diesen einen Durchlauf (kulturNochmalGescannt).
+        _scanImBildGeblieben = _camImBildGeblieben(decoded);
         try {
           processScan(decoded);
         } catch (e) {
           console.error('Scan failed:', decoded, e);
           setFb('err', t('cam.scanFailed'));
+        } finally {
+          _scanImBildGeblieben = false;
         }
       },
-      function () {}
+      // Ein Bild ohne Etikett: zählt für _camGesehen, wie lange eins weg ist.
+      function () {
+        if (scanner === _camScanner) _camGesehen(scanner, null);
+      }
     )
     .then(function () {
       // If the modal was closed (or re-opened) while start() was still pending,
@@ -39527,9 +39708,6 @@ function initEventListeners() {
   $('billbee-sync-btn').addEventListener('click', () => syncChannel('billbee'));
   $('syr-enabled').addEventListener('change', (e) => setSyringeSyncEnabled(e.target.checked));
   $('syr-push-btn').addEventListener('click', pushSyringeStockNow);
-  $('wix-save-btn').addEventListener('click', () => saveChannel('wix'));
-  $('wix-test-btn').addEventListener('click', () => testChannel('wix'));
-  $('wix-sync-btn').addEventListener('click', () => syncChannel('wix'));
   $('ebay-save-btn').addEventListener('click', () => saveChannel('ebay'));
   $('ebay-connect-btn').addEventListener('click', () => connectChannel('ebay'));
   $('ebay-test-btn').addEventListener('click', () => testChannel('ebay'));

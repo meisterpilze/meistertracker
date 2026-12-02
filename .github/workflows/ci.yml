@@ -299,3 +299,10 @@ jobs:
 
       - name: Deploy chain and preflight under cmd.exe
         run: node --test test/deploy-chain.test.js test/preflight.test.js
+
+      # The restart watcher's hand-over, START.bat's blocks run by cmd.exe
+      # (the pm2 check after the start, the rollback after a failed install,
+      # the deploy lock, the snapshot), and the lock's process ids on Windows,
+      # are skipped or untried everywhere else as well.
+      - name: Restart watcher and START.bat under cmd.exe
+        run: node --test test/deploy-watch.test.js test/pm2-state.test.js test/start-bat-preflight.test.js test/deploy-lock.test.js

@@ -72,7 +72,7 @@ describe('the sales-channel poll', () => {
   it('fetches every channel that is switched on and connected', async () => {
     const seen = [];
     const poll = sandbox(
-      [on('billbee'), { channel: 'wix', enabled: false, connected: true }, on('etsy')],
+      [on('billbee'), { channel: 'ebay', enabled: false, connected: true }, on('etsy')],
       async (c) => {
         seen.push(c);
         return { imported: 1, error: null };
@@ -139,7 +139,7 @@ describe('the sales-channel poll', () => {
   it('leaves the channels Billbee stands in for alone', async () => {
     const seen = [];
     const poll = sandbox(
-      [on('billbee'), { ...on('wix'), supersededBy: 'billbee' }, { ...on('etsy'), supersededBy: 'billbee' }],
+      [on('billbee'), { ...on('ebay'), supersededBy: 'billbee' }, { ...on('etsy'), supersededBy: 'billbee' }],
       async (c) => {
         seen.push(c);
         return { imported: 1, error: null };
@@ -196,8 +196,8 @@ describe('a superseded channel does not sync', () => {
   const on = (channel, extra) => ({ channel, enabled: true, connected: true, supersededBy: null, ...extra });
 
   it('refuses before it reaches the provider', async () => {
-    const { sync, calls } = syncSandbox([on('billbee'), on('wix', { supersededBy: 'billbee' })]);
-    const r = await sync('wix');
+    const { sync, calls } = syncSandbox([on('billbee'), on('ebay', { supersededBy: 'billbee' })]);
+    const r = await sync('ebay');
     assert.equal(calls.token, 0, 'no credential is even fetched, let alone a request sent');
     assert.equal(r.imported, 0);
     assert.equal(r.supersededBy, 'billbee');
@@ -223,15 +223,15 @@ describe('a superseded channel does not sync', () => {
   });
 
   it('lets an unsuperseded channel through to the provider', async () => {
-    const { sync, calls } = syncSandbox([on('billbee'), on('wix')]);
-    const r = await sync('wix');
+    const { sync, calls } = syncSandbox([on('billbee'), on('ebay')]);
+    const r = await sync('ebay');
     assert.equal(calls.token, 1, 'the guard must not stop a channel Billbee is not carrying');
     assert.equal(r.supersededBy, undefined);
     assert.match(r.error, /reached the provider/);
   });
 
   it('never stands the hub itself down', async () => {
-    const { sync, calls } = syncSandbox([on('billbee'), on('wix', { supersededBy: 'billbee' })]);
+    const { sync, calls } = syncSandbox([on('billbee'), on('ebay', { supersededBy: 'billbee' })]);
     await sync('billbee');
     assert.equal(calls.token, 1);
   });

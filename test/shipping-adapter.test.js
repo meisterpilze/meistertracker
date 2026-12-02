@@ -68,8 +68,8 @@ describe('sendcloud adapter', () => {
     try {
       const order = {
         id: 7,
-        channel: 'wix',
-        channelOrderId: 'W-7',
+        channel: 'etsy',
+        channelOrderId: 'E-7',
         customerName: 'Max',
         customerEmail: 'm@example.de',
         shipName: 'Max M',
@@ -86,7 +86,7 @@ describe('sendcloud adapter', () => {
       assert.equal(sent.body.parcel.postal_code, '00000');
       assert.equal(sent.body.parcel.country, 'DE', 'country upper-cased');
       assert.equal(sent.body.parcel.weight, '1.500', 'grams -> kg string');
-      assert.equal(sent.body.parcel.order_number, 'wix-W-7');
+      assert.equal(sent.body.parcel.order_number, 'etsy-E-7');
       assert.equal(r.trackingNumber, 'TRK9');
       assert.equal(r.labelUrl, 'http://l/a6', 'prefers label-printer (A6/100x150) url');
       assert.equal(r.labelFormat, 'pdf_a6');
@@ -104,7 +104,7 @@ describe('sendcloud adapter', () => {
       return jsonRes(200, { parcel: { id: 556, label: {} } });
     });
     try {
-      const order = { id: 8, channel: 'wix', channelOrderId: 'W-8', ...ADDR, shipCountry: 'de' };
+      const order = { id: 8, channel: 'etsy', channelOrderId: 'E-8', ...ADDR, shipCountry: 'de' };
       const r = await ship.sendcloud.buyLabel(cfg, { order, methodId: 8, weightG: 1000, requestLabel: false });
       assert.equal(sent.parcel.request_label, false, 'test mode must NOT request a billable label');
       assert.equal(r.status, 'announced');
@@ -186,8 +186,8 @@ describe('sendcloud adapter', () => {
 describe('address guard before a billable label', () => {
   const complete = {
     id: 1,
-    channel: 'wix',
-    channelOrderId: 'W-1',
+    channel: 'etsy',
+    channelOrderId: 'E-1',
     shipName: 'Max Mustermann',
     shipStreet: 'Musterallee',
     shipHouse: '18',

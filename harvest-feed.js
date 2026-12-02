@@ -1154,9 +1154,13 @@ function receive(database, dbApi, log, r) {
  * The timer calls this and so do the tests, so the confirmation ordering that
  * receive() describes is exercised by the same code path that runs in
  * production rather than by a reimplementation of it.
+ *
+ * `getDb` in place of `database` asks for the handle again once the reply is
+ * in: a restore during the push has closed the one the payload was built from.
  */
-async function deliver({ database, cfg, dbApi, log, deps }) {
-  const r = await sendOnce(database, cfg, deps);
+async function deliver({ database, getDb, cfg, dbApi, log, deps }) {
+  const currentDb = typeof getDb === 'function' ? getDb : () => database;
+  const r = await sendOnce(currentDb(), cfg, deps);
   if (r.ok)
     log('info', 'Harvest feed sent', {
       harvested: r.payload.harvested.length,
@@ -1164,8 +1168,8 @@ async function deliver({ database, cfg, dbApi, log, deps }) {
       attempts: r.attempts
     });
   else log('warn', 'Harvest feed failed', { error: r.error, attempts: r.attempts });
-  note(database, dbApi, r.ok, r.error);
-  receive(database, dbApi, log, r);
+  note(currentDb(), dbApi, r.ok, r.error);
+  receive(currentDb(), dbApi, log, r);
   return r;
 }
 
@@ -1176,12 +1180,19 @@ async function deliver({ database, cfg, dbApi, log, deps }) {
  * `skip` exists for the same reason the DuckDNS updater has one: a worktree or
  * staging copy usually inherits the production .env, and two servers posting
  * contradictory snapshots to one receiver is worse than one posting none.
+ *
+ * Pass `getDb`, not `database`, from a process that can swap its database. A
+ * restore closes the open handle and opens the restored file under a new one
+ * (swapRestoredDatabase in server.js); a timer holding the handle it was
+ * started with failed every push from then on, wrote its failure note to the
+ * same closed handle, and the shop heard nothing until the next restart.
  */
-function start({ database, env, log, skip, dbApi, deps }) {
+function start({ database, getDb, env, log, skip, dbApi, deps }) {
   stop();
+  const currentDb = typeof getDb === 'function' ? getDb : () => database;
   let cfg;
   try {
-    cfg = resolveConfig({ database, env, dbApi });
+    cfg = resolveConfig({ database: currentDb(), env, dbApi });
   } catch (e) {
     log('error', 'Harvest feed misconfigured — not started', { error: e.message });
     return false;
@@ -1199,12 +1210,12 @@ function start({ database, env, log, skip, dbApi, deps }) {
     }
     inFlight = true;
     try {
-      await deliver({ database, cfg, dbApi, log, deps });
+      await deliver({ getDb: currentDb, cfg, dbApi, log, deps });
     } catch (e) {
       // buildPayload can throw if the schema is mid-migration. Log, keep the
       // timer.
       log('error', 'Harvest feed error', { error: e.message });
-      note(database, dbApi, false, e.message);
+      note(currentDb(), dbApi, false, e.message);
     } finally {
       inFlight = false;
     }
@@ -1212,8 +1223,9 @@ function start({ database, env, log, skip, dbApi, deps }) {
 
   timer = setInterval(tick, cfg.intervalMs);
   if (timer.unref) timer.unref();
-  // The URL is logged, the secret never is.
-  log('info', 'Harvest feed started', { url: cfg.url, everyMin: cfg.intervalMs / 60000 });
+  // Where it sends to is logged, as scheme, host and port: a path or a query
+  // can carry a token of the receiver's, and the secret never is.
+  log('info', 'Harvest feed started', { url: new URL(cfg.url).origin, everyMin: cfg.intervalMs / 60000 });
   tick();
   return true;
 }

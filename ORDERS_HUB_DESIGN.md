@@ -3,7 +3,7 @@
 > **Status:** Design draft · **Date:** 2026-06-08
 > **Scope decision:** design only — no code yet. eBay is planned from the developer account up (§6.3).
 
-A central place where orders from **Wix, Etsy, and eBay** land in one inbox, resolve to your
+A central place where orders from **Etsy and eBay** land in one inbox, resolve to your
 own products, and roll up into the one question that matters in the lab:
 
 > **"Given everything that's unfulfilled, what do I actually need to grow / make, and by when?"**
@@ -13,7 +13,7 @@ own products, and roll up into the one question that matters in the lab:
 ## 1. Goals / Non-goals
 
 **Goals**
-- One `orders` inbox, deduplicated, across all three channels.
+- One `orders` inbox, deduplicated, across all channels.
 - A product catalog that maps each platform's listing/SKU → one internal product.
 - A **production-demand engine**: open orders → "make 10 shiitake blocks + 20 grain bags;
   net of what's already incubating, start 5 this week by Tuesday."
@@ -66,17 +66,17 @@ One row per channel. Mirrors `duckdns_config` (single-row, `enabled` flag, secre
 
 ```sql
 CREATE TABLE IF NOT EXISTS sales_channel_config (
-  channel        TEXT PRIMARY KEY,            -- 'wix' | 'etsy' | 'ebay'
+  channel        TEXT PRIMARY KEY,            -- 'etsy' | 'ebay' | 'billbee'
   enabled        INTEGER DEFAULT 0,
   -- generic credential bag; not every field used by every channel
-  api_key        TEXT DEFAULT '',             -- Wix API key
-  site_id        TEXT DEFAULT '',             -- Wix site id / Etsy shop id / eBay marketplace
+  api_key        TEXT DEFAULT '',             -- Billbee application key
+  site_id        TEXT DEFAULT '',             -- eBay RuName
   client_id      TEXT DEFAULT '',             -- Etsy keystring / eBay App ID
   client_secret  TEXT DEFAULT '',             -- eBay Cert ID, etc.
   access_token   TEXT DEFAULT '',             -- OAuth access token (Etsy/eBay)
   refresh_token  TEXT DEFAULT '',             -- OAuth refresh token (Etsy/eBay)
   token_expires  TEXT,                        -- ISO ts; refresh proactively before this
-  webhook_secret TEXT DEFAULT '',             -- Wix webhook JWT / signature verification
+  webhook_secret TEXT DEFAULT '',             -- eBay account-deletion verification token
   last_sync      TEXT,                        -- watermark: last successful poll
   last_cursor    TEXT,                        -- updated_min / pagination cursor
   last_error     TEXT,                        -- surfaced in the admin UI
@@ -112,7 +112,7 @@ becomes useful once it resolves to a shared `product_id`.
 ```sql
 CREATE TABLE IF NOT EXISTS product_channel_map (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel     TEXT NOT NULL,                   -- 'wix' | 'etsy' | 'ebay'
+  channel     TEXT NOT NULL,                   -- 'etsy' | 'ebay' | 'billbee'
   channel_sku TEXT,                            -- platform SKU if present
   listing_id  TEXT,                            -- platform listing/variation id
   product_id  INTEGER REFERENCES products(id) ON DELETE CASCADE,
@@ -162,7 +162,7 @@ CREATE TABLE IF NOT EXISTS product_components (
 ```sql
 CREATE TABLE IF NOT EXISTS orders (
   id              INTEGER PRIMARY KEY AUTOINCREMENT,
-  channel         TEXT NOT NULL,               -- 'wix' | 'etsy' | 'ebay' | 'manual'
+  channel         TEXT NOT NULL,               -- 'etsy' | 'ebay' | 'billbee' | 'manual' (old: 'wix')
   channel_order_id TEXT NOT NULL,              -- platform order id (or generated for manual)
   status          TEXT NOT NULL DEFAULT 'new', -- new|in_production|ready|shipped|cancelled
   order_date      TEXT,
@@ -242,7 +242,7 @@ CREATE TABLE IF NOT EXISTS customers (
 CREATE TABLE IF NOT EXISTS customer_identities (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
   customer_id INTEGER NOT NULL REFERENCES customers(id) ON DELETE CASCADE,
-  channel     TEXT NOT NULL,                   -- 'wix' | 'etsy' | 'ebay'
+  channel     TEXT NOT NULL,                   -- 'etsy' | 'ebay'
   handle      TEXT NOT NULL,                   -- email, eBay username, Etsy buyer id…
   created     TEXT NOT NULL,
   UNIQUE (channel, handle)
@@ -315,8 +315,8 @@ production tracker you already run.
 ### 4.1 Customers — repeat buyers & channel attribution
 
 Every import upserts a `customers` row (§3.7): dedup by lowercased email, falling back to
-`customer_identities` (eBay masks buyer email) with manual merge to fold one person's eBay + Etsy +
-Wix identities together. Maintained automatically per customer — order count, total spent,
+`customer_identities` (eBay masks buyer email) with manual merge to fold one person's eBay and
+Etsy identities together. Maintained automatically per customer — order count, total spent,
 first/last order, first channel. With zero extra data entry you get:
 
 - **Repeat customers** — who has ordered more than once, and how often.
@@ -327,16 +327,15 @@ first/last order, first channel. With zero extra data entry you get:
 
 ## 5. Sync architecture
 
-Two ingestion modes, one normalizer per channel writing the same `orders`/`order_items` shape:
+One ingestion mode, polling, with one normalizer per channel writing the same
+`orders`/`order_items` shape:
 
-- **Webhook (push)** — Wix only. `POST /api/orders/webhook/wix`, verify signature, upsert,
-  SSE-broadcast. Near-real-time.
-- **Poll (pull)** — Etsy + eBay. A `setInterval` job (model it on `updateDuckdnsIP`'s 5-min
+- **Poll (pull)** — every channel. A `setInterval` job (model it on `updateDuckdnsIP`'s 5-min
   timer) walks each enabled channel using the `last_sync` / `last_cursor` watermark, fetches
   orders changed since, upserts, advances the watermark, writes `order_sync_log`.
 
 Cross-cutting:
-- **Idempotent upsert** keyed on `(channel, channel_order_id)` — webhook and poll can both see the
+- **Idempotent upsert** keyed on `(channel, channel_order_id)` — consecutive polls can both see the
   same order, only one row results.
 - **Token refresh** — before each Etsy/eBay call, if `token_expires` is within ~5 min, refresh and
   persist. (Etsy access token ~1 h, eBay ~2 h — verify at build time.)
@@ -348,15 +347,11 @@ Cross-cutting:
 
 ## 6. Per-channel integration plans
 
-### 6.1 Wix — *easiest, do first*
+### 6.1 Wix — *removed*
 
-- **Auth:** API Key + Site ID (header `Authorization: <API key>` + `wix-site-id: <site id>`).
-  Simplest for a single site you own; no OAuth dance.
-- **Read orders:** Wix eCommerce **Orders** API — `Search/Query Orders` + `Get Order`.
-- **Push:** Wix webhooks (e.g. *Order Paid / Order Created*) → your `/api/orders/webhook/wix`,
-  payload signed as a JWT you verify against Wix's public key (`webhook_secret`).
-- **Why first:** no OAuth dance, supports real-time push, exercises the full
-  catalog → mapping → demand path end-to-end on one channel.
+Built first and taken out again: the connection is no longer used. Orders it imported stay in the
+hub under the channel `wix` and list, filter and count like any other; nothing fetches new ones,
+and a label bought for one writes no tracking back. Migration v130 deleted its stored credentials.
 
 ### 6.2 Etsy — *poll-based*
 
@@ -400,7 +395,7 @@ is in the hub from day one and the API just makes it automatic later.
 A lab may run [Billbee](https://billbee.io), which already collects the orders of every channel it
 sells on. Meistertracker reads them and writes nothing but a Sendungsnummer: Billbee keeps the
 stock, the invoices, the shipping and the customer. What follows are the ways that differs from
-§6.1–6.3.
+§6.2–6.3.
 
 - **Auth:** an application API key (`X-Billbee-Api-Key`) **plus** basic auth with the Billbee login
   and an API password created in the Billbee account. The key has to be requested from Billbee and
@@ -419,11 +414,10 @@ stock, the invoices, the shipping and the customer. What follows are the ways th
   documentation that cannot be checked from here, and read the wrong way it overstates every
   order by its postage.
 - **Dedup — the one rule to understand:** orders are filed under the channel `billbee` and keyed on
-  `BillBeeOrderId`, never re-attributed to the shop they came from the way `_wixOriginChannel`
-  does. Orders dedupe on (channel, channelOrderId), and Billbee's order id has nothing to do with
-  eBay's, so re-attributing would file one sale twice instead of merging it. **Consequence: when
-  Billbee is on, the direct connection for every shop it covers belongs off.** The shop name still
-  travels in `raw_json`.
+  `BillBeeOrderId`, never re-attributed to the shop they came from. Orders dedupe on (channel,
+  channelOrderId), and Billbee's order id has nothing to do with eBay's, so re-attributing would
+  file one sale twice instead of merging it. **Consequence: when Billbee is on, the direct
+  connection for every shop it covers belongs off.** The shop name still travels in `raw_json`.
 - **No customer comes into the lab.** Billbee's order carries the buyer's name, e-mail, telephone
   and delivery address; a lab needs none of it, and a self-hosted lab server is not built to keep
   it, while Billbee is built to hold exactly that and already does. `_billbeeLabRecord()`
@@ -458,7 +452,7 @@ stock, the invoices, the shipping and the customer. What follows are the ways th
   requesting a new one.
 - **Not webhooks — for now.** Billbee can register one, which needs a URL it can reach; the server
   has public endpoints already (the eBay deletion route is one), so this is a later step rather
-  than an impossibility. Polling reuses the sync route the other three channels use.
+  than an impossibility. Polling reuses the sync route the other two channels use.
 
 ---
 
@@ -478,7 +472,6 @@ stock, the invoices, the shipping and the customer. What follows are the ways th
 | `GET/POST /api/channels/:c/config`    | admin  | Channel credentials + enable/disable     |
 | `POST /api/channels/:c/sync`          | admin  | Force a sync now                         |
 | `GET  /api/products/mappings?channel=` | worker | The standing article ↔ listing mappings of one channel |
-| `POST /api/orders/webhook/wix`         | public | Signed Wix webhook                       |
 | `GET/POST /api/orders/webhook/ebay-deletion` | public | eBay account-deletion compliance   |
 
 Role gating follows your README matrix: viewing demand = worker; editing catalog/credentials =
@@ -524,14 +517,14 @@ order data. Cheap once the REST layer exists.
   (`ORDERS_SECRET_KEY`), decrypt only in memory. Falls back to plaintext if unset, matching
   current behavior. Either way, the credentials API is **admin-only** and the encrypted DB backup
   already covers exfil-via-backup.
-- **Webhook auth.** Verify Wix JWT signatures and the eBay challenge token — public endpoints must
-  reject forged payloads.
+- **Webhook auth.** Verify the eBay challenge token — public endpoints must reject forged
+  payloads.
 
 ---
 
 ## 11. Versand & Tracking — Labels kaufen + Tracking-Rückkanal (Phase 4)
 
-The fulfillment time-sink is hopping between carrier portals and three channel backends. This phase
+The fulfillment time-sink is hopping between carrier portals and the channel backends. This phase
 collapses it to **one "Pack & Ship" action** inside Meistertracker. It's the most involved module,
 but one decision removes most of the complexity.
 
@@ -625,7 +618,7 @@ Order (address + items known)
   → tracking written back to the channel   → order = "Versandt", allocations = "shipped"
 ```
 
-No portal-hopping, no retyping tracking into three backends. **Batch mode:** select N orders →
+No portal-hopping, no retyping tracking into each channel's backend. **Batch mode:** select N orders →
 buy + print all labels in one pick/pack run.
 
 ### 11.4 Label printing — already solved
@@ -634,17 +627,16 @@ You can print **100×150 mm** labels → no new hardware. Aggregators return eit
 straight to that printer) or **ZPL** (reuse the existing **print-bridge** that already drives the
 Zebra). The 50×30 product/bag labels stay on the GK420d; parcels go to the 100×150.
 
-### 11.5 Tracking write-back — supported on all three channels
+### 11.5 Tracking write-back — supported on both direct channels
 
 | Channel | Call | Effect |
 | ------- | ---- | ------ |
-| **Wix** | Create **Fulfillment** (trackingNumber + shippingProvider) | order → fulfilled, buyer notified |
 | **Etsy** | `createReceiptShipment` (tracking_code + carrier_name) | marks shipped, buyer email |
 | **eBay** | `createShippingFulfillment` (trackingNumber + shippingCarrierCode) | marks shipped — *same Fulfillment API used to read orders* |
 
 Caveat: each channel has its **own carrier-name list**, so keep a small `carrier_map`
 (`dhl`/`dpd`/`hermes` → each platform's exact code). eBay write-back rides on the Phase 3 eBay
-auth, so **Wix + Etsy tracking can go live before eBay**.
+auth, so **Etsy tracking can go live before eBay**.
 
 ### 11.6 Delivery status (nice-to-have)
 
@@ -673,11 +665,11 @@ button on each ready order.
 | Phase | Deliverable                                                                 | Rough effort |
 | ----- | --------------------------------------------------------------------------- | ------------ |
 | **0** | Migrations v42+ (all tables), catalog CRUD, **manual add + CSV import**, mapping UI, **reservation-aware To-Make board**, **customers view**. Useful with zero APIs. | ~3 days |
-| **1** | **Wix** live (API key + Order webhook + poll fallback).                      | ~1–2 days |
+| **1** | *Wix: built, then removed again (§6.1).*                                    | —         |
 | **2** | **Etsy** live (OAuth+PKCE client, `getShopReceipts` poller, token refresh).  | ~2 days |
 | **3** | **eBay**: account-deletion endpoint → keyset activation → OAuth user token → `getOrders` poller. (The eBay-portal steps are manual; the endpoints are code.) | ~2 days + portal time |
 | **4a** | **Versand**: shipping-aggregator adapter → buy label, print (100×150 PDF/ZPL), store tracking (§11). DHL + DPD + Hermes via one API. | ~2–3 days\* |
-| **4b** | **Tracking-Rückkanal**: push tracking to Wix / Etsy / eBay (reuses channel auth from Phases 1–3); delivery-status webhook; MCP tools. | ~2 days |
+| **4b** | **Tracking-Rückkanal**: push tracking to Etsy / eBay (reuses channel auth from Phases 2–3); delivery-status webhook; MCP tools. | ~2 days |
 
 \* plus provider selection + aggregator account/contract setup (see §11.1).
 

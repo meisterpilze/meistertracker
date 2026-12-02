@@ -4,7 +4,7 @@
 //
 // No network. `post()` takes an injected fetch so the transport can be exercised
 // without one — a test that needs a receiver is a test nobody runs.
-const { describe, it, before, after, beforeEach, afterEach } = require('node:test');
+const { describe, it, before, after, beforeEach, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const crypto = require('crypto');
 const http = require('http');
@@ -580,6 +580,27 @@ describe('harvest feed lifecycle', () => {
     assert.equal(lines[0][0], 'error');
   });
 
+  it('logs where it sends to, but not the path or query, which can hold a token', async () => {
+    const lines = [];
+    const ok = feed.start({
+      database: null,
+      env: {
+        HARVEST_WEBHOOK_URL: 'https://shop.example.com/hooks/harvest/abc123?token=geheim',
+        HARVEST_WEBHOOK_SECRET: 'k'
+      },
+      log: (level, msg, meta) => lines.push({ level, msg, meta })
+    });
+    feed.stop();
+    assert.equal(ok, true);
+    const started = lines.find((l) => l.msg === 'Harvest feed started');
+    assert.ok(started, 'the start is not logged');
+    assert.equal(started.meta.url, 'https://shop.example.com');
+    // The first push runs at once and fails without a database; whatever it
+    // logs must not carry the path either.
+    await new Promise((r) => setImmediate(r));
+    assert.doesNotMatch(JSON.stringify(lines), /abc123|geheim/);
+  });
+
   it('stays off in worktree mode, so two servers cannot contradict each other', () => {
     const ok = feed.start({
       database: null,
@@ -588,6 +609,83 @@ describe('harvest feed lifecycle', () => {
       skip: true
     });
     assert.equal(ok, false);
+  });
+});
+
+describe('the feed after a restore', () => {
+  const quiet = () => {};
+  const umgebung = {
+    HARVEST_WEBHOOK_URL: 'https://receiver.test/ernte',
+    HARVEST_WEBHOOK_SECRET: 'geheim',
+    HARVEST_WEBHOOK_PLANNED_DAYS: '0'
+  };
+  const ok = { ok: true, status: 200, text: async () => JSON.stringify({ ok: true }) };
+  const settle = async (fn) => {
+    for (let i = 0; i < 2000; i++) {
+      const v = fn();
+      if (v) return v;
+      await new Promise((r) => setImmediate(r));
+    }
+    throw new Error('timed out waiting for condition');
+  };
+
+  it('is started with the live database, and re-armed after a restore', () => {
+    const src = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
+    assert.match(src, /harvestFeed\.start\(\{ getDb: \(\) => database,/);
+    const restore = src.slice(
+      src.indexOf('swapRestoredDatabase(tmpPath)'),
+      src.indexOf("'Backup restored successfully'")
+    );
+    assert.ok(restore.includes('startHarvestFeed();'), 'the restored file brings its own feed settings');
+  });
+
+  it('follows the database a restore puts in its place', async () => {
+    // A restore closes the database and opens the restored file under a new
+    // handle (swapRestoredDatabase in server.js). The timer used to keep the
+    // handle it was started with: every push after a restore failed on "database
+    // is not open", its failure note went to the same closed handle, and the
+    // shop heard nothing until the next restart. Both the push and the note
+    // after it, also of a push in the air during the swap, now find the open one.
+    mock.timers.enable({ apis: ['setInterval'] });
+    const files = [tmpDb(), tmpDb(), tmpDb()];
+    try {
+      let current = files[0].db;
+      const restore = (i) => {
+        current.close();
+        current = files[i].db;
+      };
+      let answer = () => Promise.resolve(ok);
+      let posts = 0;
+      const deps = { fetch: async () => (posts++, answer()), sleep: async () => {} };
+      assert.equal(feed.start({ getDb: () => current, env: umgebung, log: quiet, dbApi: db, deps }), true);
+      await settle(() => db.getHarvestFeedCfg(files[0].db).lastAt);
+
+      restore(1);
+      mock.timers.tick(15 * 60 * 1000);
+      await settle(() => db.getHarvestFeedCfg(files[1].db).lastAt);
+      assert.equal(db.getHarvestFeedCfg(files[1].db).lastOk, true);
+
+      let reply;
+      answer = () => new Promise((r) => (reply = r));
+      mock.timers.tick(15 * 60 * 1000);
+      await settle(() => reply);
+      restore(2);
+      reply(ok);
+      await settle(() => db.getHarvestFeedCfg(files[2].db).lastAt);
+      assert.equal(db.getHarvestFeedCfg(files[2].db).lastOk, true);
+      assert.equal(posts, 3);
+    } finally {
+      feed.stop();
+      mock.timers.reset();
+      for (const t of files) {
+        try {
+          t.db.close();
+        } catch {
+          /* closed by the restore above */
+        }
+        for (const s of ['', '-shm', '-wal']) fs.rmSync(t.path + s, { force: true });
+      }
+    }
   });
 });
 

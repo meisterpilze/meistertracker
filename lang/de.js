@@ -850,11 +850,8 @@ window.LANG['de'] = {
   'versand.pushFailed': 'Tracking-Übermittlung fehlgeschlagen',
   // Kanäle (live sync)
   'settings.tabChannels': 'Kanäle',
-  'channels.wixTitle': 'Wix',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.wixDesc':
-    'Bestellungen automatisch aus Wix holen. API-Key: Wix-Dashboard → Einstellungen → API-Keys (mit Stores/Orders-Leserecht). Site-ID steht in der Dashboard-URL.',
   'channels.ebayDesc':
     'Direkte eBay-Anbindung (Sell Fulfillment). App-ID, Cert-ID und RuName aus dem eBay-Developer-Portal eintragen, speichern, dann „Verbinden". Der Login schließt nur auf der öffentlichen Instanz (meistertracker.com) ab.',
   'channels.etsyDesc':
@@ -871,8 +868,6 @@ window.LANG['de'] = {
   'channels.notLinked': 'Nicht verbunden',
   'channels.enable': 'Aktivieren',
   'channels.apiKey': 'API-Key',
-  'channels.siteId': 'Site-ID',
-  'channels.accountId': 'Account-ID (falls erforderlich)',
   'channels.secretPlaceholder': '(leer lassen = unverändert)',
   'channels.keySet': '•••••••• (gespeichert)',
   'channels.test': 'Verbindung testen',
@@ -884,7 +879,7 @@ window.LANG['de'] = {
   'channels.lastSync': 'Zuletzt: {time}',
   'channels.billbeeTitle': 'Billbee',
   'channels.billbeeDesc':
-    'Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal, damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur — Bestand, Rechnungen und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Wix, Etsy und eBay von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.',
+    'Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal, damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur — Bestand, Rechnungen und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Etsy und eBay von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.',
   'channels.billbeeUser': 'Billbee-Benutzer (E-Mail)',
   'channels.billbeeApiPassword': 'API-Passwort',
   'channels.billbeeStandsIn': 'Billbee übernimmt: {list} pausiert, damit keine Bestellung doppelt ankommt',
@@ -1384,6 +1379,8 @@ window.LANG['de'] = {
   'alt.printFailed': '{id} ist wieder in der App, aber das neue Etikett ist nicht gedruckt ({msg}). Es steht unter Drucken.',
   'alt.failed': 'Altes Etikett {id} nicht aufgenommen: {msg}',
   'lab.saveFailedPart': 'Nicht gespeichert: {ids} ({msg}). Dafür gibt es kein Etikett, bitte nochmal anlegen. Alles andere ist gespeichert und wird gedruckt.',
+  'lab.idTaken': 'Die Nummer {ids} gibt es schon, gerade auf einem anderen Gerät vergeben. Nichts gespeichert, kein Etikett gedruckt. Die Liste wird neu geladen, dann bitte nochmal anlegen.',
+  'lab.idTakenWhy': 'Nummer schon auf einem anderen Gerät vergeben, die Liste wird neu geladen',
   'pq.title': 'Noch nicht gedruckt',
   'pq.hint': 'Alles der letzten {n} Tage ohne Etikett, auch was mit „Später“ liegen blieb.',
   'pq.empty': 'Alles gedruckt.',
@@ -1687,7 +1684,7 @@ window.LANG['de'] = {
   'duckdns.subdomainPlaceholder': 'meinserver',
   'duckdns.token': 'DuckDNS Token',
   'duckdns.tokenHint':
-    'Token findest du auf <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> nach dem Login.',
+    'Token findest du auf <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> nach dem Login.',
   'duckdns.updateNow': 'IP jetzt aktualisieren',
   'le.title': "Let's Encrypt TLS-Zertifikat",
   'le.desc':
@@ -1876,6 +1873,12 @@ window.LANG['de'] = {
   'settings.restoreBackup': 'Dieses Backup wiederherstellen?',
   'settings.restoreMsg': 'Ersetzt ALLE Daten auf dem Server für alle Benutzer. Kann nicht rückgängig gemacht werden.',
   'settings.restoreConfirm': 'Ja, wiederherstellen',
+  'settings.restoreDone': 'Backup wiederhergestellt',
+  'settings.restoreCredentials':
+    'Alle Anmeldungen sind beendet, auf jedem Gerät, auch die von MCP-Clients über OAuth; angemeldet bist nur noch du. Passwörter, CalDAV-App-Passwörter und der MCP-Token sind wieder so wie im Backup: was seitdem geändert wurde, gilt wieder in der alten Fassung, und was gesperrt wurde, ist wieder offen. Ändere oder sperre es jetzt noch einmal.',
+  'settings.restoreLoggedOut':
+    'Alle Anmeldungen sind beendet, auch deine: im Backup gibt es deinen Benutzernamen nicht. Melde dich mit einem Konto an, das es dort gibt. Passwörter, CalDAV-App-Passwörter und der MCP-Token sind wieder so wie im Backup: was seitdem geändert wurde, gilt wieder in der alten Fassung, und was gesperrt wurde, ist wieder offen. Ändere oder sperre es jetzt noch einmal.',
+  'settings.restoreReload': 'Neu laden',
   // Table headers - scan log
   // Sync
   // Inventory
@@ -2072,6 +2075,7 @@ window.LANG['de'] = {
   // Users / account settings
   'users.account': 'Konto',
   'users.logout': 'Abmelden',
+  'users.logoutOffline': 'Abmelden geht nur mit Verbindung zum Server. Du bist noch angemeldet; sobald die Verbindung wieder da ist, meldet die App dich ab.',
   'users.manage': 'Benutzer verwalten',
   'users.username': 'Benutzername',
   'users.password': 'Passwort',
@@ -2136,7 +2140,7 @@ window.LANG['de'] = {
   'scanFb.cultureBackUsed': '{id} steht als aufgebraucht drin. Ist sie da: „Wieder in den Bestand“.',
   'scanFb.cultureBackSold': '{id} steht als verkauft drin. Ist sie da: „Wieder in den Bestand“.',
   'scanFb.cultureMarkedContam': '{id} steht als kontaminiert drin.',
-  'scanFb.cultureScanAgain': '{id} steht als aufgebraucht drin. Ist sie da? Scanne sie noch einmal, dann kommt sie zurück.',
+  'scanFb.cultureScanAgain': '{id} steht als aufgebraucht drin. Ist sie da? Kurz aus dem Bild nehmen und noch einmal scannen, dann kommt sie zurück.',
   'scanFb.locNotNeeded':
     '„{loc}" ist ein Platz-Etikett, aber gerade läuft „{action}" — das braucht keinen Platz. Zum Umziehen erst mit ✕ abbrechen.',
   'scanFb.moveNeedsBag': '{batch} ist eine ganze Charge — zum Umziehen die Etiketten der einzelnen Beutel scannen.',
@@ -2188,6 +2192,7 @@ window.LANG['de'] = {
   'addBags.bagKg': 'kg pro Beutel',
   'addBags.printLabels': 'Etiketten drucken',
   'addBags.printed': '{n} Etiketten f\u00fcr {id} gedruckt',
+  'addBags.idsTaken': 'Die Beutel {ids} gibt es schon, gerade auf einem anderen Gerät angelegt. Nichts gespeichert, kein Etikett gedruckt. Die Liste wird neu geladen: Anzahl prüfen, dann nochmal hinzufügen.',
   'addBags.close': 'Schlie\u00dfen',
   // Delivery/adjustment feedback
   'inv.suppliers': 'Lieferanten',
@@ -2744,6 +2749,7 @@ window.LANG['de'] = {
   'stage.spawn': 'Spawn',
   'stage.incubation': 'Inkubation',
   'stage.fruiting': 'Fruchtung',
+  'stage.new': 'Neu, noch ohne Platz',
   'dash.splitBatches.stale': '> 24 h unbewegt',
   // Scan log
   'log.entries': '{n} Eintr\u00e4ge',

@@ -188,13 +188,16 @@ describe('both doors to the same KDF', () => {
     assert.match(route, /if \(!accepted\) \{[\s\S]{0,200}refundLoginKdfToken\(clientIP\)/);
   });
 
-  it('the CalDAV route does too — it reaches the same KDF, twice per request', () => {
-    // checkCaldavAuth runs db.verifyPassword inside a loop over two decodings,
-    // so a request there costs two hashes. Guarding only /api/auth/login left
-    // the more expensive door open, and CalDAV is on by default (migration v10).
+  it('the CalDAV route does too — it reaches the same KDF', () => {
+    // checkCaldavAuth runs db.verifyPassword, twice for a header it also tries
+    // as Latin-1 (test/caldav-auth-timing.test.js). Guarding only
+    // /api/auth/login left that door open, and CalDAV is on by default
+    // (migration v10).
     const i = SRC.indexOf('const caldavUser = checkCaldavAuth(req);');
     assert.ok(i > 0, 'the CalDAV auth call has moved');
-    const davor = SRC.slice(i - 1200, i);
+    // The hash runs in caldavLogin, after handleCaldav's wait; the token is
+    // taken in handleCaldav, before it.
+    const davor = SRC.slice(SRC.indexOf('\nfunction handleCaldav('), i);
     assert.match(davor, /takeLoginKdfToken\(caldavIP\)/, 'the budget is not asked before the CalDAV hash');
     assert.match(SRC.slice(i, i + 1200), /refundLoginKdfToken\(caldavIP\)/, 'a correct CalDAV login must cost nothing');
   });

@@ -90,8 +90,16 @@ HTTP_REDIRECT_PORT=80
 
 # Set to true ONLY when behind a reverse proxy (e.g. Nginx, Section 7).
 # DO NOT set to true without a proxy — it allows clients to spoof their
-# IP via X-Forwarded-For headers.
+# IP via the X-Real-IP header. With it, the app takes the client address
+# from X-Real-IP and treats X-Forwarded-Proto: https as HTTPS (Secure
+# session cookie, HSTS), and listens on 127.0.0.1 unless HOST is set.
 # TRUST_PROXY=false
+
+# The address to listen on. Default 0.0.0.0 (every interface, so phones on
+# the LAN reach the app), or 127.0.0.1 when TRUST_PROXY is set. Set it
+# explicitly when the proxy runs on another machine or in another
+# container, and then let nothing but the proxy reach PORT.
+# HOST=0.0.0.0
 
 # Windows-only: printer name for label printing (no effect on Linux)
 # PRINTER_NAME=ZDesigner GK420d
@@ -126,6 +134,8 @@ HTTP_REDIRECT_PORT=80
 # is not among them gets its stamps reported as unchecked (Section 9).
 # LAB_TSA_URL=https://timestamp.sectigo.com
 ```
+
+The server reads `.env` each time it starts. A variable that is already set in the environment PM2 started it with wins over the file. A restart by a deploy (the GitHub webhook, or **Update & restart** in the app) keeps that environment as it is, so a changed `.env` takes effect at the next restart. Deploys used to hand PM2 the running server's whole environment, `.env` values included, and PM2 kept them, so an edited `.env` (a rotated `GITHUB_WEBHOOK_SECRET`, say) was ignored from then on. On an installation that was updated that way, start the process once from scratch so PM2 forgets them: `bash update_server.sh start`, or `START.bat` on Windows.
 
 ## 4. TLS Certificate Setup
 
@@ -203,19 +213,30 @@ the snapshot it has just taken, whenever its update moved the checkout to a
 new commit. If the preflight fails, it resets back to the commit that was
 checked out before the update, reinstalls dependencies and starts that one.
 The same happens when `git reset --hard origin/main` itself fails halfway (a
-locked file); if even the reset back fails, it does not start a tree that is
-a mix of two versions and says so.
+locked file), and when `npm install` fails for the new commit; if even the
+reset back fails, it does not start a tree that is a mix of two versions and
+says so. When `START.bat` fails it exits with an error code, and
+`autostart.bat` now passes that on to the scheduled task instead of reporting
+success, so the task's restart settings can apply.
 
 ### And if the new version still will not start
 
-The script waits for the restarted process and checks it stayed up. If it did
-not, it rolls back to the commit that was running before the update,
+The script waits 30 seconds after the restart (`PM2_STARTUP_WAIT` changes
+that) and checks it stayed up: PM2 must show the process online and must not
+have restarted it in the meantime. A look at the status alone is not enough.
+PM2 restarts a crashing server at once and keeps doing so, so the status reads
+"online" through a crash loop, and the server takes several seconds to start.
+If it did not stay up, the script rolls back to the commit that was running
+before the update,
 reinstalls dependencies and brings that version up again, rather than
 leaving the server down until somebody reads the log. A rollback across a
 migration is safe: an older build ignores columns it does not know about. One
 trace stays: history entries an older build writes have no link in the lab
 history's hash chain, and the next newer start links them and records that
 (Section 9).
+
+`START.bat` runs the same check after it starts the server. When the server
+did not stay up, it shows the error log and does not tag the commit `stable`.
 
 It used to go back to the `stable` tag instead. That tag is written by this
 script and by `START.bat` after an update whose restarted server stayed up, but
@@ -440,14 +461,14 @@ server {
 
     # Health check endpoint
     location /api/health {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
 
     # Server-Sent Events (real-time sync)
     location /api/events {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -462,7 +483,7 @@ server {
 
     # All other requests proxied to Node.js
     location / {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -480,10 +501,12 @@ sudo systemctl restart nginx
 sudo certbot --nginx -d <your-domain>
 ```
 
-Set `TRUST_PROXY=true` in your `.env` so the server reads client IPs from `X-Forwarded-For` headers, then restart:
+Set `TRUST_PROXY=true` in your `.env`, then restart:
 ```bash
 bash update_server.sh
 ```
+
+With it the server reads the client address from `X-Real-IP` and takes `X-Forwarded-Proto: https` as HTTPS, so the session cookie is `__Host-session` with `Secure` and the `Strict-Transport-Security` header goes out. It also listens on `127.0.0.1` only, unless `HOST` is set: a client that could reach port 3000 directly could otherwise send its own `X-Real-IP` and step around every per-address limit. Run nginx on the same machine, as above, or set `HOST` and let nothing but the proxy reach port 3000. Existing sessions use the old cookie name, so everyone logs in once more after the change.
 
 ---
 
@@ -545,13 +568,17 @@ The webhook deploy runs these steps in this order. The server does the first two
 3. `git reset --hard <that commit>`
 4. `npm install --omit=dev`
 5. `scripts/preflight.js` against the snapshot, the check described in Section 5
-6. `pm2 restart`
+6. `pm2 restart`, and a wait of up to 90 seconds for the new server to say it has started
 
-If a step fails, the deploy stops there and the server is not restarted. It keeps running the version it has already loaded, and new migrations never run without a fresh snapshot beside them. A failed fetch or snapshot leaves everything as it was. When a later step fails, the deploy puts back the commit the server is running (`git reset --hard` and `npm install`), so the files on disk match the running code again: the phones keep the frontend that goes with the API they talk to, and a crash or a reboot starts the version that was running, not the refused one. The restart step does not roll back. The next push to main tries again.
+If a step fails, the deploy stops there and the server is not restarted. It keeps running the version it has already loaded, and new migrations never run without a fresh snapshot beside them. A failed fetch or snapshot leaves everything as it was. When a later step fails, the deploy puts back the commit the server is running (`git reset --hard` and `npm install`), so the files on disk match the running code again: the phones keep the frontend that goes with the API they talk to, and a crash or a reboot starts the version that was running, not the refused one. The next push to main tries again.
 
-Only one deploy runs at a time. A push that arrives while one runs, or while an admin restores a backup, waits; only the newest waiting push is kept, because a deploy is always of `origin/main` as it is by then. It runs when the current deploy ends without a restart. When the current one succeeds and restarts the server, the waiting push is handed over in `data/deploy-pending.json`, and the restarted server deploys it only if `origin/main` has moved past the commit it now runs.
+The preflight cannot catch everything that stops a server from starting, and a server that does not start also cannot receive the next push, because the webhook lives in it. So step 6 is run by `scripts/deploy-watch.js`, from a copy the running server writes to `data/` before the deploy. The server writes `data/booted.json`, with the commit it runs, once it is listening. The watcher removes that file, restarts, and waits for it to come back naming the new commit. If it does not come within 90 seconds, the watcher puts back the commit that was running (`git reset --hard` and `npm install`), restarts again and waits for that one in the same way, and records the deploy as failed at step `start`. While it waits, `/api/health/full` shows the deploy as `restarting`.
 
-An admin can read the outcome in `/api/health/full` under `deploy`: `status` (`in_progress`, `success` or `failed`), for a failure the `step` it stopped at (`fetch`, `snapshot`, `prepare`, `update`, `install`, `preflight` or `restart`), the commit, the name of the snapshot that attempt took, whether a failed deploy put the running commit back (`rolledBack`), and the failed step's last lines of output (`detail`). The whole output of the latest attempt's chain is in `data/deploy.log`.
+Only one deploy runs at a time. A push that arrives while one runs, or while an admin restores a backup, waits; only the newest waiting push is kept, because a deploy is always of `origin/main` as it is by then. The same goes across the three ways of updating: the webhook deploy, `update_server.sh` and `START.bat` each take `data/deploy.lock` before they touch the checkout. A webhook push that finds it held waits and looks again every 30 seconds; `update_server.sh` and `START.bat` say which update holds it and stop without changing anything. A lock whose process has gone, that was taken before the machine last started, or that is older than 30 minutes is taken over. It runs when the current deploy ends without a restart. When the current one succeeds and restarts the server, the waiting push is handed over in `data/deploy-pending.json`, and the restarted server deploys it only if `origin/main` has moved past the commit it now runs.
+
+An admin can read the outcome in `/api/health/full` under `deploy`: `status` (`in_progress`, `restarting`, `success` or `failed`), for a failure the `step` it stopped at (`fetch`, `snapshot`, `prepare`, `update`, `install`, `preflight`, `restart` or `start`), the commit, the name of the snapshot that attempt took, whether a failed deploy put the running commit back (`rolledBack`; after a failed `start`, whether the previous version runs again), and the failed step's last lines of output (`detail`) or what went wrong (`error`). The whole output of the latest attempt, the watcher's included, is in `data/deploy.log`.
+
+The webhook deploys each GitHub delivery once; a delivery sent again is answered as a duplicate. A failed deploy names its delivery in that record (`delivery`), and **Redeliver** on that delivery in GitHub's webhook settings then deploys again.
 
 The webhook does not archive `data/photos`. A deploy never touches photo files, and migrations change only the database.
 
@@ -705,6 +732,8 @@ If you downloaded a password-encrypted archive from **Settings → Backup → Do
 2. Open **Settings → Backup → Restore** and pick the `.enc` file.
 3. Enter the password used at download time.
 4. The server validates the file, copies the current database first, swaps in the new one, and broadcasts the change to all connected clients. If the new database does not open, it goes back to the copy.
+
+Restoring logs everybody out. The backup holds the sessions, OAuth tokens and authorization codes of the day it was taken, including ones revoked since (a deleted account's cookie, a refresh token ended by a password change), so the restore ends all of them. The admin who restored stays logged in when the backup has an account of the same name. Passwords, CalDAV app passwords and the MCP token are as they were in the backup, and the app says so after the restore: one changed since is back to its old value, one revoked since works again. Change or revoke those again.
 
 The copy of the database as it was before the restore is kept, not deleted: `backups/pre-restore-<time>.db`, never rotated, like the copy taken before a reset. It is taken with `VACUUM INTO`, so it is complete even while another program reads the file. It holds whatever the restore discarded, the lab notebook's history entries and timestamps among them. Delete old ones by hand once nobody needs them.
 
@@ -916,6 +945,19 @@ along with their sessions and OAuth grants. A password change is the answer to
 "this account may be compromised", and somebody who had the account could have
 created one; the cost is re-adding the calendar on each device.
 
+#### How much a calendar may hold
+
+Every account may write into the shared calendars. So that no client can fill
+the disk that way, a calendar client cannot take a calendar past 10,000 files or
+32 MB, a single entry is at most 256 KB, and no write from a client leaves less
+free disk space than the smaller photos keep (256 MB, or `PHOTO_MIN_FREE_GB` if
+that is lower). Past any of these the write is answered `507 Insufficient
+Storage`, and the log says `CalDAV PUT refused for want of room`. The app's own
+entries count towards the calendar but are a few hundred bytes each, so a lab
+does not reach these in normal use. An answer to a calendar client stops at
+64 MB and says it was cut short, and the calendar page reads at most 64 MB of
+calendar files on each visit.
+
 #### Certificate pinning
 
 The bridge's certificate is self-signed, so there is no chain for the server to
@@ -951,7 +993,7 @@ The script runs six steps, numbered like the `[n/6]` lines it prints:
 3. Snapshot the database into `backups/` as `meistertracker_YYYYMMDD_HHMMSS.db` (Section 9).
 4. Generate a self-signed TLS certificate if `certs/server.key` or `certs/server.crt` is missing (Section 4).
 5. Check the new version against a copy of the database with `scripts/preflight.js`. If that fails, the update stops here, the old server keeps running, and the working tree goes back to the commit that was running (Section 5).
-6. Restart the server via PM2 and check that it stayed up. If it did, the commit is tagged `stable`; if it crashed, the script rolls back to the commit that was running before the update (Section 5).
+6. Restart the server via PM2 and check, 30 seconds later, that it stayed up: online, and not restarted by PM2 in the meantime. If it did, the commit is tagged `stable`; if it crashed, the script rolls back to the commit that was running before the update (Section 5).
 
 On a server that uses DuckDNS, a successful update ends with a reminder if the DuckDNS fallback timer is not running (Section 6).
 

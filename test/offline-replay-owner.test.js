@@ -128,6 +128,62 @@ describe("service worker: another user's queue waits", () => {
   });
 });
 
+describe('service worker: undoing one queued scan keeps the stamp', () => {
+  // dropQueuedScan rewrote a record it took one entry out of as { entries },
+  // without queuedBy. The rest of user 3's record then counted as unstamped
+  // and was booked under whoever was logged in when the phone reconnected.
+  function drop(records) {
+    const store = new Map(records.map((r) => [r.id, r]));
+    const run = lift(SW, 'dropQueuedScan', {
+      getPendingScans: async () => [...store.values()],
+      deletePendingScan: async (id) => store.delete(id),
+      _idbPut: async (_s, rec) => store.set(rec.id, rec),
+      STORE_SCANS: 'pending-scans',
+      notifyClients: () => {}
+    });
+    return { store, run };
+  }
+  const twoScans = (by) => ({
+    id: 1,
+    queuedAt: '2026-12-02T09:00:00.000Z',
+    body: {
+      queuedBy: by,
+      entries: [
+        { action: 'REMOVE', bag: 'B-1', client_uuid: 'scan-u1' },
+        { action: 'REMOVE', bag: 'B-2', client_uuid: 'scan-u2' }
+      ]
+    }
+  });
+
+  it('keeps queuedBy on the rest of the record', async () => {
+    const h = drop([twoScans(3)]);
+    await h.run('scan-u1');
+    const rec = h.store.get(1);
+    assert.equal(rec.body.queuedBy, 3);
+    assert.deepEqual(
+      rec.body.entries.map((e) => e.bag),
+      ['B-2']
+    );
+    assert.equal(rec.queuedAt, '2026-12-02T09:00:00.000Z');
+  });
+
+  it('and so the rest still waits for its owner', async () => {
+    const h = drop([twoScans(3)]);
+    await h.run('scan-u1');
+    const r = harness([h.store.get(1)], 7, 7);
+    await r.run();
+    assert.deepEqual(r.posted, [], "user 3's scan is not sent under user 7");
+    assert.equal(r.store.size, 1);
+  });
+
+  it('drops the record when its last entry goes', async () => {
+    const h = drop([twoScans(3)]);
+    await h.run('scan-u1');
+    await h.run('scan-u2');
+    assert.equal(h.store.size, 0);
+  });
+});
+
 describe('page: stamps and announces the user', () => {
   it('stamps queuedBy on scan-log and contamination-report posts', () => {
     const call = APP.slice(APP.indexOf('function _apiCall('), APP.indexOf('function apiPost('));

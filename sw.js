@@ -2,7 +2,7 @@
 // Prod uses stale-while-revalidate (instant nav + offline fallback); the
 // worktree/test instance (port 3001) is forced network-first below so code
 // changes always show on reload. Bumping this version evicts the old cache.
-const CACHE = 'meistertracker-v58';
+const CACHE = 'meistertracker-v59';
 
 // Test/worktree instance detection. The worktree server runs on port 3001
 // (prod is 3000 / 443). On the worktree we never serve static assets from
@@ -31,6 +31,24 @@ const ASSETS = [
   // load offline still has translations; en/pt are fetched on demand.
   '/lang/de.js'
 ];
+
+// The files of the app, and the only requests outside /api/ this worker
+// answers: what is precached above, the shell's other names, /lib/ (vendor
+// libraries and fonts), the translations and the icons. Everything else on
+// this origin goes to the network untouched. It used to be cached as well,
+// and served from the cache first: the OAuth consent page, a calendar file
+// opened from /caldav/, whatever a later route serves — kept past the logout.
+// The login page is not on the list either; it was always network-only.
+function isAppFile(path) {
+  return (
+    ASSETS.includes(path) ||
+    path === '/index.html' ||
+    path.startsWith('/lib/') ||
+    path.startsWith('/lang/') ||
+    path === '/favicon.ico' ||
+    /^\/icon(-\d+\.png|\.svg)$/.test(path)
+  );
+}
 
 // ── IndexedDB offline queues ────────────────────────────────
 // Two stores under the same DB:
@@ -421,7 +439,9 @@ self.addEventListener('message', (e) => {
 
 // Remove any queued scan-log entry carrying this client_uuid. Entries are stored
 // as the whole POST body ({entries: [...]}), so an entry may be one of several in
-// a batch — drop just that one, and the record only when it empties.
+// a batch — drop just that one, and the record only when it empties. The rest of
+// the body stays as it was: without queuedBy the remaining scans counted as
+// unstamped and were booked under whoever was logged in at replay.
 async function dropQueuedScan(clientUuid) {
   try {
     const pending = await getPendingScans();
@@ -430,7 +450,8 @@ async function dropQueuedScan(clientUuid) {
       const keep = list.filter((x) => x && x.client_uuid !== clientUuid);
       if (keep.length === list.length) continue;
       if (keep.length === 0) await deletePendingScan(item.id);
-      else await _idbPut(STORE_SCANS, Object.assign({}, item, { body: { entries: keep } }));
+      else
+        await _idbPut(STORE_SCANS, Object.assign({}, item, { body: Object.assign({}, item.body, { entries: keep }) }));
     }
     notifyClients();
   } catch (err) {
@@ -583,7 +604,14 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
-  // Worktree/test instance: network-first for every non-API request so a code
+  // Compute the pathname once — used by the allowlist and the app-shell
+  // network-first branch below. Comparing pathname (not the full URL) means a
+  // query string such as /lang/de.js?v=2 still matches.
+  const path = new URL(e.request.url).pathname;
+  // Not one of the app's files (isAppFile), or not a GET: network only, by
+  // leaving the request to the browser.
+  if (e.request.method !== 'GET' || !isAppFile(path)) return;
+  // Worktree/test instance: network-first for every file of the app so a code
   // change always shows up on a plain reload. Falls back to cache only when
   // truly offline (localhost rarely is). Prod keeps stale-while-revalidate
   // below for fast navigation + offline PWA use.
@@ -593,15 +621,6 @@ self.addEventListener('fetch', (e) => {
         .catch(() => caches.match(e.request))
         .then((res) => meldeAppStand(e, res))
     );
-    return;
-  }
-  // Compute the pathname once — used by the login guard and the app-shell
-  // network-first branch below. Comparing pathname (not the full URL) means a
-  // query string such as /login.html?redirect=… still matches the guard.
-  const path = new URL(e.request.url).pathname;
-  // Login page: network only — never serve stale login form from cache
-  if (path === '/login.html' || e.request.url.endsWith('/login.js')) {
-    e.respondWith(fetch(e.request));
     return;
   }
   // App shell — navigations (/, /index.html), /app.js AND /lang/*.js:
@@ -647,11 +666,11 @@ self.addEventListener('fetch', (e) => {
     );
     return;
   }
-  // Everything else — stale-while-revalidate. Serve cache instantly (so
-  // navigation never waits for the network on flaky lab WiFi), then refresh
-  // the cache in the background. The CACHE version bump on activate purges
-  // stale caches across deploys, so users still see new builds within one
-  // page reload after deploy.
+  // The app's other files (/lib/, the icons, the manifest) —
+  // stale-while-revalidate. Serve cache instantly (so navigation never waits
+  // for the network on flaky lab WiFi), then refresh the cache in the
+  // background. The CACHE version bump on activate purges stale caches across
+  // deploys, so users still see new builds within one page reload after deploy.
   e.respondWith(
     caches.match(e.request).then((cached) => {
       const networked = fetch(e.request)

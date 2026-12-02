@@ -15,6 +15,14 @@
 // whose positions are offsets written near the start of the file. Overwriting
 // leaves those offsets true.
 //
+// The one cut is at the end, behind the last picture, where nothing points:
+// the pictures follow each other from the start of the file, each up to its
+// end marker, and whatever comes after the last of them is not a picture. A
+// phone's "motion photo" keeps its video there, an MP4 that can carry where it
+// was filmed, and other trailers (vendor data, padding) sit there too. No
+// header says what they hold, so they go whole. When the end of the first
+// picture cannot be found, nothing is cut.
+//
 // Where it looks: the header of each picture in the file — the segments from
 // its start marker to its compressed data, walked by their lengths, where all
 // of a picture's metadata lives. The first picture starts the file; the next
@@ -118,6 +126,61 @@ function imageHeaders(buf) {
     soi = next;
   }
   return images;
+}
+
+// Where the picture starting at `soi` ends: the byte after its end marker, or
+// -1 when it cannot be walked there. Segments are walked by their lengths; the
+// compressed data after a start of scan runs to the next marker that is not a
+// stuffed zero, a restart or a fill byte. A progressive picture has several
+// scans with tables between them, so the walk goes on after each.
+function pictureEnd(buf, soi) {
+  let p = soi + 2;
+  let segments = 0;
+  while (p + 2 <= buf.length) {
+    if (buf[p] !== 0xff) return -1;
+    const m = buf[p + 1];
+    if (m === 0xff) {
+      p++;
+      continue;
+    }
+    if (m === 0xd9) return p + 2;
+    if (m === 0x01 || (m >= 0xd0 && m <= 0xd7)) {
+      p += 2;
+      continue;
+    }
+    if (m === 0x00 || m === 0xd8 || ++segments > MAX_SEGMENTS || p + 4 > buf.length) return -1;
+    const len = buf.readUInt16BE(p + 2);
+    if (len < 2 || p + 2 + len > buf.length) return -1;
+    p += 2 + len;
+    if (m !== 0xda) continue;
+    for (;;) {
+      const q = buf.indexOf(0xff, p);
+      if (q === -1 || q + 1 >= buf.length) return -1;
+      const n = buf[q + 1];
+      if (n === 0x00 || (n >= 0xd0 && n <= 0xd7)) p = q + 2;
+      else if (n === 0xff) p = q + 1;
+      else {
+        p = q;
+        break;
+      }
+    }
+  }
+  return -1;
+}
+
+// The end of the last picture of those that follow each other from the start
+// of the file; the length of the file when the first one's end is not found.
+function picturesEnd(buf) {
+  let end = buf.length;
+  let soi = 0;
+  for (let n = 0; n < MAX_IMAGES; n++) {
+    const e = pictureEnd(buf, soi);
+    if (e === -1) break;
+    end = e;
+    if (!isJpeg(buf.subarray(e))) break;
+    soi = e;
+  }
+  return end;
 }
 
 function startsWith(buf, seg, header) {
@@ -361,7 +424,8 @@ function scrubPhotoshop(buf, seg) {
 // A copy of the photo without its location, and what was done to it.
 function scrubLocation(input) {
   if (!isJpeg(input)) throw new Error('not a JPEG');
-  const buf = Buffer.from(input);
+  const end = picturesEnd(input);
+  const buf = Buffer.from(input.subarray(0, end));
   let gpsBlocks = 0;
   let blanked = 0;
   let xmpValues = 0;
@@ -389,6 +453,8 @@ function scrubLocation(input) {
     blanked,
     xmpValues,
     iimValues,
+    // What followed the last picture and was cut, in bytes.
+    trailingBytes: input.length - end,
     locationRemoved: gpsBlocks + blanked + xmpValues + iimValues > 0
   };
 }

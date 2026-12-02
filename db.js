@@ -3586,6 +3586,24 @@ const MIGRATIONS = [
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_batch_checks_open ON batch_checks(batch_id) WHERE checked_at IS NULL'
       );
     }
+  },
+  {
+    version: 130,
+    description: 'Wix: die Zugangsdaten gehen, seit es den Kanal nicht mehr gibt',
+    fn(db) {
+      // Mit dem Wix-Kanal ist auch seine Karte in den Einstellungen weg, und mit
+      // ihr der einzige Weg, den API-Key wieder zu leeren. Die Zeile hielte ihn
+      // sonst fuer immer, ohne dass ihn noch etwas liest. Nur diese eine Zeile:
+      // Bestellungen mit channel 'wix', ihre Positionen und Markierungen sind
+      // Geschichte und bleiben, wie sie sind.
+      //
+      // secure_delete wie in v92, damit der Key nicht in den freien Seiten der
+      // Datei liegen bleibt; openDb leert danach das WAL.
+      db.exec('PRAGMA secure_delete = ON');
+      const weg = db.prepare("DELETE FROM sales_channel_config WHERE channel = 'wix'").run().changes;
+      db.exec('PRAGMA secure_delete = OFF');
+      if (weg) _walLeeren = true;
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -3978,9 +3996,14 @@ function _shelfEtikett(v) {
 // Koernerbrut beimpft wurde mit Beuteln, die nie eingebucht waren (gemacht,
 // aber kein Add, kein Zaehlen). Die waren also da; das holt sie nach, so dass
 // das Fach bei 0 steht und frei nur noch sagt, was offenen Bestellungen fehlt.
-// Ohne eigene Transaktion: laeuft auch innerhalb einer fremden. itemId engt
-// auf einen Artikel ein. Gibt die Zahl der Korrekturen zurueck.
-function floorShelfStock(db, itemId) {
+// Nur direkt nach syncShelfOrders: der Import setzt eine Bestellung sofort auf
+// storniert, damit faellt sie aus held, ihre Beutel legt aber erst der Abgleich
+// zurueck. Dazwischen hielte der Boden sie fuer weg, und der Abgleich legte sie
+// ein zweites Mal ins Fach. Ohne eigene Transaktion: laeuft auch innerhalb
+// einer fremden. itemId engt auf einen Artikel ein. ref: die Bestellung
+// (orders.id), deren Gepackt das Fach hebt; _unfloorShelfStock nimmt genau
+// diese Zeilen zurueck. Gibt die Zahl der Korrekturen zurueck.
+function floorShelfStock(db, itemId, ref) {
   const one = itemId == null ? null : Number(itemId);
   const rows = db.prepare('SELECT id, stock FROM shelf_items WHERE stock < 0 AND (? IS NULL OR id = ?)').all(one, one);
   if (!rows.length) return 0;
@@ -3992,17 +4015,42 @@ function floorShelfStock(db, itemId) {
     if (r.stock + held >= 0) continue;
     const running = -held;
     db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, r.id);
-    db.prepare("INSERT INTO shelf_log(time, item_id, kind, delta, running, held) VALUES(?,?,'floor',?,?,?)").run(
+    db.prepare("INSERT INTO shelf_log(time, item_id, kind, delta, running, held, ref) VALUES(?,?,'floor',?,?,?,?)").run(
       now,
       r.id,
       running - r.stock,
       running,
-      held
+      held,
+      ref == null ? null : String(ref)
     );
     moves++;
   }
   if (moves) incrementDataVersion(db);
   return moves;
+}
+
+// Gepackt zurueckgenommen, meist weil vertippt: dann waren die Beutel nie weg,
+// und der Boden, den dieses Packen gezogen hat, hatte keinen Grund. Er wird
+// zurueckgebucht wie ein Rueckgaengig (undoShelfMove), sonst stuenden Beutel
+// im Regal, die es nicht gibt. ref wie bei floorShelfStock. Ohne eigene
+// Transaktion. Gibt die Zahl der zurueckgenommenen Zeilen zurueck.
+function _unfloorShelfStock(db, ref) {
+  const rows = db
+    .prepare("SELECT id, item_id, delta FROM shelf_log WHERE kind='floor' AND undone=0 AND ref=? ORDER BY id")
+    .all(String(ref));
+  if (!rows.length) return 0;
+  const now = new Date().toISOString();
+  for (const r of rows) {
+    const cur = db.prepare('SELECT stock FROM shelf_items WHERE id=?').get(r.item_id);
+    const running = cur.stock - r.delta;
+    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, r.item_id);
+    db.prepare('UPDATE shelf_log SET undone=1 WHERE id=?').run(r.id);
+    db.prepare(
+      "INSERT INTO shelf_log(time, item_id, kind, delta, running, ref, undone) VALUES(?,?,'undo',?,?,?,1)"
+    ).run(now, r.item_id, -r.delta, running, String(ref));
+  }
+  incrementDataVersion(db);
+  return rows.length;
 }
 
 function listShelfItems(db) {
@@ -4109,7 +4157,10 @@ function updateShelfItem(db, id, patch) {
 // Raus darf nicht mehr nehmen, als frei ist: dann stimmt die Zahl schon nicht,
 // und das soll gezaehlt werden statt stumm auf 0 zu fallen.
 function moveShelfStock(db, id, change, userId) {
-  // Erst auf "im Regal 0" heben, sonst verschwindet ein Add im alten Loch.
+  // Erst abgleichen: eine Stornierung, die der Abgleich noch nicht zurueckgelegt
+  // hat, zaehlte sonst beim Zaehlen und beim Boden als weg und kaeme danach
+  // doppelt. Dann auf "im Regal 0" heben, sonst verschwindet ein Add im alten Loch.
+  syncShelfOrders(db);
   floorShelfStock(db, id);
   const cur = db.prepare('SELECT * FROM shelf_items WHERE id=?').get(Number(id));
   if (!cur) throw new Error('Den Artikel gibt es nicht mehr. Lade die Seite neu.');
@@ -4236,7 +4287,8 @@ function setShelfSku(db, itemId, sku, perUnit) {
 // Bestellungen aus dem Bestellungen-Hub (Billbee) gegen das Regal buchen.
 // Je Bestellung und SKU wird nur der Unterschied zum schon Gebuchten gebucht:
 // neu bestellt nimmt raus, storniert legt zurueck, ein zweiter Abgleich mit
-// derselben Bestellung tut nichts. Der Bestand darf dabei unter 0 gehen: dann
+// derselben Bestellung tut nichts. Storniert nach "Gepackt" legt nichts zurueck:
+// die Beutel sind mit dem Paket raus. Der Bestand darf dabei unter 0 gehen: dann
 // ist mehr verkauft als da war, und das soll man sehen, nicht wegrunden.
 // Gibt die Zahl der gebuchten Zeilen zurueck.
 function syncShelfOrders(db) {
@@ -4248,7 +4300,10 @@ function syncShelfOrders(db) {
   // ist die Zeile oder die Zuordnung inzwischen weg).
   const ordered = db
     .prepare(
-      `SELECT o.id AS orderId, o.channel_order_id AS ref, o.status, o.imported, i.channel_sku AS sku, SUM(i.qty) AS n
+      `SELECT o.id AS orderId, o.channel_order_id AS ref, o.status, o.imported, i.channel_sku AS sku, SUM(i.qty) AS n,
+              EXISTS (SELECT 1 FROM order_marks m
+                       WHERE m.channel = o.channel AND m.channel_order_id = o.channel_order_id
+                         AND m.kind = 'packed') AS packed
          FROM order_items i JOIN orders o ON o.id = i.order_id
         WHERE i.qty > 0 AND i.channel_sku IS NOT NULL AND i.channel_sku <> ''
           AND lower(i.channel_sku) IN (SELECT lower(sku) FROM shelf_item_skus)
@@ -4265,7 +4320,10 @@ function syncShelfOrders(db) {
     const p = plan.get(k) || { orderId: r.orderId, sku: r.sku, booked: null };
     // Vor dem Anhaengen der SKU gekommen und nie gebucht: nicht nachbuchen.
     if (!p.booked && String(r.imported) < String(m.created)) continue;
-    p.want = { itemId: m.item_id, qty: r.status === 'cancelled' ? 0 : r.n * m.per_unit };
+    // Gepackt und danach storniert oder erstattet: die Beutel sind beim Kunden,
+    // nicht im Fach. Kommt das Paket zurueck, bucht man sie mit Rein ein.
+    const cancelled = r.status === 'cancelled' && !r.packed;
+    p.want = { itemId: m.item_id, qty: cancelled ? 0 : r.n * m.per_unit };
     p.ref = r.ref;
     plan.set(k, p);
   }
@@ -4286,10 +4344,15 @@ function syncShelfOrders(db) {
     logIns.run(now, itemId, delta, running, ref || null);
     moves++;
   };
-  _blockTx(db, () => {
+  // Ein Savepoint, keine eigene Transaktion: Gepackt gleicht vorher ab, auch
+  // mitten im Etikett-Scan (setOrderMark).
+  withSavepoint(db, 'mt_shelf_orders', () => {
     for (const p of plan.values()) {
-      const ref = p.ref || (refOf.get(p.orderId) || {}).ref;
       const want = p.want || { itemId: p.booked.item_id, qty: 0 };
+      // Schon so gebucht: nichts zu schreiben. Der Abgleich laeuft auch vor jedem
+      // Gepackt und jeder Regalbuchung, und gebucht ist meist alles.
+      if (p.booked && p.booked.item_id === want.itemId && p.booked.qty === want.qty) continue;
+      const ref = p.ref || (refOf.get(p.orderId) || {}).ref;
       if (p.booked && p.booked.item_id !== want.itemId) {
         // Die SKU haengt jetzt an einem anderen Fach: dem alten zurueck, dem neuen ab.
         book(p.booked.item_id, p.booked.qty, ref);
@@ -4907,6 +4970,15 @@ function getStockBagZoneMap(db) {
   for (const [bag, zone] of getBagZoneMap(db)) if (!contam.has(zone)) out.set(bag, zone);
   return out;
 }
+
+/** A bag that never had a place: no ADD, MOVE or REMOVE in the scan log. Since
+ * #887 and #891 that is every bag of a new batch until someone scans it onto a
+ * shelf. It stands in no zone, so getStockBagZoneMap does not know it, but it
+ * is there: a count of stock includes it, as _grainKgOf in app.js does, and a
+ * count per zone or rack has nowhere to put it. An SQL condition on a row of
+ * `bags` named b, answered per bag through idx_scanlog_bag. */
+const SQL_OHNE_PLATZ = `NOT EXISTS (SELECT 1 FROM scan_log s WHERE s.bag = b.bag_id
+   AND s.action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE'))`;
 
 /** Apply a single scan_log entry to the cache (incremental update path).
  * Called from every write site that inserts into scan_log so consumers
@@ -5676,6 +5748,24 @@ function revokeUserCredentials(db, userId) {
   db.exec('BEGIN');
   try {
     deleteAuthArtifactsNoTxn(db, userId);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// After a backup is restored: the same grants as above, for every account.
+// A backup holds them like any other row, so a session or a refresh token
+// revoked after it was taken came back with the restore. CalDAV app passwords
+// stay: they are secrets the backup holds like passwords, not grants, and the
+// restore tells the admin about them instead.
+function revokeAllCredentials(db) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM oauth_tokens').run();
+    db.prepare('DELETE FROM oauth_codes').run();
+    db.prepare('DELETE FROM sessions').run();
     db.exec('COMMIT');
   } catch (e) {
     db.exec('ROLLBACK');
@@ -6790,6 +6880,22 @@ function _defaultBagIds(batchId, n) {
 }
 
 function insertBatch(db, b, deltas, userId) {
+  db.exec('BEGIN');
+  try {
+    const r = insertBatchNoTxn(db, b, deltas, userId);
+    incrementDataVersion(db);
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// insertBatch inside a transaction the caller holds (zaehleKoernerbrut). Like
+// appendScanEntriesNoTxn, the caller is responsible for BEGIN/COMMIT and for
+// calling incrementDataVersion().
+function insertBatchNoTxn(db, b, deltas, userId) {
   if (!Number.isFinite(b.qty) || b.qty < 1) throw new Error('qty must be >= 1');
   if (!Number.isFinite(b.days) || b.days < 1) throw new Error('days must be >= 1');
   // Resolve strainId → species + strain text
@@ -6826,88 +6932,80 @@ function insertBatch(db, b, deltas, userId) {
       throw new Error('Substrate composition must total 100% (got ' + summe.toFixed(1) + '%)');
     }
   }
-  // Vor BEGIN geprüft: ein vertippter pH soll nichts anlegen, nicht halb.
+  // Vor dem ersten Schreiben geprüft: ein vertippter pH soll nichts anlegen, nicht halb.
   const ph = _phOf(b.ph);
-  db.exec('BEGIN');
-  try {
-    const sub = b.substrate || {};
-    // grain_rh applies to any batch with a grain portion (pure grain batches and
-    // all-in-one block batches alike); pure block batches simply pass nothing.
-    const grainRh = Number.isFinite(b.grainRh) ? b.grainRh : 0;
-    db.prepare(
-      `INSERT INTO batches(batch_id,species,strain,strain_id,qty,days,sub_hardwood,sub_wheatbran,sub_rh,sub_gypsum,bag_kg,batch_type,source_id,notes,strain_text,created,due,grain_rh,sub_coir,grain_kg,sub_soyhull) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(
-      b.batchId,
-      species,
-      strain,
-      strainId,
-      b.qty,
-      b.days,
-      sub.hardwood || 0,
-      sub.wheatbran || 0,
-      sub.rh || 0,
-      sub.gypsum ? 1 : 0,
-      b.bagKg || 3,
-      b.batchType || 'block',
-      b.sourceId || null,
-      b.notes || '',
-      b.strainText || '',
-      b.created,
-      b.due,
-      grainRh,
-      sub.coir || 0,
-      b.grainKg || 0,
-      sub.soyhull || 0
+  const sub = b.substrate || {};
+  // grain_rh applies to any batch with a grain portion (pure grain batches and
+  // all-in-one block batches alike); pure block batches simply pass nothing.
+  const grainRh = Number.isFinite(b.grainRh) ? b.grainRh : 0;
+  db.prepare(
+    `INSERT INTO batches(batch_id,species,strain,strain_id,qty,days,sub_hardwood,sub_wheatbran,sub_rh,sub_gypsum,bag_kg,batch_type,source_id,notes,strain_text,created,due,grain_rh,sub_coir,grain_kg,sub_soyhull) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  ).run(
+    b.batchId,
+    species,
+    strain,
+    strainId,
+    b.qty,
+    b.days,
+    sub.hardwood || 0,
+    sub.wheatbran || 0,
+    sub.rh || 0,
+    sub.gypsum ? 1 : 0,
+    b.bagKg || 3,
+    b.batchType || 'block',
+    b.sourceId || null,
+    b.notes || '',
+    b.strainText || '',
+    b.created,
+    b.due,
+    grainRh,
+    sub.coir || 0,
+    b.grainKg || 0,
+    sub.soyhull || 0
+  );
+  if (ph != null) db.prepare('UPDATE batches SET ph=? WHERE batch_id=?').run(ph, b.batchId);
+  // v67: a Charge portioned out of a mix records which mix and how much,
+  // and takes those kilograms out of it here — inside this transaction, so
+  // bags and remaining substrate can never disagree.
+  if (b.substrateBatch) {
+    db.prepare(`UPDATE batches SET substrate_batch_id=?, substrate_kg=?, sub_corn=? WHERE batch_id=?`).run(
+      b.substrateBatch.id,
+      b.substrateBatch.drawKg,
+      (b.substrate && b.substrate.corn) || 0,
+      b.batchId
     );
-    if (ph != null) db.prepare('UPDATE batches SET ph=? WHERE batch_id=?').run(ph, b.batchId);
-    // v67: a Charge portioned out of a mix records which mix and how much,
-    // and takes those kilograms out of it here — inside this transaction, so
-    // bags and remaining substrate can never disagree.
-    if (b.substrateBatch) {
-      db.prepare(`UPDATE batches SET substrate_batch_id=?, substrate_kg=?, sub_corn=? WHERE batch_id=?`).run(
-        b.substrateBatch.id,
-        b.substrateBatch.drawKg,
-        (b.substrate && b.substrate.corn) || 0,
-        b.batchId
-      );
-      // The kilograms are already on the batch row, so the remainder is derived
-      // rather than passed — one authority for it instead of two.
-      _recalcSubstrateRemaining(db, b.substrateBatch.subId);
-    }
-    const ins = db.prepare('INSERT INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
-    for (const item of b.bags || []) {
-      if (typeof item === 'string') {
-        ins.run(item, b.batchId, b.bagKg || 3);
-      } else {
-        ins.run(item.id, b.batchId, item.bagKg || b.bagKg || 3);
-      }
-    }
-    const bagIds = (b.bags || []).map((x) => (typeof x === 'string' ? x : x.id));
-    // Assign numeric barcodes to all new bags
-    const bagBarcodes = assignBarcodes(db, 'bag', bagIds);
-    // Apply inventory deltas inside the same transaction so an under-stock
-    // failure or invalid material rolls the batch back too.
-    // I-22: forward `userId` so each row in `inventory_log` records the actor.
-    if (Array.isArray(deltas)) {
-      for (const d of deltas) {
-        applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, d.type || 'batch', d.ref || b.batchId, userId || null);
-      }
-    }
-    // Koernerbrut, heute angesetzt: die Beutel kommen aus dem Regal
-    // (_bookShelfSpawn). Der Aufrufer sagt es mit shelfDraw, wie er mit deltas
-    // sagt, ob Korn abgeht; Bestand aus der Inventur schickt es nicht.
-    let shelfMoves = [];
-    if (batchType === 'grain' && b.shelfDraw === true) {
-      db.prepare('UPDATE batches SET shelf_draw=? WHERE batch_id=?').run(new Date().toISOString(), b.batchId);
-      shelfMoves = _bookShelfSpawn(db, b.batchId, userId);
-    }
-    incrementDataVersion(db);
-    db.exec('COMMIT');
-    return { bagBarcodes, shelfMoves };
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
+    // The kilograms are already on the batch row, so the remainder is derived
+    // rather than passed — one authority for it instead of two.
+    _recalcSubstrateRemaining(db, b.substrateBatch.subId);
   }
+  const ins = db.prepare('INSERT INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
+  for (const item of b.bags || []) {
+    if (typeof item === 'string') {
+      ins.run(item, b.batchId, b.bagKg || 3);
+    } else {
+      ins.run(item.id, b.batchId, item.bagKg || b.bagKg || 3);
+    }
+  }
+  const bagIds = (b.bags || []).map((x) => (typeof x === 'string' ? x : x.id));
+  // Assign numeric barcodes to all new bags
+  const bagBarcodes = assignBarcodes(db, 'bag', bagIds);
+  // Apply inventory deltas inside the same transaction so an under-stock
+  // failure or invalid material rolls the batch back too.
+  // I-22: forward `userId` so each row in `inventory_log` records the actor.
+  if (Array.isArray(deltas)) {
+    for (const d of deltas) {
+      applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, d.type || 'batch', d.ref || b.batchId, userId || null);
+    }
+  }
+  // Koernerbrut, heute angesetzt: die Beutel kommen aus dem Regal
+  // (_bookShelfSpawn). Der Aufrufer sagt es mit shelfDraw, wie er mit deltas
+  // sagt, ob Korn abgeht; Bestand aus der Inventur schickt es nicht.
+  let shelfMoves = [];
+  if (batchType === 'grain' && b.shelfDraw === true) {
+    db.prepare('UPDATE batches SET shelf_draw=? WHERE batch_id=?').run(new Date().toISOString(), b.batchId);
+    shelfMoves = _bookShelfSpawn(db, b.batchId, userId);
+  }
+  return { bagBarcodes, shelfMoves };
 }
 
 function updateBatchField(db, batchId, fields) {
@@ -6998,6 +7096,11 @@ function renameBatch(db, oldId, newId, wer) {
     };
     renameBagsIn('bags', 'bag_id', 'batch_id');
     renameBagsIn('scan_log', 'bag', 'batch');
+    // Entries without a batch still belong to their bag: a contamination report
+    // filed by bag only books it out with batch NULL. Left on the old id, the
+    // renamed bag would be back in stock. By the bag list, as for the tables
+    // without a batch column.
+    renameBagRows('UPDATE scan_log SET bag=? WHERE bag=? AND batch IS NULL');
     db.prepare('UPDATE scan_log SET batch=? WHERE batch=?').run(newId, oldId);
     // P-06: bag IDs were renamed in scan_log — invalidate the cache.
     invalidateBagZoneCache(db);
@@ -7019,14 +7122,24 @@ function renameBatch(db, oldId, newId, wer) {
     // I-06: contamination reports also reference batch_id and bag_id; without these
     // updates the reports would orphan and the contamination history for the batch would
     // disappear from the UI after a rename.
-    // Bag ids first, while batch_id still names the old Charge.
+    // Bag ids first, while batch_id still names the old Charge. A report filed
+    // with only a bag id has batch_id NULL and goes by the bag list instead.
     renameBagsIn('contamination_reports', 'bag_id', 'batch_id');
+    renameBagRows('UPDATE contamination_reports SET bag_id=? WHERE bag_id=? AND batch_id IS NULL');
     db.prepare('UPDATE contamination_reports SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     db.prepare('UPDATE batches SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     db.prepare('UPDATE bags SET batch_id=? WHERE batch_id=?').run(newId, oldId);
     // Reservierungen aus Bestellungen zeigen auch auf die Charge. Ohne diese
     // Zeile scheiterte das COMMIT am Fremdschluessel, sobald eine bestand.
     db.prepare('UPDATE order_allocations SET batch_id=? WHERE batch_id=?').run(newId, oldId);
+    // Charge pruefen (v129): die Pruefungen und ihre Glocken. Unter der alten
+    // Kennung faende der 15-Minuten-Lauf keinen Beutel mehr und schloesse eine
+    // offene Pruefung als leer, waehrend die Beutel noch stehen; und "Geprueft"
+    // naehme keine Glocke mehr weg.
+    db.prepare('UPDATE batch_checks SET batch_id=? WHERE batch_id=?').run(newId, oldId);
+    db.prepare(
+      "UPDATE notifications SET link_id=? WHERE type='batch_check' AND link_type='batch_check' AND link_id=?"
+    ).run(newId, oldId);
     _verknuepfungUmbenannt(db, 'batchId', oldId, newId, wer);
     // Update barcode registry: rename entity_id for bags that were renamed
     renameBagRows("UPDATE barcodes SET entity_id=? WHERE entity_type='bag' AND entity_id=?");
@@ -7063,6 +7176,16 @@ function renameCulture(db, oldId, newId, wer) {
   }
 }
 
+// A culture or bag id the request wants is already taken. server.js answers
+// this with 409 and the ids (safeErr), so the phone can say which and fetch the
+// current list instead of printing a label that already hangs on something.
+function _idTaken(what, ids) {
+  const e = new Error('A ' + what + ' with ID "' + ids[0] + '" already exists');
+  e.code = 'ID_TAKEN';
+  e.taken = ids;
+  return e;
+}
+
 function addBagsToBatch(db, batchId, newBags, newQty, bagKg, userId) {
   db.exec('BEGIN');
   try {
@@ -7077,9 +7200,33 @@ function addBagsToBatch(db, batchId, newBags, newQty, bagKg, userId) {
     let weight = bagKg;
     if (weight == null) weight = batch.bag_kg || 3;
 
-    // Only bags that really went in cost anything. A repeated request (double
-    // tap, retry after a timeout) or a bag id another Charge already holds is
-    // ignored by the insert, and used to be charged to the stock regardless.
+    // A phone numbers new bags from its own list, which can be stale: two
+    // phones adding to the same Charge send the same ids. The second request's
+    // bags used to be dropped by the insert below while the answer was still
+    // "ok" with the barcodes of the first phone's bags, and the second phone
+    // printed them again. Any id that is taken refuses the whole request. The
+    // one exception is the same request again (a retry): every id already in
+    // this Charge at this weight. That writes nothing — not the count, which
+    // may be stale by now — and says replay, because a second phone sending
+    // exactly the same looks no different here.
+    const have = db.prepare('SELECT batch_id, bag_kg FROM bags WHERE bag_id=?');
+    const taken = [];
+    let same = 0;
+    for (const id of newBags) {
+      const r = have.get(id);
+      if (!r) continue;
+      taken.push(id);
+      if (r.batch_id === batchId && r.bag_kg === weight) same++;
+    }
+    if (taken.length) {
+      if (same < newBags.length) throw _idTaken('bag', taken);
+      const bagBarcodes = assignBarcodes(db, 'bag', newBags);
+      db.exec('COMMIT');
+      return { bagBarcodes, shelfMoves: [], replay: true };
+    }
+
+    // Only bags that really went in cost anything. The check above leaves the
+    // insert one thing to ignore: the same id twice in one request.
     const ins = db.prepare('INSERT OR IGNORE INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
     const inserted = [];
     for (const id of newBags) {
@@ -7511,15 +7658,23 @@ function altesEtikettAufnehmen(db, barcode) {
   return { id: a.entity_id, barcode: neu };
 }
 
-function deleteLastScanEntries(db, n) {
+// The newest n scans of one user, and only theirs. This used to take the newest
+// n rows of the whole log: with several people scanning at once, undoing your
+// own last moves took back a colleague's. The app's undo deletes each entry by
+// its id (locUndo); this is what is left for "my last n". Without a user it
+// takes back nothing. Returns how many rows went.
+function deleteLastScanEntries(db, n, userId) {
   db.exec('BEGIN');
   try {
-    db.prepare('DELETE FROM scan_log WHERE id IN (SELECT id FROM scan_log ORDER BY id DESC LIMIT ?)').run(n);
+    const r = db
+      .prepare('DELETE FROM scan_log WHERE id IN (SELECT id FROM scan_log WHERE user_id = ? ORDER BY id DESC LIMIT ?)')
+      .run(userId ?? null, n);
     // P-06: rows removed — incremental update not possible without re-reading,
     // so invalidate and let the next read rebuild from scratch.
     invalidateBagZoneCache(db);
     incrementDataVersion(db);
     db.exec('COMMIT');
+    return Number(r.changes);
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
@@ -7749,10 +7904,22 @@ function validateCultureParent(db, type, parentId) {
 function insertCultures(db, cultures) {
   if (!cultures.length) return;
   const ins = db.prepare(
-    `INSERT INTO cultures(id,type,species,strain,strain_id,parent_id,source,status,notes,created,strain_text,ml,stueck) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)
-     ON CONFLICT(id) DO UPDATE SET type=excluded.type, species=excluded.species, strain=excluded.strain, strain_id=excluded.strain_id,
-       parent_id=excluded.parent_id, source=excluded.source, status=excluded.status, notes=excluded.notes, created=excluded.created, strain_text=excluded.strain_text, ml=excluded.ml, stueck=excluded.stueck`
+    `INSERT INTO cultures(id,type,species,strain,strain_id,parent_id,source,status,notes,created,strain_text,ml,stueck) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)`
   );
+  // A phone numbers new cultures from its own list, which can be stale: two
+  // phones making the same kind on the same day send the same ids. This used to
+  // be an upsert, so the second request rewrote the first culture (size,
+  // lineage, notes, date, and status back to active — a used syringe was in
+  // stock again) and both phones printed the same barcode. Now a taken id
+  // refuses the whole request (_idTaken, 409). The same request again (a
+  // retry) finds every row exactly as it would write it; that writes nothing
+  // and says replay, because a second phone sending the very same content
+  // looks no different here.
+  const have = db.prepare(
+    'SELECT id,type,species,strain,strain_id,parent_id,source,status,notes,created,strain_text,ml,stueck FROM cultures WHERE id=?'
+  );
+  const taken = [];
+  let same = 0;
   // Wrap the whole batch so a validation failure on culture N doesn't leave
   // cultures 1..N-1 committed without barcodes or a version bump (the callers
   // — POST /api/cultures and the MCP create_culture tool — don't wrap it).
@@ -7785,7 +7952,7 @@ function insertCultures(db, cultures) {
           strain = ms.kuerzel;
         }
       }
-      ins.run(
+      const row = [
         c.id,
         c.type,
         species,
@@ -7799,7 +7966,26 @@ function insertCultures(db, cultures) {
         c.strainText || '',
         syringeMl(c.type, c.ml),
         duebelStueck(c.type, c.stueck)
+      ];
+      // Checked as the loop goes, after the rows before it went in: the same
+      // id twice in one request finds the first one taken.
+      const old = have.get(c.id);
+      if (old) {
+        taken.push(c.id);
+        if (Object.values(old).every((v, i) => v === row[i])) same++;
+        continue;
+      }
+      ins.run(...row);
+    }
+    if (taken.length) {
+      if (same < cultures.length) throw _idTaken('culture', taken);
+      const cultureBarcodes = assignBarcodes(
+        db,
+        'culture',
+        cultures.map((c) => c.id)
       );
+      db.exec('COMMIT');
+      return { cultureBarcodes, replay: true };
     }
     // Assign numeric barcodes to all new cultures
     const cultureBarcodes = assignBarcodes(
@@ -8066,7 +8252,9 @@ function readTaskById(db, id) {
     caldavSynced: r.caldav_synced,
     private: r.private === 1,
     recurrence: r.recurrence || null,
-    recurrenceUntil: r.recurrence_until || null
+    recurrenceUntil: r.recurrence_until || null,
+    // The pushes write this row, and taskToVTODO writes 0 for a row without it.
+    sequence: r.sequence || 0
   };
 }
 
@@ -14834,9 +15022,17 @@ function unresolveContaminationReport(db, id) {
 
 // Die Beutel einer Charge, die noch im Bestand stehen. Die Kennungen kommen aus
 // bags und aus dem Scan-Log: aeltere Chargen haben nicht jeden Beutel in bags.
+// Ein Beutel ohne Platz (SQL_OHNE_PLATZ) steht auch da: seit #887 und #891 jeder
+// einer neuen Charge, bis jemand ihn ins Fach scannt.
 function batchStockBags(db, batchId) {
   if (!batchId) return [];
   const imRegal = getStockBagZoneMap(db);
+  const ohnePlatz = new Set(
+    db
+      .prepare(`SELECT b.bag_id FROM bags b WHERE b.batch_id = ? AND ${SQL_OHNE_PLATZ}`)
+      .all(batchId)
+      .map((r) => r.bag_id)
+  );
   const ids = db
     .prepare(
       `SELECT bag_id AS bag FROM bags WHERE batch_id = ?
@@ -14844,7 +15040,7 @@ function batchStockBags(db, batchId) {
     )
     .all(batchId, batchId)
     .map((r) => r.bag);
-  return ids.filter((b) => imRegal.has(b));
+  return ids.filter((b) => imRegal.has(b) || ohnePlatz.has(b));
 }
 
 // Die Charge eines Beutels: aus der Meldung, sonst aus bags, sonst aus dem Log.
@@ -14863,9 +15059,14 @@ function batchOfBag(db, bagId) {
 // bleibt bei null. Gibt { id, batchId, left, opened } zurueck; opened heisst,
 // die Pruefung ist neu (dann laeutet die Glocke). Laeuft in der Transaktion
 // der Meldung, also ohne eigene.
-function openBatchCheck(db, batchId, userId) {
+//
+// `gemeldet`: die Beutel dieser Meldung. Sie zaehlen nicht zu denen, die noch
+// anzusehen sind, auch wenn sie noch stehen (auto_move: false); sonst hiesse
+// es "die anderen 4 Beutel", und der kaputte waere einer davon.
+function openBatchCheck(db, batchId, userId, gemeldet = []) {
   if (!batchId) return null;
-  const left = batchStockBags(db, batchId).length;
+  const ohne = new Set(gemeldet.filter(Boolean).map((b) => String(b).toUpperCase()));
+  const left = batchStockBags(db, batchId).filter((b) => !ohne.has(String(b).toUpperCase())).length;
   const now = new Date().toISOString();
   const offen = db.prepare('SELECT id FROM batch_checks WHERE batch_id = ? AND checked_at IS NULL').get(batchId);
   if (offen) {
@@ -14894,11 +15095,27 @@ function listBatchChecks(db) {
 
 // Die Glocke zu einer Pruefung, bei allen: weg, wenn sie zu ist; mit undo
 // wieder da. Gelesen bleibt sie.
-function _batchCheckGlocke(db, batchId, undo) {
+//
+// Zurueck kommen nur die Glocken dieser Pruefung (`check`, ihre Zeile): die ab
+// ihrer Oeffnung entstanden, und vor der einer spaeteren derselben Charge.
+// Sonst kaemen die einer frueheren, laengst geprueften mit, und jeder haette
+// zwei Glocken fuer eine offene Pruefung.
+function _batchCheckGlocke(db, batchId, undo, check) {
+  if (!undo) {
+    db.prepare(
+      `UPDATE notifications SET dismissed = 1, read = 1
+        WHERE type = 'batch_check' AND link_type = 'batch_check' AND link_id = ?`
+    ).run(batchId);
+    return;
+  }
+  const bis = db
+    .prepare('SELECT MIN(opened_at) AS t FROM batch_checks WHERE batch_id = ? AND opened_at > ?')
+    .get(batchId, check.opened_at).t;
   db.prepare(
-    `UPDATE notifications SET ${undo ? 'dismissed = 0' : 'dismissed = 1, read = 1'}
-      WHERE type = 'batch_check' AND link_type = 'batch_check' AND link_id = ?`
-  ).run(batchId);
+    `UPDATE notifications SET dismissed = 0
+      WHERE type = 'batch_check' AND link_type = 'batch_check' AND link_id = ?
+        AND created >= ? AND (? IS NULL OR created < ?)`
+  ).run(batchId, check.opened_at, bis, bis);
 }
 
 // "Geprueft": die Pruefung ist zu, fuer alle. undo=true macht sie wieder auf,
@@ -14921,7 +15138,7 @@ function closeBatchCheck(db, id, userId, undo = false) {
       .run(new Date().toISOString(), userId || null, id);
   }
   if (!r.changes) return false;
-  _batchCheckGlocke(db, row.batch_id, undo);
+  _batchCheckGlocke(db, row.batch_id, undo, row);
   incrementDataVersion(db);
   return true;
 }
@@ -14969,6 +15186,7 @@ const SAFE_ERROR_PREFIXES = [
   'Rack already exists:',
   'A batch with ID ',
   'A culture with ID ',
+  'A bag with ID ',
   'Unknown zone:',
   // Validation — db.js
   'invalid material:',
@@ -15522,34 +15740,6 @@ function _insertOrderItems(db, orderId, channel, items) {
   }
 }
 
-/**
- * Which orders have already been filed into Billbee.
- *
- * One `meta` row per pushed order rather than a high-water mark, because the two
- * fail differently and only one of them fails safely. A mark says "Billbee has
- * this sale"; anything unmarked is simply pushed on the next run. So a push that
- * fails — a key not yet approved, a 429, the server restarting mid-run — is
- * retried by itself, and one that never happened is not skipped because a later
- * order moved a watermark past it. A duplicated sale in the merchant's books is
- * much worse than a repeated attempt.
- *
- * Even thousands of such rows are nothing for SQLite.
- */
-const BILLBEE_PUSH_PREFIX = 'billbee_push:';
-function _billbeePushKey(channel, channelOrderId) {
-  return BILLBEE_PUSH_PREFIX + channel + ':' + String(channelOrderId);
-}
-function billbeePushedAt(db, channel, channelOrderId) {
-  if (!channel || channelOrderId == null) return null;
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(_billbeePushKey(channel, channelOrderId));
-  return (row && row.value) || null;
-}
-function markBillbeePushed(db, channel, channelOrderId, at) {
-  db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(
-    _billbeePushKey(channel, channelOrderId),
-    at || new Date().toISOString()
-  );
-}
 function upsertOrder(db, o) {
   if (!o || !o.channel || o.channelOrderId == null) throw new Error('upsertOrder: channel + channelOrderId required');
   const now = new Date().toISOString();
@@ -15815,24 +16005,40 @@ function orderMarksSince(db) {
  */
 function setOrderMark(db, orderId, kind, on, user) {
   if (kind !== 'packed' && kind !== 'made') throw new Error('setOrderMark: invalid kind');
-  const o = db.prepare('SELECT channel, channel_order_id AS coid FROM orders WHERE id = ?').get(orderId);
+  const o = db.prepare('SELECT id, channel, channel_order_id AS coid FROM orders WHERE id = ?').get(orderId);
   if (!o) return false;
-  if (on) {
-    db.prepare(
-      `INSERT INTO order_marks(channel, channel_order_id, kind, marked_by, marked_at) VALUES(?,?,?,?,?)
-       ON CONFLICT(channel, channel_order_id, kind) DO UPDATE SET marked_by = excluded.marked_by, marked_at = excluded.marked_at`
-    ).run(o.channel, o.coid, kind, user || null, new Date().toISOString());
-  } else {
-    db.prepare('DELETE FROM order_marks WHERE channel = ? AND channel_order_id = ? AND kind = ?').run(
-      o.channel,
-      o.coid,
-      kind
-    );
-  }
-  // Gepackt: die Beutel sind aus dem Fach. Waren sie nie eingebucht, faellt das
-  // Fach sonst unter 0.
-  if (kind === 'packed' && on) floorShelfStock(db);
-  incrementDataVersion(db);
+  withSavepoint(db, 'mt_mark', () => {
+    // Gepackt: die Beutel sind aus dem Fach. Waren sie nie eingebucht, faellt das
+    // Fach sonst unter 0, und der Boden hebt es. Vorher abgleichen, so ist die
+    // Bestellung gebucht, auch wenn sie eben erst mit dem Etikett kam. Gehoben
+    // werden nur ihre Faecher, und was dort schon vorher fehlte, vor dem Haken
+    // und ohne ref: die Zeilen mit ihr als ref tragen so genau, was ihr Packen
+    // gehoben hat, und nur das nimmt Zuruecknehmen wieder ab.
+    let shelf = [];
+    if (kind === 'packed' && on) {
+      syncShelfOrders(db);
+      shelf = db
+        .prepare('SELECT DISTINCT item_id AS id FROM shelf_order_booked WHERE order_id = ? AND qty > 0')
+        .all(o.id)
+        .map((r) => r.id);
+      for (const id of shelf) floorShelfStock(db, id);
+    }
+    if (on) {
+      db.prepare(
+        `INSERT INTO order_marks(channel, channel_order_id, kind, marked_by, marked_at) VALUES(?,?,?,?,?)
+         ON CONFLICT(channel, channel_order_id, kind) DO UPDATE SET marked_by = excluded.marked_by, marked_at = excluded.marked_at`
+      ).run(o.channel, o.coid, kind, user || null, new Date().toISOString());
+    } else {
+      db.prepare('DELETE FROM order_marks WHERE channel = ? AND channel_order_id = ? AND kind = ?').run(
+        o.channel,
+        o.coid,
+        kind
+      );
+    }
+    for (const id of shelf) floorShelfStock(db, id, o.id);
+    if (kind === 'packed' && !on) _unfloorShelfStock(db, o.id);
+    incrementDataVersion(db);
+  });
   return true;
 }
 
@@ -15948,9 +16154,12 @@ function undoShippingLabelScan(db, undo, user) {
   return true;
 }
 
-// -- Sales channel config (live order sync: Wix / Etsy / eBay) --
+// -- Sales channel config (live order sync: Etsy / eBay / Billbee) --
 // Reuses the sales_channel_config table (v42). Rows are created lazily.
-const SALES_CHANNELS = ['wix', 'etsy', 'ebay', 'billbee'];
+// Orders keep the channel they came in under after it leaves this list: those
+// imported from Wix, until its connection was removed (v130), still list,
+// filter and count as 'wix'. Only the connection is gone.
+const SALES_CHANNELS = ['etsy', 'ebay', 'billbee'];
 // The two Billbee stands in for. Billbee is not a shop but the merchant's own
 // order hub: it already holds the orders of every channel they sell on, so a shop
 // that is in Billbee *and* connected here directly delivers the same sale twice —
@@ -15958,19 +16167,6 @@ const SALES_CHANNELS = ['wix', 'etsy', 'ebay', 'billbee'];
 // order keyed on the marketplace's own id. Those two keys have nothing to do with
 // each other, so upsertOrder cannot merge them: it files both, and the production
 // planning makes the order twice.
-//
-// **Wix is deliberately not on this list, and must not be added back.** Billbee
-// has no Wix API to read. Its Wix connector parses the order mail Wix sends the
-// merchant, and Wix's current template carries no order data at all — no address,
-// no positions, just a "Bestellung ansehen" link into the dashboard — so Billbee
-// answers it with "Wix Email konnte nicht als Bestell Email erkannt werden".
-// A Wix channel in Billbee therefore never fetches an order, however long it
-// is left running.
-//
-// So Billbee cannot cover Wix, and standing the direct Wix connection down for it
-// would drop those orders out of *both* systems rather than move them between
-// them. The direct connection stays on and feeds Billbee instead — see
-// billbee.pushOrder in channels.js.
 const BILLBEE_SUPERSEDES = ['etsy', 'ebay'];
 function _ensureChannelRow(db, channel) {
   db.prepare('INSERT OR IGNORE INTO sales_channel_config(channel, created) VALUES(?, ?)').run(
@@ -16046,15 +16242,9 @@ function listChannelConfigs(db) {
       hasApiKey: !!cfg.apiKey,
       hasClientSecret: !!cfg.clientSecret,
       hasWebhookSecret: !!cfg.webhookSecret,
-      // Each channel is "connected" once it holds what its own auth needs: Wix an
-      // API key + site, Billbee a key plus the login it belongs to, the two OAuth
-      // channels a token.
-      connected:
-        c === 'wix'
-          ? !!cfg.apiKey && !!cfg.siteId
-          : c === 'billbee'
-            ? !!cfg.apiKey && !!cfg.clientId && !!cfg.clientSecret
-            : !!cfg.accessToken,
+      // Each channel is "connected" once it holds what its own auth needs: Billbee
+      // a key plus the login it belongs to, the two OAuth channels a token.
+      connected: c === 'billbee' ? !!cfg.apiKey && !!cfg.clientId && !!cfg.clientSecret : !!cfg.accessToken,
       tokenExpires: cfg.tokenExpires,
       lastSync: cfg.lastSync,
       lastError: cfg.lastError
@@ -16579,18 +16769,20 @@ function unsavedLabels(db, now = new Date(), graceMs = 5 * 60 * 1000) {
 // was noch waechst, ohne die in der Kontamination. Der Vorrat fuer die
 // Bloecke, gegen min_spawn_kg; die
 // Beutel, die ein Shop verkauft, zaehlt _grainSaleStock je Groesse.
+// Beutel ohne Platz (SQL_OHNE_PLATZ) zaehlen mit: seit #887 steht neue
+// Koernerbrut bis nach der Pruefung nirgends.
 function _grainKgOnShelf(db, nowIso) {
   const imRegal = getStockBagZoneMap(db);
   const out = new Map();
   const rows = db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due, ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all();
   for (const r of rows) {
-    if (!imRegal.has(r.bag_id)) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
     const z = out.get(r.strain_id) || { ready: 0, growing: 0, readyAt: null };
     if (!r.due || r.due <= nowIso) z.ready += Number(r.kg);
     else {
@@ -16712,17 +16904,19 @@ function grainPlan(db, now = new Date()) {
     reif.set(r.strain_id, a);
   }
 
-  // Was im Regal steht, je Charge: dieselben Beutel, die der kg-Vorrat zaehlt.
+  // Was im Regal steht, je Charge: dieselben Beutel, die der kg-Vorrat zaehlt,
+  // auch die noch ohne Platz.
   const imRegal = getStockBagZoneMap(db);
   const lose = new Map();
   for (const r of db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.batch_id, ba.created, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.batch_id, ba.created, ba.due,
+              ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all()) {
-    if (!imRegal.has(r.bag_id)) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
     let m = lose.get(r.strain_id);
     if (!m) lose.set(r.strain_id, (m = new Map()));
     const made = Date.parse(r.created);
@@ -16973,7 +17167,9 @@ function labFachText(slot) {
 // Was in jedem Fach ist, als "<Art>:<Slot>" → { have, growing, readyAt }. Gezaehlt
 // wie ueberall: Kulturen aktiv und gelagert; Koernerbrut, was im Regal steht,
 // fertig ab dem Faelligkeitstag der Charge (wie _grainSaleStock, aber jede
-// Beutelgroesse, auch die fuer die eigenen Bloecke).
+// Beutelgroesse, auch die fuer die eigenen Bloecke). Ein Fach ist eine Art und
+// eine Groesse, kein Platz: ein Beutel ohne Platz gehoert in seins, wie in den
+// kg-Vorrat (_grainKgOnShelf).
 function _labFachCounts(db, nowIso) {
   const out = new Map();
   const st = SYRINGE_STOCK_STATUSES.map(() => '?').join(',');
@@ -16993,13 +17189,13 @@ function _labFachCounts(db, nowIso) {
   const imRegal = getStockBagZoneMap(db);
   const beutel = db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due, ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all();
   for (const r of beutel) {
-    if (!imRegal.has(r.bag_id)) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
     const key = r.strain_id + ':' + _kbSlot(r.kg);
     const z = out.get(key) || { have: 0, growing: 0, readyAt: null };
     if (!r.due || r.due <= nowIso) z.have++;
@@ -17247,18 +17443,23 @@ function labFachLowAlerts(db, now = new Date()) {
 // Spawn-Zelt. Die nimmt weder Korn vom Lager noch Weizen aus dem Regal.
 // Zurueck kommt das Ergebnis mit dem, was eine Rueckgaengig-Taste braucht.
 
-// Fertige Beutel einer Art und Groesse im Regal, die aeltesten zuerst.
+// Fertige Beutel einer Art und Groesse im Regal, die aeltesten zuerst. Dieselben,
+// die das Fach zaehlt (_labFachCounts), also auch die ohne Platz: die Zaehlung
+// steht mit dessen Zahl vorbelegt da, und wer sie bestaetigt, bucht nichts.
 function _fertigeKoernerBeutel(db, strainId, kg, nowIso) {
   const imRegal = getStockBagZoneMap(db);
   return db
     .prepare(
-      `SELECT b.bag_id, b.batch_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.due, ba.species, ba.strain
+      `SELECT b.bag_id, b.batch_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.due, ba.species, ba.strain,
+              ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id = ?`
     )
     .all(Number(strainId))
-    .filter((r) => imRegal.has(r.bag_id) && _kbSlot(r.kg) === _kbSlot(kg) && (!r.due || r.due <= nowIso))
-    .map((r) => ({ ...r, zone: imRegal.get(r.bag_id) }))
+    .filter(
+      (r) => (imRegal.has(r.bag_id) || r.ohne_platz) && _kbSlot(r.kg) === _kbSlot(kg) && (!r.due || r.due <= nowIso)
+    )
+    .map((r) => ({ ...r, zone: imRegal.get(r.bag_id) || null }))
     .sort((a, b) => String(a.due || '').localeCompare(String(b.due || '')) || a.bag_id.localeCompare(b.bag_id));
 }
 
@@ -17282,65 +17483,79 @@ function zaehleKoernerbrut(db, changes, userId, now = new Date()) {
     db.prepare("SELECT id FROM zones WHERE role = 'incubation' ORDER BY id LIMIT 1").get();
   const out = { removed: [], added: [], changes: [] };
   const tag = _ddmmyy(now);
-  for (const p of plan) {
-    const vorher = p.da.length;
-    if (p.count < vorher) {
-      const weg = p.da.slice(0, vorher - p.count);
-      const ids = appendScanEntries(
-        db,
-        weg.map((b) => ({
-          time: nowIso,
-          action: 'REMOVE',
-          batch: b.batch_id,
-          bag: b.bag_id,
-          from: b.zone,
-          to: null,
-          species: b.species,
-          strain: b.strain,
-          reason: 'count'
-        })),
-        userId
-      );
-      out.removed.push(...ids.filter(Boolean));
-    } else {
-      if (!zone) throw new Error('Es gibt keine Zone für Körnerbrut. Lege unter Admin → Zonen eine an.');
-      const n = p.count - vorher;
-      const kurz = (p.ms.kuerzel || 'XX').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'XX';
-      let seq = 1;
-      let batchId;
-      do {
-        batchId = 'G-' + kurz + '-ZAEHL-' + tag + '-' + String(seq++).padStart(2, '0');
-      } while (db.prepare('SELECT 1 FROM batches WHERE batch_id = ?').get(batchId));
-      const bags = Array.from({ length: n }, (_, i) => ({
-        id: batchId + '-' + String(i + 1).padStart(2, '0'),
-        bagKg: p.kg
-      }));
-      insertBatch(
-        db,
-        {
-          batchId,
-          strainId: p.ms.id,
-          qty: n,
-          days: 1,
-          substrate: {},
-          bagKg: p.kg,
-          batchType: 'grain',
-          notes: 'Aus der Zählung',
-          created: nowIso,
-          due: nowIso,
-          bags
-        },
-        null,
-        userId
-      );
-      appendScanEntries(
-        db,
-        bags.map((b) => ({ time: nowIso, action: 'ADD', batch: batchId, bag: b.id, from: null, to: zone.id })),
-        userId
-      );
-      out.added.push(batchId);
+  // Alles oder nichts: scheitert ein Teil (etwa ohne Zone fuer die Charge aus
+  // der Zaehlung), bleibt auch das schon Gebuchte ungeschehen. Sonst stuende es
+  // da, und die Rueckgaengig-Taste bekaeme seine Kennungen nie.
+  db.exec('BEGIN');
+  try {
+    for (const p of plan) {
+      const vorher = p.da.length;
+      if (p.count < vorher) {
+        const weg = p.da.slice(0, vorher - p.count);
+        const ids = appendScanEntriesNoTxn(
+          db,
+          weg.map((b) => ({
+            time: nowIso,
+            action: 'REMOVE',
+            batch: b.batch_id,
+            bag: b.bag_id,
+            from: b.zone,
+            to: null,
+            species: b.species,
+            strain: b.strain,
+            reason: 'count'
+          })),
+          userId
+        );
+        out.removed.push(...ids.filter(Boolean));
+      } else {
+        if (!zone) throw new Error('Es gibt keine Zone für Körnerbrut. Lege unter Admin → Zonen eine an.');
+        const n = p.count - vorher;
+        const kurz = (p.ms.kuerzel || 'XX').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'XX';
+        let seq = 1;
+        let batchId;
+        do {
+          batchId = 'G-' + kurz + '-ZAEHL-' + tag + '-' + String(seq++).padStart(2, '0');
+        } while (db.prepare('SELECT 1 FROM batches WHERE batch_id = ?').get(batchId));
+        const bags = Array.from({ length: n }, (_, i) => ({
+          id: batchId + '-' + String(i + 1).padStart(2, '0'),
+          bagKg: p.kg
+        }));
+        insertBatchNoTxn(
+          db,
+          {
+            batchId,
+            strainId: p.ms.id,
+            qty: n,
+            days: 1,
+            substrate: {},
+            bagKg: p.kg,
+            batchType: 'grain',
+            notes: 'Aus der Zählung',
+            created: nowIso,
+            due: nowIso,
+            bags
+          },
+          null,
+          userId
+        );
+        appendScanEntriesNoTxn(
+          db,
+          bags.map((b) => ({ time: nowIso, action: 'ADD', batch: batchId, bag: b.id, from: null, to: zone.id })),
+          userId
+        );
+        out.added.push(batchId);
+      }
+      out.changes.push({ strainId: p.ms.id, name: p.ms.name, kg: p.kg, from: vorher, to: p.count });
     }
-    out.changes.push({ strainId: p.ms.id, name: p.ms.name, kg: p.kg, from: vorher, to: p.count });
+    if (plan.length) incrementDataVersion(db);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    // appendScanEntriesNoTxn hat den Beutel-Zonen-Speicher schon nachgefuehrt;
+    // das ROLLBACK nimmt nur die Zeilen zurueck.
+    invalidateBagZoneCache(db);
+    throw e;
   }
   return out;
 }
@@ -17466,21 +17681,42 @@ function reserveDemand(db, { batchId = null, allocations = [] } = {}) {
   const insNull = db.prepare(
     `INSERT INTO order_allocations(order_item_id, batch_id, qty, status, created) VALUES(?,NULL,?,'reserved',?)`
   );
+  // upsertOrder rebuilds an order's lines with new ids on every poll, so ids read
+  // before the last poll can be gone. Check them all before writing anything,
+  // and write in one transaction: a stale id used to fail on the foreign key
+  // after the lines before it were reserved, with the order status never set.
+  const lineOf = db.prepare('SELECT order_id AS oid FROM order_items WHERE id = ?');
   const orderIds = new Set();
+  const stale = [];
   for (const a of allocations) {
-    if (batchId == null) {
-      const r = updNull.run(a.qty || 0, a.orderItemId);
-      if (r.changes === 0) insNull.run(a.orderItemId, a.qty || 0, now);
-    } else {
-      insBatch.run(a.orderItemId, batchId, a.qty || 0, now);
-    }
-    const row = db.prepare('SELECT order_id AS oid FROM order_items WHERE id = ?').get(a.orderItemId);
+    const row = lineOf.get(Number(a && a.orderItemId));
     if (row) orderIds.add(row.oid);
+    else stale.push(a && a.orderItemId);
   }
-  for (const oid of orderIds) {
-    db.prepare("UPDATE orders SET status = 'in_production', updated = ? WHERE id = ? AND status = 'new'").run(now, oid);
+  if (stale.length) {
+    const err = new Error(
+      'Order lines changed since they were loaded (' + stale.join(', ') + '). Reload and reserve again.'
+    );
+    err.code = 'ORDER_LINES_CHANGED';
+    throw err;
   }
-  incrementDataVersion(db);
+  _blockTx(db, () => {
+    for (const a of allocations) {
+      if (batchId == null) {
+        const r = updNull.run(a.qty || 0, a.orderItemId);
+        if (r.changes === 0) insNull.run(a.orderItemId, a.qty || 0, now);
+      } else {
+        insBatch.run(a.orderItemId, batchId, a.qty || 0, now);
+      }
+    }
+    for (const oid of orderIds) {
+      db.prepare("UPDATE orders SET status = 'in_production', updated = ? WHERE id = ? AND status = 'new'").run(
+        now,
+        oid
+      );
+    }
+    incrementDataVersion(db);
+  });
 }
 
 function computeProductionDemand(db) {
@@ -17801,8 +18037,6 @@ module.exports = {
   listUnmappedItems,
   listChannelMappings,
   upsertOrder,
-  billbeePushedAt,
-  markBillbeePushed,
   listOrders,
   listBoardOrders,
   orderMarksSince,
@@ -17886,6 +18120,7 @@ module.exports = {
   setUserTileOrder,
   deleteSession,
   revokeUserCredentials,
+  revokeAllCredentials,
   deleteExpiredSessions,
   cleanupExpiredSessions,
   cleanupOldNotifications,
@@ -17950,6 +18185,7 @@ module.exports = {
   updateTaskById,
   deleteTaskById,
   readTaskById,
+  taskAssignees,
   canUserModifyTask,
   readTaskByCaldavUid,
   readBatchById,

@@ -4,10 +4,8 @@ const crypto = require('crypto');
 // them normalized to the db.upsertOrder() shape so order/customer/item insertion
 // is reused. Uses global fetch (Node >= 22, see package.json engines).
 //
-// Wix: API key + Site ID (no OAuth) — works anywhere, incl. the worktree.
 // eBay/Etsy: OAuth 2.0 — added with their auth flows (stubs throw clearly here).
 
-const WIX_BASE = 'https://www.wixapis.com';
 // Etsy Open API v3 (OAuth2 with PKCE — public app, keystring is the client_id, no
 // secret). Token host is api.etsy.com; data endpoints live under openapi.etsy.com.
 const ETSY_CONNECT_URL = 'https://www.etsy.com/oauth/connect';
@@ -32,149 +30,6 @@ const FETCH_TIMEOUT_MS = 15000;
 function tfetch(url, opts) {
   return globalThis.fetch(url, { ...opts, signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
 }
-
-function _wixStatus(o) {
-  const s = String(o.status || '').toUpperCase();
-  if (s === 'CANCELED' || s === 'CANCELLED') return 'cancelled';
-  const f = String(o.fulfillmentStatus || '').toUpperCase();
-  if (f === 'FULFILLED') return 'shipped';
-  return 'new';
-}
-
-// Wix aggregates orders from connected channels; channelInfo.type carries the
-// true origin (WEB / EBAY / ETSY / AMAZON / POS …). Attribute the order to it so
-// the hub shows the real channel — a single Wix key then covers all of them.
-function _wixOriginChannel(o) {
-  const t = ((o.channelInfo && (o.channelInfo.type || o.channelInfo.channelType)) || '').toUpperCase();
-  if (t === 'EBAY') return 'ebay';
-  if (t === 'ETSY') return 'etsy';
-  return 'wix';
-}
-
-// Map one Wix eCommerce order (ecom/v1) to the upsertOrder shape. Field paths are
-// best-effort against the documented API; verify against a real order and adjust.
-function _normalizeWix(o) {
-  const rec = o.recipientInfo || {};
-  const contact = rec.contactDetails || (o.billingInfo && o.billingInfo.contactDetails) || {};
-  const addr =
-    rec.address ||
-    (rec.shippingDestination && rec.shippingDestination.address) ||
-    (o.billingInfo && o.billingInfo.address) ||
-    {};
-  const name = [contact.firstName, contact.lastName].filter(Boolean).join(' ') || null;
-  const total =
-    o.priceSummary && o.priceSummary.total && o.priceSummary.total.amount != null
-      ? parseFloat(o.priceSummary.total.amount)
-      : null;
-  let street = addr.streetAddress ? addr.streetAddress.name : addr.addressLine1 || addr.addressLine || null;
-  let house = addr.streetAddress && addr.streetAddress.number ? addr.streetAddress.number : null;
-  // Wix fills streetAddress.number on only a minority of orders; the rest carry
-  // the number inside the street line. Use the shared splitter so Wix, Etsy and
-  // eBay all resolve house numbers identically.
-  if (street && !house) {
-    const sp = _splitHouse(street);
-    street = sp.street;
-    house = sp.house;
-  }
-  const items = (o.lineItems || []).map((li) => ({
-    channelSku:
-      (li.physicalProperties && li.physicalProperties.sku) ||
-      (li.catalogReference && li.catalogReference.catalogItemId) ||
-      null,
-    listingId: (li.catalogReference && li.catalogReference.catalogItemId) || null,
-    title: (li.productName && (li.productName.original || li.productName.translated)) || li.itemName || null,
-    qty: li.quantity || 1,
-    unitPrice: li.price && li.price.amount != null ? parseFloat(li.price.amount) : null
-  }));
-  return {
-    channel: _wixOriginChannel(o),
-    channelOrderId: o.number != null ? String(o.number) : String(o.id),
-    status: _wixStatus(o),
-    orderDate: o.createdDate || o._createdDate || o.dateCreated || null,
-    customerName: name,
-    customerEmail: (o.buyerInfo && o.buyerInfo.email) || contact.email || null,
-    shipCountry: addr.country || null,
-    totalAmount: total,
-    currency: o.currency || (o.priceSummary && o.priceSummary.total && o.priceSummary.total.currency) || null,
-    shipName: name,
-    shipCompany: contact.company || null,
-    shipStreet: street,
-    shipHouse: house,
-    shipAddress2: addr.addressLine2 || null,
-    shipCity: addr.city || null,
-    shipPostal: addr.postalCode || null,
-    shipPhone: contact.phone || null,
-    raw: o,
-    items
-  };
-}
-
-async function _wixSearch(cfg, cursorPaging) {
-  const headers = {
-    Authorization: cfg.apiKey,
-    'wix-site-id': cfg.siteId,
-    'Content-Type': 'application/json'
-  };
-  // API-key calls to Wix usually also require the account id. For Wix we store it
-  // in the (otherwise-unused) client_id column.
-  if (cfg.clientId) headers['wix-account-id'] = cfg.clientId;
-  const res = await tfetch(WIX_BASE + '/ecom/v1/orders/search', {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ search: { cursorPaging } })
-  });
-  const text = await res.text();
-  if (!res.ok) throw new Error('Wix HTTP ' + res.status);
-  return text ? JSON.parse(text) : {};
-}
-
-const wix = {
-  async testConnection(cfg) {
-    if (!cfg.apiKey || !cfg.siteId) throw new Error('API-Key + Site-ID erforderlich');
-    const j = await _wixSearch(cfg, { limit: 1 });
-    return { ok: true, account: cfg.siteId, sample: (j.orders || []).length };
-  },
-  async fetchOrders(cfg, { cursor } = {}) {
-    if (!cfg.apiKey || !cfg.siteId) throw new Error('API-Key + Site-ID erforderlich');
-    const j = await _wixSearch(cfg, cursor ? { cursor } : { limit: 50 });
-    // Import only Wix-website (WEB) orders — eBay/Etsy are pulled from their own
-    // APIs directly, so we skip Wix's (now-stale) aggregated copies of them.
-    const orders = (j.orders || []).map(_normalizeWix).filter((o) => o.channel === 'wix');
-    const nextCursor = (j.metadata && j.metadata.cursors && j.metadata.cursors.next) || null;
-    return { orders, nextCursor };
-  },
-  // Push the Sendungsnummer back onto the Wix order (creates a fulfillment with
-  // tracking). Same API key — no OAuth. Best-effort; the caller records the
-  // outcome and never fails the label purchase over a write-back error.
-  async pushTracking(cfg, { raw, trackingNumber, trackingUrl, carrier }) {
-    if (!cfg.apiKey || !cfg.siteId) throw new Error('Wix nicht konfiguriert');
-    const wixOrderId = raw && raw.id;
-    if (!wixOrderId) throw new Error('Wix-Order-ID fehlt');
-    const lineItems = (raw.lineItems || []).map((li) => ({ id: li.id, quantity: li.quantity || 1 }));
-    const headers = {
-      Authorization: cfg.apiKey,
-      'wix-site-id': cfg.siteId,
-      'Content-Type': 'application/json'
-    };
-    if (cfg.clientId) headers['wix-account-id'] = cfg.clientId;
-    const body = {
-      fulfillment: {
-        lineItems,
-        trackingInfo: {
-          trackingNumber: trackingNumber || '',
-          shippingProvider: carrier || 'other',
-          trackingLink: trackingUrl || undefined
-        }
-      }
-    };
-    const res = await tfetch(
-      WIX_BASE + '/ecom/v1/fulfillments/orders/' + encodeURIComponent(wixOrderId) + '/create-fulfillment',
-      { method: 'POST', headers, body: JSON.stringify(body) }
-    );
-    if (!res.ok) throw new Error('Wix fulfillment HTTP ' + res.status);
-    return { ok: true };
-  }
-};
 
 // ── Shared helpers (eBay + Etsy) ─────────────────────────────────────────────
 function _form(obj) {
@@ -212,7 +67,7 @@ async function _json(res, label) {
 // then leading. A range ("18-20") or a letter suffix ("18a") counts as one house
 // number. Anything matching neither is left alone rather than guessed at: a wrong
 // house number prints a wrong label, and the shipping guard would rather stop and
-// ask than ship to an address we invented. Shared by all three channels.
+// ask than ship to an address we invented. Shared by Etsy and eBay.
 const _HOUSE_NUM = '\\d+\\s*(?:[-/]\\s*\\d+)?\\s*[a-zA-Z]?';
 function _splitHouse(street) {
   if (!street) return { street: street || null, house: null };
@@ -557,9 +412,8 @@ const ebay = {
 //
 // **Orders arrive already merged**, each naming the shop it came from. They are
 // all imported under the channel 'billbee' rather than re-attributed to
-// 'etsy'/'ebay' the way _wixOriginChannel does, and that is deliberate: orders
-// dedupe on (channel, channelOrderId), and Billbee's order id has nothing to do
-// with eBay's. Re-attributing would file the same sale twice — once from each
+// 'etsy'/'ebay', and that is deliberate: orders dedupe on (channel,
+// channelOrderId), and Billbee's order id has nothing to do with eBay's. Re-attributing would file the same sale twice — once from each
 // side — instead of merging the two. So when Billbee is on, the direct connection
 // for every shop it covers belongs off. The shop name still travels in raw_json.
 //
@@ -569,7 +423,7 @@ const ebay = {
 // is the only place that knows how many exist, so it reports the count for the
 // SKUs someone has explicitly tied to a species (setStock, driven by
 // syringe-stock.js). Beyond that it writes back a Sendungsnummer for a label
-// bought in Meistertracker, and Wix orders Billbee cannot fetch itself.
+// bought in Meistertracker.
 //
 // Credentials reuse the existing columns, so there is no migration: api_key holds
 // the app's X-Billbee-Api-Key, client_id the Billbee login, client_secret the API
@@ -833,15 +687,14 @@ function _normalizeBillbee(o) {
         unitPrice: li.TotalPrice != null && qty ? Math.round((Number(li.TotalPrice) / qty) * 10000) / 10000 : null
       };
     });
-  // TotalCost is the whole order, shipping included, like the other three
-  // channels' totals. ShippingCost is a part of it, not something to add.
+  // TotalCost is the whole order, shipping included, like the Etsy and eBay
+  // totals. ShippingCost is a part of it, not something to add.
   //
   // This used to add ShippingCost on top, on one reading of the API docs. A live
   // order settled it (checked against the shop's own order page, Nov 2026): the
   // shop said items + shipping = paid, and the hub had stored paid + shipping, so
   // every Billbee order was over-reported by its postage and nothing about the
-  // number looked wrong. Billbee's own order view agrees, and the Wix push below
-  // already sends the full total as TotalCost.
+  // number looked wrong. Billbee's own order view agrees.
   //
   // A paid order is still believed first: PaidAmount is what the buyer actually
   // handed over. Shopify orders arrive through Billbee without it, so TotalCost
@@ -882,116 +735,6 @@ function _normalizeBillbee(o) {
   };
 }
 
-// Which Billbee shop account a pushed order is filed under. Resolved from the
-// API and cached for the process, the same way carrier ids are: the id is
-// account-specific, so hard-coding it would tie this code to one installation.
-//
-// Matched on the platform first and the name only as a fallback, because the name
-// is whatever the merchant typed when they added the connection.
-let _billbeeShops = null;
-async function _billbeeWixShopId(cfg) {
-  if (!_billbeeShops) {
-    let j;
-    try {
-      j = await _billbeeFetch(cfg, '/shopaccounts?page=1&pageSize=50', {}, 'Billbee Shopkonten');
-    } catch {
-      // Not cached — a transient failure must not disable shop ids for the life of
-      // the server. Without an id the order still files, just without a shop.
-      return null;
-    }
-    _billbeeShops = ((j && j.Data) || [])
-      .map((s) => ({
-        id: Number(s && s.Id),
-        name: String((s && s.Name) || ''),
-        platform: String((s && (s.Platform || s.Type)) || '')
-      }))
-      .filter((s) => Number.isFinite(s.id));
-  }
-  const byPlatform = _billbeeShops.find((s) => s.platform.toLowerCase() === 'wix');
-  if (byPlatform) return byPlatform.id;
-  const byName = _billbeeShops.find((s) => s.name.toLowerCase().includes('wix'));
-  return byName ? byName.id : null;
-}
-
-// Billbee's OrderStateEnum, the write direction of _billbeeStatus. 'new' does not
-// map to "paid": the hub's three statuses say nothing about money, and filing an
-// unpaid order as paid would put it straight into Billbee's "bezahlte Aufträge,
-// die versendet werden können" list. So payment is read from the channel's own
-// record instead, and anything unproven stays at 2 (confirmed).
-function _billbeeStateFor(order) {
-  if (order.status === 'cancelled') return 8;
-  if (order.status === 'shipped') return 4;
-  const paid = String((order.raw && (order.raw.paymentStatus || order.raw.PaymentStatus)) || '').toUpperCase();
-  return paid === 'PAID' || paid === 'FULLY_PAID' ? 3 : 2;
-}
-
-/**
- * Map one hub order onto Billbee's Order model for POST /orders.
- *
- * Unlike every other Billbee function here this one *writes* a customer's name
- * and address. That is the point rather than an oversight: the hub holds them
- * only to print a label, Billbee is the commercial system that issues the invoice
- * and owns the customer record, and an order pushed without an address is an
- * order nobody can ship.
- *
- * ⚠️ Billbee uses one Order model in both directions, so the property names here
- * are the ones _normalizeBillbee already reads back. The write direction cannot
- * be checked without a live API key, so verify this payload against the first
- * real order and adjust — the same caveat _normalizeWix carries.
- */
-function _billbeeOrderPayload(order) {
-  const name = order.shipName || order.customerName || '';
-  const sp = name.indexOf(' ');
-  const firstName = sp > 0 ? name.slice(0, sp) : name;
-  const lastName = sp > 0 ? name.slice(sp + 1) : '';
-  const address = {
-    FirstName: firstName || null,
-    LastName: lastName || null,
-    Company: order.shipCompany || null,
-    Street: order.shipStreet || null,
-    HouseNumber: order.shipHouse || null,
-    Line2: order.shipAddress2 || null,
-    City: order.shipCity || null,
-    Zip: order.shipPostal || null,
-    CountryISO2: order.shipCountry || null,
-    Phone: order.shipPhone || null,
-    Email: order.customerEmail || null
-  };
-  const items = (order.items || []).map((li) => {
-    const qty = Number(li.qty) || 1;
-    const unit = li.unitPrice != null && Number.isFinite(Number(li.unitPrice)) ? Number(li.unitPrice) : 0;
-    return {
-      // Billbee matches an incoming position to an existing article by SKU — the
-      // same rule by which a rename can mint duplicates. So the SKU has to
-      // travel even when the title does not.
-      Product: { Title: li.title || null, SKU: li.channelSku || null },
-      Quantity: qty,
-      // Billbee reads TotalPrice as the position total, not the unit price. The
-      // hub stores the unit price, so it is multiplied back out here — the exact
-      // inverse of what _normalizeBillbee does on the way in.
-      TotalPrice: Math.round(unit * qty * 100) / 100
-    };
-  });
-  const state = _billbeeStateFor(order);
-  const payload = {
-    OrderNumber: String(order.channelOrderId),
-    CreatedAt: order.orderDate || null,
-    State: state,
-    Currency: order.currency || 'EUR',
-    TotalCost: order.totalAmount != null ? Number(order.totalAmount) : null,
-    Customer: { Name: order.customerName || name || null, Email: order.customerEmail || null },
-    InvoiceAddress: address,
-    ShippingAddress: address,
-    OrderItems: items
-  };
-  // Only claimed when it is actually known — see _billbeeStateFor.
-  if (state === 3 && order.totalAmount != null) {
-    payload.PaidAmount = Number(order.totalAmount);
-    payload.PayedAt = order.orderDate || null;
-  }
-  return payload;
-}
-
 const billbee = {
   async testConnection(cfg) {
     const j = await _billbeeFetch(cfg, '/shopaccounts?page=1&pageSize=50', {}, 'Billbee Shopkonten');
@@ -1021,7 +764,7 @@ const billbee = {
     return { orders, nextCursor };
   },
   // Write the Sendungsnummer back onto the Billbee order. Best-effort, like the
-  // other three: the caller records the outcome and never fails a bought label
+  // other two: the caller records the outcome and never fails a bought label
   // over a write-back error.
   async pushTracking(cfg, { raw, trackingNumber, trackingUrl, carrier }) {
     const id = raw && raw.BillBeeOrderId;
@@ -1040,34 +783,6 @@ const billbee = {
       'Billbee Sendungsnummer'
     );
     return { ok: true };
-  },
-  /**
-   * File one hub order *into* Billbee. The only call here that runs against the
-   * grain of this provider, and it exists for exactly one channel.
-   *
-   * Billbee reads every other shop by API and needs nothing from this server. Wix
-   * is the exception: Billbee's Wix connector parses order mails, and Wix's
-   * current mail carries no order data, so Billbee can never see a Wix sale on its
-   * own — see BILLBEE_SUPERSEDES in db.js. Meanwhile this server *can* read the
-   * Wix API and already does. So the hub becomes the bridge.
-   *
-   * Only ever called for orders that came from the Wix API. Pushing an order that
-   * was itself imported *from* Billbee would file it back as a second, unrelated
-   * order — the caller guards on channel, and so does this.
-   */
-  async pushOrder(cfg, order) {
-    if (!order || order.channel !== 'wix') throw new Error('Billbee-Push nur für Wix-Bestellungen');
-    if (order.channelOrderId == null) throw new Error('Wix-Bestellnummer fehlt');
-    const shopId = await _billbeeWixShopId(cfg);
-    const q = shopId != null ? '?shopId=' + encodeURIComponent(shopId) : '';
-    const j = await _billbeeFetch(
-      cfg,
-      '/orders' + q,
-      { method: 'POST', body: JSON.stringify(_billbeeOrderPayload(order)) },
-      'Billbee Auftrag anlegen'
-    );
-    const created = (j && j.Data) || j || {};
-    return { ok: true, billbeeOrderId: created.BillBeeOrderId != null ? String(created.BillBeeOrderId) : null, shopId };
   },
   /**
    * Set one article's stock to what the lab physically holds.
@@ -1134,7 +849,6 @@ const billbee = {
 };
 
 function getChannelProvider(channel) {
-  if (channel === 'wix') return wix;
   if (channel === 'ebay') return ebay;
   if (channel === 'etsy') return etsy;
   if (channel === 'billbee') return billbee;
@@ -1146,19 +860,14 @@ module.exports = {
   buildAuthorizeUrl,
   exchangeCode,
   pkcePair,
-  wix,
   etsy,
   ebay,
   billbee,
   billbeeCredentialProblem,
-  _normalizeWix,
   _normalizeEtsy,
   _normalizeEbay,
   _normalizeBillbee,
   _billbeeLabRecord,
   _billbeeStatus,
-  _billbeeOrderPayload,
-  _billbeeStateFor,
-  _splitHouse,
-  WIX_BASE
+  _splitHouse
 };

@@ -33,15 +33,40 @@
 // up (resumePending), deploying only if origin/main has moved past the commit
 // it now runs.
 //
+// The chain's last step hands the restart to scripts/deploy-watch.js, which
+// waits for the new server to say it started and puts the running commit back
+// when it does not. It runs from a copy in data/, written here from the source
+// this process read at start-up: the code that decides to go back is the code
+// that is known to run, not the code the deploy has just checked out. A chain
+// that handed over exits at once, before the restart; this process then keeps
+// its queue for the server that comes up.
+//
+// update_server.sh and START.bat update the same checkout. All three take
+// data/deploy.lock first (scripts/deploy-lock.js); a delivery that finds it
+// held by one of the others waits in the queue, as it does for a restore, and
+// looks again every RESTORE_RETRY_MS. The lock is this process's from before
+// the fetch until the deploy ends here; after a hand-over the restart watcher
+// takes it over.
+//
 // It lives outside server.js so the tests can drive it with stand-ins for git,
 // the database and the child process instead of reading server.js as text.
 
 const fs = require('fs');
 const path = require('path');
 const deployChain = require('./deploy-chain.js');
+const deployLock = require('./deploy-lock.js');
 const { preUpdateSnapshotName } = require('./rotate-backups.js');
 
+let WATCH_SOURCE = null;
+try {
+  WATCH_SOURCE = fs.readFileSync(path.join(__dirname, 'deploy-watch.js'), 'utf8');
+} catch {
+  // Without it a deploy restarts as it used to, without waiting.
+}
+
 const SHA40 = /^[0-9a-f]{40}$/;
+// A GitHub delivery id (X-GitHub-Delivery), as server.js accepts it.
+const DELIVERY_ID = /^[A-Za-z0-9-]{1,100}$/;
 // How long a delivery waits for an admin's restore before it looks again.
 const RESTORE_RETRY_MS = 30_000;
 
@@ -99,7 +124,9 @@ function readTail(file, bytes = 64 * 1024) {
  * The deploy-state record to write when the chain has exited, or null for none.
  *
  * A step that fails writes its own failed record, naming the step, and exits 1:
- * keep that record and add the exit code. A success record means the chain got
+ * keep that record and add the exit code, and the GitHub delivery it came from
+ * (attempt.delivery): the webhook lets a redelivery of a failed deploy through
+ * by that id. A success record means the chain got
  * as far as `pm2 restart`, which stops this process and, by pm2's default, the
  * children it started, the chain among them; an exit seen after that is the
  * restart, not a failure. Anything else is a chain that died before it could
@@ -114,14 +141,18 @@ function settleExit(prev, attempt, exit) {
   if (exit.code === 0) return null;
   const own = prev && prev.started === attempt.started ? prev : null;
   if (own && own.status === 'success') return null;
-  if (own && own.status === 'failed') return Object.assign({}, own, { exitCode: exit.code });
-  return {
-    status: 'failed',
-    sha: attempt.sha,
-    started: attempt.started,
-    snapshot: attempt.snapshot,
-    exitCode: exit.code
-  };
+  const delivery = attempt.delivery ? { delivery: attempt.delivery } : {};
+  if (own && own.status === 'failed') return Object.assign({}, own, { exitCode: exit.code }, delivery);
+  return Object.assign(
+    {
+      status: 'failed',
+      sha: attempt.sha,
+      started: attempt.started,
+      snapshot: attempt.snapshot,
+      exitCode: exit.code
+    },
+    delivery
+  );
 }
 
 /**
@@ -133,6 +164,11 @@ function settleExit(prev, attempt, exit) {
  * @param {string} deps.stateFile   the deploy-state sentinel the chain writes to
  * @param {string} deps.pendingFile where a queued delivery waits across a restart
  * @param {string} deps.logFile     the chain's output, one attempt at a time
+ * @param {string} [deps.bootFile]  what server.js writes once it listens; without it the
+ *                                  restart is not waited for (no deploy-watch.js)
+ * @param {string} [deps.lockFile]  data/deploy.lock, shared with update_server.sh and START.bat;
+ *                                  without it nothing outside this process is waited for
+ * @param {number} [deps.pid]       the lock's holder while the deploy runs here; process.pid
  * @param {string} deps.backupDir   where the snapshot goes
  * @param {(args: string[]) => Promise<string>} deps.git   git in the checkout; resolves to stdout
  * @param {(dest: string) => void} deps.snapshot           copies the live database to dest, throws on failure
@@ -147,10 +183,30 @@ function settleExit(prev, attempt, exit) {
  * @param {Function} [deps.setTimeout]
  */
 function createDeployRunner(deps) {
-  const d = Object.assign({ now: () => new Date(), setTimeout }, deps);
+  const d = Object.assign({ now: () => new Date(), setTimeout, pid: process.pid }, deps);
   let busy = false;
   let queued = null;
   let retrying = false;
+
+  // Who else holds the lock, or null once this process has it.
+  function lockHolder() {
+    if (!d.lockFile) return null;
+    try {
+      const r = deployLock.take(d.lockFile, { pid: d.pid, owner: 'webhook-deploy' });
+      return r.ok ? null : deployLock.describe(r.holder);
+    } catch (e) {
+      d.log('warn', 'Deploy lock unusable; deploying without it', { error: e.message });
+      return null;
+    }
+  }
+  function unlock() {
+    if (!d.lockFile) return;
+    try {
+      deployLock.release(d.lockFile, d.pid);
+    } catch (e) {
+      d.log('warn', 'Deploy lock not released; it goes stale with this process', { error: e.message });
+    }
+  }
 
   /**
    * A push to main. Resolves to 'queued' at once when it has to wait, otherwise
@@ -159,8 +215,9 @@ function createDeployRunner(deps) {
    * chain's own outcome arrives later, in the deploy-state file.
    */
   async function deliver(info) {
-    if (busy || d.restoreBusy()) {
-      queue(info);
+    const holder = busy ? null : d.restoreBusy() ? null : lockHolder();
+    if (busy || d.restoreBusy() || holder) {
+      queue(info, holder);
       return 'queued';
     }
     busy = true;
@@ -175,11 +232,11 @@ function createDeployRunner(deps) {
     return result;
   }
 
-  function queue(info) {
+  function queue(info, holder) {
     // onlyIfNew travels with it: a webhook delivery that waited is still only
     // a deploy when main has moved past what runs by the time it gets its turn.
-    queued = { sha: info.sha, sender: info.sender, onlyIfNew: !!info.onlyIfNew };
-    d.log('info', 'Deploy queued behind ' + (busy ? 'the one running' : 'a restore'), { sha: info.sha });
+    queued = { sha: info.sha, sender: info.sender, onlyIfNew: !!info.onlyIfNew, delivery: info.delivery };
+    d.log('info', 'Deploy queued behind ' + (busy ? 'the one running' : holder || 'a restore'), { sha: info.sha });
     try {
       fs.mkdirSync(path.dirname(d.pendingFile), { recursive: true });
       fs.writeFileSync(d.pendingFile, JSON.stringify(Object.assign({ queued: d.now().toISOString() }, queued)));
@@ -198,6 +255,7 @@ function createDeployRunner(deps) {
   // The deploy has ended without a restart: run what queued up meanwhile.
   function finish() {
     busy = false;
+    unlock();
     drain();
   }
 
@@ -235,18 +293,26 @@ function createDeployRunner(deps) {
     } catch {
       /* resumed once; a leftover would only cause one more check */
     }
-    return deliver({ sha: info.sha, sender: info.sender, onlyIfNew: true });
+    return deliver({ sha: info.sha, sender: info.sender, onlyIfNew: true, delivery: info.delivery });
   }
 
   async function run(info) {
     const started = d.now().toISOString();
     const attempt = { sha: info.sha, started, snapshot: undefined };
+    if (DELIVERY_ID.test(String(info.delivery))) attempt.delivery = info.delivery;
     const inProgress = () => d.writeState({ status: 'in_progress', sha: info.sha, started, sender: info.sender });
     if (!info.onlyIfNew) inProgress();
     const stop = (step, e) => {
       const error = scrub(e && e.message ? e.message : e);
       d.log('error', 'Deploy stopped at ' + step, { error, sha: attempt.sha });
-      d.writeState({ status: 'failed', step, sha: attempt.sha, started, snapshot: attempt.snapshot, error });
+      // With the delivery: one that waited in the queue was already counted
+      // as handled when it was queued.
+      d.writeState(
+        Object.assign(
+          { status: 'failed', step, sha: attempt.sha, started, snapshot: attempt.snapshot, error },
+          attempt.delivery ? { delivery: attempt.delivery } : {}
+        )
+      );
       return 'stopped';
     };
 
@@ -306,7 +372,41 @@ function createDeployRunner(deps) {
       d.log('warn', 'Pre-update snapshot rotation failed', { error: e.message });
     }
 
-    // 3. The rest, in a detached chain that outlives this process's restart.
+    // 3. The restart and the wait after it (scripts/deploy-watch.js), beside
+    //    the deploy state. Without them the chain restarts without waiting.
+    let watcher = null;
+    if (d.bootFile && WATCH_SOURCE) {
+      const data = path.dirname(d.stateFile);
+      const w = { script: path.join(data, 'deploy-watch.js'), job: path.join(data, 'deploy-watch.json') };
+      try {
+        fs.mkdirSync(data, { recursive: true });
+        fs.writeFileSync(w.script, WATCH_SOURCE);
+        fs.writeFileSync(
+          w.job,
+          JSON.stringify({
+            dir: d.dir,
+            stateFile: d.stateFile,
+            bootFile: d.bootFile,
+            logFile: d.logFile,
+            sha: target,
+            started,
+            snapshot: name,
+            pm2Name: d.pm2Name,
+            rollback,
+            delivery: attempt.delivery,
+            // The watcher takes the lock over from this process.
+            ...(d.lockFile ? { lockFile: d.lockFile, lockPid: d.pid } : {})
+          })
+        );
+        watcher = w;
+      } catch (e) {
+        d.log('warn', 'Deploy restart watcher not written; this deploy restarts without waiting', {
+          error: e.message
+        });
+      }
+    }
+
+    // 4. The rest, in a detached chain that outlives this process's restart.
     let chain;
     try {
       chain = deployChain.buildDeployChain({
@@ -318,7 +418,8 @@ function createDeployRunner(deps) {
         started,
         snapshot: name,
         pm2Name: d.pm2Name,
-        rollback
+        rollback,
+        watcher
       });
     } catch (e) {
       return stop('prepare', e);
@@ -370,7 +471,15 @@ function createDeployRunner(deps) {
       finish();
     };
     child.on('exit', (code, signal) => {
-      const record = settleExit(d.readState(), attempt, { code, signal });
+      const prev = d.readState();
+      // Handed over to deploy-watch.js, which restarts this process. The
+      // deploy is not over until then, so nothing queued runs here; the queue
+      // is on disk for the server that comes up (resumePending).
+      if (code === 0 && prev && prev.started === started && prev.status === 'restarting') {
+        d.log('info', 'Deploy chain handed over the restart', { sha: target });
+        return;
+      }
+      const record = settleExit(prev, attempt, { code, signal });
       if (record) {
         const detail = stepOutput(readTail(d.logFile), record.step);
         if (detail) record.detail = detail;

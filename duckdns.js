@@ -477,9 +477,19 @@ function stop() {
  * so a configuration that became valid afterwards (a restored backup, a row
  * edited directly) stayed dormant until somebody restarted the server. A tick
  * with nothing to do costs a database read.
+ *
+ * Pass `getDb`, not `database`, from a process that can swap its database. A
+ * restore closes the open handle and opens the restored file under a new one
+ * (swapRestoredDatabase in server.js); a loop holding the handle it was started
+ * with read "database is not open" every five minutes from then on, and sent
+ * nothing, until somebody restarted the server. So the handle is asked for
+ * each time it is used, including for the status write after a request that
+ * was in the air while the files were swapped. `database` alone still works,
+ * for a caller whose handle never changes (the preflight).
  */
-function start({ database, dbApi, log, skip, deps }) {
+function start({ database, getDb, dbApi, log, skip, deps }) {
   stop();
+  const currentDb = typeof getDb === 'function' ? getDb : () => database;
   state = freshState();
   if (skip) {
     log('info', 'DuckDNS updater skipped', { reason: 'worktree mode' });
@@ -508,7 +518,7 @@ function start({ database, dbApi, log, skip, deps }) {
     }
     let cfg;
     try {
-      cfg = dbApi.getDuckdnsCfg(database);
+      cfg = dbApi.getDuckdnsCfg(currentDb());
     } catch (e) {
       // Mid-migration, or the file is momentarily locked. Keep the loop.
       log('warn', 'DuckDNS config unreadable', { error: e.message });
@@ -531,7 +541,7 @@ function start({ database, dbApi, log, skip, deps }) {
       state.lastSuccess = state.lastAttempt;
       state.ticks++;
       try {
-        dbApi.updateDuckdnsStatus(database, {
+        dbApi.updateDuckdnsStatus(currentDb(), {
           lastIpUpdate: state.lastSuccess,
           lastIp: r.ip || cfg.lastIp
         });

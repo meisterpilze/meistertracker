@@ -28,7 +28,8 @@ const ABSCHNITT = {
     'savePhotoToDisk',
     '_discardPhotoFiles',
     'ansatzPruefen',
-    'etagMatches'
+    'etagMatches',
+    'originalAbsage'
   ],
   konstanten: [
     'PHOTO_MAX_BYTES',
@@ -39,7 +40,8 @@ const ABSCHNITT = {
     'EXP_MAX_PHOTOS_PER_CALL',
     'ORIGINAL_MAX_BYTES',
     'ORIGINAL_ASPECT_TOLERANCE',
-    'ORIGINAL_IDLE_MS'
+    'ORIGINAL_IDLE_MS',
+    'originalUploads'
   ],
   literale: ['ANSATZ_TYPEN'],
   // Die Versuchs-Routen vergleichen url, den Pfad ohne Query.

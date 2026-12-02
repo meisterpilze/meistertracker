@@ -968,6 +968,8 @@ window.LANG['pt'] = {
   'alt.printFailed': '{id} está de volta na app, mas a nova etiqueta não foi impressa ({msg}). Fica em Imprimir.',
   'alt.failed': 'Etiqueta antiga {id} não registada: {msg}',
   'lab.saveFailedPart': 'Não guardado: {ids} ({msg}). Esses não têm etiqueta, crie-os de novo. O resto está guardado e é impresso.',
+  'lab.idTaken': 'O número {ids} já existe, acabou de ser atribuído noutro dispositivo. Nada guardado, nenhuma etiqueta impressa. A lista está a ser recarregada; depois crie de novo.',
+  'lab.idTakenWhy': 'número já atribuído noutro dispositivo, a lista está a ser recarregada',
   'pq.title': 'Ainda não impresso',
   'pq.hint': 'Tudo dos últimos {n} dias sem etiqueta, incluindo o que ficou para "Mais tarde".',
   'pq.empty': 'Tudo impresso.',
@@ -1271,7 +1273,7 @@ window.LANG['pt'] = {
   'duckdns.subdomainPlaceholder': 'meuservidor',
   'duckdns.token': 'Token DuckDNS',
   'duckdns.tokenHint':
-    'Encontra o token em <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> ap\u00f3s o login.',
+    'Encontra o token em <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> ap\u00f3s o login.',
   'duckdns.updateNow': 'Atualizar IP agora',
   'le.title': "Certificado TLS Let's Encrypt",
   'le.desc':
@@ -1459,6 +1461,12 @@ window.LANG['pt'] = {
   'settings.restoreBackup': 'Restaurar este backup?',
   'settings.restoreMsg': 'Substitui TODOS os dados no servidor para todos os usuários. Não pode ser desfeito.',
   'settings.restoreConfirm': 'Sim, restaurar',
+  'settings.restoreDone': 'Backup restaurado',
+  'settings.restoreCredentials':
+    'Todos os logins foram encerrados, em todos os dispositivos, incluindo clientes MCP conectados via OAuth; só você continua conectado. Senhas, senhas de app do CalDAV e o token MCP estão como estavam no backup: o que foi alterado desde então voltou ao valor antigo, e o que foi revogado voltou a funcionar. Altere ou revogue de novo agora.',
+  'settings.restoreLoggedOut':
+    'Todos os logins foram encerrados, o seu também: o backup não tem uma conta com o seu nome de usuário. Entre com uma conta que exista nele. Senhas, senhas de app do CalDAV e o token MCP estão como estavam no backup: o que foi alterado desde então voltou ao valor antigo, e o que foi revogado voltou a funcionar. Altere ou revogue de novo agora.',
+  'settings.restoreReload': 'Recarregar',
   // Table headers - scan log
   // Sync
   // Inventory
@@ -1821,6 +1829,7 @@ window.LANG['pt'] = {
   // Users / account settings
   'users.account': 'Conta',
   'users.logout': 'Sair',
+  'users.logoutOffline': 'Sair precisa de liga\u00e7\u00e3o ao servidor. A sess\u00e3o continua iniciada; assim que a liga\u00e7\u00e3o voltar, a app termina a sess\u00e3o.',
   'users.manage': 'Gerir utilizadores',
   'users.username': 'Utilizador',
   'users.password': 'Palavra-passe',
@@ -1885,7 +1894,7 @@ window.LANG['pt'] = {
   'scanFb.cultureBackUsed': '{id} está marcada como gasta. Está aqui: «Voltar ao stock».',
   'scanFb.cultureBackSold': '{id} está marcada como vendida. Está aqui: «Voltar ao stock».',
   'scanFb.cultureMarkedContam': '{id} está marcada como contaminada.',
-  'scanFb.cultureScanAgain': '{id} está marcada como gasta. Está aqui? Lê-a outra vez e ela volta.',
+  'scanFb.cultureScanAgain': '{id} está marcada como gasta. Está aqui? Tire-a da imagem por um momento e leia-a outra vez, e ela volta.',
   'scanFb.locNotNeeded':
     '"{loc}" é uma etiqueta de local, mas "{action}" está ativo — isso não precisa de local. Para mover, cancele primeiro com ✕.',
   'scanFb.moveNeedsBag': '{batch} é um lote inteiro — para mover, escaneie as etiquetas de cada saco.',
@@ -1937,6 +1946,7 @@ window.LANG['pt'] = {
   'addBags.bagKg': 'kg por saco',
   'addBags.printLabels': 'Imprimir etiquetas',
   'addBags.printed': '{n} etiquetas impressas para {id}',
+  'addBags.idsTaken': 'Os sacos {ids} já existem, acabaram de ser adicionados noutro dispositivo. Nada guardado, nenhuma etiqueta impressa. A lista está a ser recarregada: verifique a quantidade e adicione de novo.',
   'addBags.close': 'Fechar',
   // Delivery/adjustment feedback
   'inv.suppliers': 'Fornecedores',
@@ -2328,11 +2338,8 @@ window.LANG['pt'] = {
   'versand.pushedToChannel': 'Número de rastreio enviado para o canal de vendas',
   'versand.pushFailed': 'Falha ao enviar o número de rastreio',
   'settings.tabChannels': 'Canais',
-  'channels.wixTitle': 'Wix',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.wixDesc':
-    'Obter encomendas automaticamente do Wix. Chave API: painel Wix → Configurações → Chaves API (com permissão de leitura de Stores/Orders). O Site ID está no URL do painel.',
   'channels.ebayDesc':
     'Integração direta com o eBay (Sell Fulfillment). Introduza App ID, Cert ID e RuName do portal de programadores do eBay, guarde e depois “Ligar”. O início de sessão só é concluído na instância pública (meistertracker.com).',
   'channels.etsyDesc':
@@ -2349,8 +2356,6 @@ window.LANG['pt'] = {
   'channels.notLinked': 'Não ligado',
   'channels.enable': 'Ativar',
   'channels.apiKey': 'Chave API',
-  'channels.siteId': 'Site ID',
-  'channels.accountId': 'ID de conta (se necessário)',
   'channels.secretPlaceholder': '(deixar vazio = inalterado)',
   'channels.keySet': '•••••••• (guardado)',
   'channels.test': 'Testar ligação',
@@ -2362,7 +2367,7 @@ window.LANG['pt'] = {
   'channels.lastSync': 'Última: {time}',
   'channels.billbeeTitle': 'Billbee',
   'channels.billbeeDesc':
-    'O Billbee não é uma loja, é a central: de lá chegam as encomendas de todos os canais de uma só vez, para que o planeamento da produção saiba o que é preciso. O Meistertracker só lê — stock, faturas e envios ficam no Billbee. Peça uma chave de API ao Billbee, ative a API na conta Billbee e crie aí uma palavra-passe de API. Assim que o Billbee estiver ativo, as ligações diretas ao Wix, Etsy e eBay ficam em pausa sozinhas: caso contrário cada encomenda chegaria duas vezes, uma pelo Billbee e outra diretamente.',
+    'O Billbee não é uma loja, é a central: de lá chegam as encomendas de todos os canais de uma só vez, para que o planeamento da produção saiba o que é preciso. O Meistertracker só lê — stock, faturas e envios ficam no Billbee. Peça uma chave de API ao Billbee, ative a API na conta Billbee e crie aí uma palavra-passe de API. Assim que o Billbee estiver ativo, as ligações diretas ao Etsy e ao eBay ficam em pausa sozinhas: caso contrário cada encomenda chegaria duas vezes, uma pelo Billbee e outra diretamente.',
   'channels.billbeeUser': 'Utilizador Billbee (e-mail)',
   'channels.billbeeApiPassword': 'Palavra-passe da API',
   'channels.billbeeStandsIn': 'O Billbee assume: {list} em pausa, para nenhuma encomenda chegar duas vezes',
@@ -2737,6 +2742,7 @@ window.LANG['pt'] = {
   'stage.spawn': 'Spawn',
   'stage.incubation': 'Incubação',
   'stage.fruiting': 'Frutificação',
+  'stage.new': 'Novo, ainda sem lugar',
   'dash.splitBatches.stale': '> 24 h sem movimento',
   // Scan log
   'log.entries': '{n} entradas',

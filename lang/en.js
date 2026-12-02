@@ -845,11 +845,8 @@ window.LANG['en'] = {
   'versand.pushFailed': 'Tracking push failed',
   // Channels (live sync)
   'settings.tabChannels': 'Channels',
-  'channels.wixTitle': 'Wix',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.wixDesc':
-    'Pull orders automatically from Wix. API key: Wix dashboard → Settings → API Keys (with Stores/Orders read access). Site ID is in the dashboard URL.',
   'channels.ebayDesc':
     'Direct eBay integration (Sell Fulfillment). Enter App ID, Cert ID and RuName from the eBay developer portal, save, then "Connect". The login only completes on the public instance (meistertracker.com).',
   'channels.etsyDesc':
@@ -866,8 +863,6 @@ window.LANG['en'] = {
   'channels.notLinked': 'Not connected',
   'channels.enable': 'Enable',
   'channels.apiKey': 'API key',
-  'channels.siteId': 'Site ID',
-  'channels.accountId': 'Account ID (if required)',
   'channels.secretPlaceholder': '(leave blank = unchanged)',
   'channels.keySet': '•••••••• (saved)',
   'channels.test': 'Test connection',
@@ -879,7 +874,7 @@ window.LANG['en'] = {
   'channels.lastSync': 'Last: {time}',
   'channels.billbeeTitle': 'Billbee',
   'channels.billbeeDesc':
-    'Billbee is not a shop but the hub: every channel\'s orders arrive from there at once, so the production planning knows what is needed. Meistertracker only reads — stock, invoices and shipping stay in Billbee. Request an API key from Billbee, switch the API on in the Billbee account and create an API password there. Once Billbee is on, the direct connections to Wix, Etsy and eBay pause by themselves: otherwise every order would arrive twice, once through Billbee and once directly.',
+    'Billbee is not a shop but the hub: every channel\'s orders arrive from there at once, so the production planning knows what is needed. Meistertracker only reads — stock, invoices and shipping stay in Billbee. Request an API key from Billbee, switch the API on in the Billbee account and create an API password there. Once Billbee is on, the direct connections to Etsy and eBay pause by themselves: otherwise every order would arrive twice, once through Billbee and once directly.',
   'channels.billbeeUser': 'Billbee user (email)',
   'channels.billbeeApiPassword': 'API password',
   'channels.billbeeStandsIn': 'Billbee stands in: {list} paused, so no order arrives twice',
@@ -1379,6 +1374,8 @@ window.LANG['en'] = {
   'alt.printFailed': '{id} is back in the app, but the new label did not print ({msg}). It is waiting under Print.',
   'alt.failed': 'Old label {id} not taken in: {msg}',
   'lab.saveFailedPart': 'Not saved: {ids} ({msg}). Those get no label, please create them again. Everything else is saved and prints.',
+  'lab.idTaken': 'Number {ids} already exists, it was just given out on another device. Nothing saved, no label printed. The list is being reloaded; then please create it again.',
+  'lab.idTakenWhy': 'number already given out on another device, the list is being reloaded',
   'pq.title': 'Not printed yet',
   'pq.hint': 'Everything from the last {n} days without a label, including what was left with "Later".',
   'pq.empty': 'Everything is printed.',
@@ -1681,7 +1678,7 @@ window.LANG['en'] = {
   'duckdns.subdomainPlaceholder': 'myserver',
   'duckdns.token': 'DuckDNS token',
   'duckdns.tokenHint':
-    'You can find the token on <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> after login.',
+    'You can find the token on <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> after login.',
   'duckdns.updateNow': 'Update IP now',
   'le.title': "Let's Encrypt TLS certificate",
   'le.desc':
@@ -1866,6 +1863,12 @@ window.LANG['en'] = {
   'settings.restoreBackup': 'Restore this backup?',
   'settings.restoreMsg': 'Replaces ALL data on the server for all users. Cannot be undone.',
   'settings.restoreConfirm': 'Yes, restore',
+  'settings.restoreDone': 'Backup restored',
+  'settings.restoreCredentials':
+    'Every login has ended, on every device, MCP clients connected through OAuth included; only you are still logged in. Passwords, CalDAV app passwords and the MCP token are as they were in the backup: one changed since is back to its old value, and one revoked since works again. Change or revoke them again now.',
+  'settings.restoreLoggedOut':
+    'Every login has ended, yours too: the backup has no account with your username. Log in with an account it has. Passwords, CalDAV app passwords and the MCP token are as they were in the backup: one changed since is back to its old value, and one revoked since works again. Change or revoke them again now.',
+  'settings.restoreReload': 'Reload',
   // Table headers - scan log
   // Sync
   // Inventory
@@ -2062,6 +2065,7 @@ window.LANG['en'] = {
   // Users / account settings
   'users.account': 'Account',
   'users.logout': 'Logout',
+  'users.logoutOffline': 'Logging out needs a connection to the server. You are still logged in; as soon as the connection is back, the app logs you out.',
   'users.manage': 'Manage users',
   'users.username': 'Username',
   'users.password': 'Password',
@@ -2126,7 +2130,7 @@ window.LANG['en'] = {
   'scanFb.cultureBackUsed': '{id} is marked as used up. Is it here: "Back into stock".',
   'scanFb.cultureBackSold': '{id} is marked as sold. Is it here: "Back into stock".',
   'scanFb.cultureMarkedContam': '{id} is marked as contaminated.',
-  'scanFb.cultureScanAgain': '{id} is marked as used up. Is it here? Scan it once more and it comes back.',
+  'scanFb.cultureScanAgain': '{id} is marked as used up. Is it here? Move it out of view briefly and scan it once more, and it comes back.',
   'scanFb.locNotNeeded':
     '"{loc}" is a location label, but "{action}" is running — that needs no place. To move bags, cancel first with ✕.',
   'scanFb.moveNeedsBag': '{batch} is a whole batch — to move, scan the labels of the single bags.',
@@ -2176,6 +2180,7 @@ window.LANG['en'] = {
   'addBags.bagKg': 'kg per bag',
   'addBags.printLabels': 'Print labels',
   'addBags.printed': '{n} labels printed for {id}',
+  'addBags.idsTaken': 'Bags {ids} already exist, they were just added on another device. Nothing saved, no label printed. The list is being reloaded: check the count, then add again.',
   'addBags.close': 'Close',
   // Delivery/adjustment feedback
   'inv.suppliers': 'Suppliers',
@@ -2721,6 +2726,7 @@ window.LANG['en'] = {
   'stage.spawn': 'Spawn',
   'stage.incubation': 'Incubation',
   'stage.fruiting': 'Fruiting',
+  'stage.new': 'New, not placed yet',
   'dash.splitBatches.stale': '> 24 h unmoved',
   // Scan log
   'log.entries': '{n} entries',

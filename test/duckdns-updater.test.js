@@ -6,7 +6,7 @@
 // so a run in CI with no route to duckdns.org behaves exactly like a run at a
 // desk with one.
 
-const { describe, it, afterEach } = require('node:test');
+const { describe, it, afterEach, mock } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
 const path = require('path');
@@ -39,6 +39,16 @@ async function waitFor(fn, ms = 2000) {
     if (Date.now() > until) throw new Error('timed out waiting for condition');
     await new Promise((r) => setTimeout(r, 5));
   }
+}
+
+/** The same, for a test whose timers are mocked: waits on setImmediate instead. */
+async function settle(fn, rounds = 2000) {
+  for (let i = 0; i < rounds; i++) {
+    const v = fn();
+    if (v) return v;
+    await new Promise((r) => setImmediate(r));
+  }
+  throw new Error('timed out waiting for condition');
 }
 
 describe('parseUpdate — DuckDNS said OK, or it did not', () => {
@@ -431,6 +441,62 @@ describe('the loop', () => {
     assert.equal(duckdns.status(null).running, true);
   });
 
+  it('follows the database a restore puts in its place', async () => {
+    // A restore closes the database and opens the restored file under a new
+    // handle (swapRestoredDatabase in server.js). The loop used to keep the
+    // handle it was started with: every tick after a restore read "database
+    // is not open", nothing was sent, and nothing said so until a restart.
+    // So it asks for the handle each time it needs one, and that includes the
+    // status write after a request that was in the air during the swap.
+    mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
+    try {
+      const reads = [];
+      const writes = [];
+      const use = (d, list) => {
+        if (!d.open) throw new Error('database is not open');
+        list.push(d.name);
+      };
+      const dbApi = {
+        getDuckdnsCfg: (d) => (use(d, reads), cfgRow()),
+        updateDuckdnsStatus: (d) => use(d, writes)
+      };
+      const ok = { status: 200, body: 'OK\n203.0.113.7\n\nNOCHANGE' };
+      let answer = () => Promise.resolve(ok);
+      let current = { name: 'first', open: true };
+      const restore = (name) => {
+        current.open = false;
+        current = { name, open: true };
+      };
+      duckdns.start({
+        getDb: () => current,
+        dbApi,
+        log: quiet,
+        deps: { httpGet: () => answer(), resolveA: () => Promise.resolve(['203.0.113.7']) }
+      });
+      mock.timers.tick(0);
+      await settle(() => writes.length === 1);
+
+      restore('restored');
+      mock.timers.tick(duckdns.OK_INTERVAL_MS);
+      await settle(() => writes.length === 2);
+
+      let reply;
+      answer = () => new Promise((r) => (reply = r));
+      mock.timers.tick(duckdns.OK_INTERVAL_MS);
+      await settle(() => reply);
+      restore('restored again');
+      reply(ok);
+      await settle(() => writes.length === 3);
+
+      assert.deepEqual(reads, ['first', 'restored', 'restored']);
+      assert.deepEqual(writes, ['first', 'restored', 'restored again']);
+      assert.equal(duckdns.status(null).failures, 0);
+    } finally {
+      duckdns.stop();
+      mock.timers.reset();
+    }
+  });
+
   it('stop() disarms it', async () => {
     duckdns.start({
       database: {},
@@ -539,6 +605,11 @@ describe('server wiring', () => {
     const around = server.slice(Math.max(0, i - 600), i + 200);
     assert.match(around, /try \{/, 'the arming call has to be guarded');
     assert.match(around, /continuing without it/);
+  });
+
+  it('hands the loops the live database, never the handle a restore closes', () => {
+    assert.match(server, /duckdns\.start\(\{ getDb: \(\) => database,/);
+    assert.doesNotMatch(server, /\.start\(\{\s*database\b/, 'a timer started with `database` keeps a closed handle');
   });
 
   it('stops the loop before the shutdown drain window', () => {

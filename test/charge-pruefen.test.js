@@ -248,6 +248,7 @@ describe('Charge prüfen: die Karte', () => {
         ['A5', { bag: 'A5', batch: 'TZ-1', action: 'MOVE', to: 'CONTAM' }],
         ['B1', { bag: 'B1', batch: 'TZ-2', action: 'ADD', to: 'ZELT9' }]
       ]);
+      const batchById = () => ({ batchId: 'TZ-1', bags: ['A1', 'A2', 'A3', 'A4', 'A5'] });
       const ZONE_BY_ID = { INC: { role: 'incubation' }, ZELT9: { role: 'fruiting' }, CONTAM: { role: 'contaminated' } };
       const toZone = (l) => (String(l).startsWith('INC') ? 'INC' : String(l).split(':')[0]);
       const chargeOrtName = (l) => l;

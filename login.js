@@ -16,11 +16,32 @@
   const submitBtn=document.getElementById('submit-btn');
   const passwordInput=document.getElementById('password');
 
+  // A logout that could not reach the server is still owed (app.js, doLogout).
+  // The session cookie is HttpOnly, so only the server can end it: send that
+  // first. While it is owed, a valid session belongs to whoever logged out,
+  // not to the person now at the tablet, so the page does not forward into it.
+  const LOGOUT_PENDING='mt-logout-pending';
+  function logoutOwed(){try{return localStorage.getItem(LOGOUT_PENDING)==='1';}catch{return false;}}
+  function logoutSettled(){try{localStorage.removeItem(LOGOUT_PENDING);}catch{}}
+  async function settleLogout(){
+    if(!logoutOwed()) return true;
+    try{
+      const r=await fetch('/api/auth/logout',{method:'POST'});
+      if(!r.ok) return false;
+    }catch{return false;}
+    logoutSettled();
+    return true;
+  }
+
   // Already logged in?
-  try{
-    const me=await fetch('/api/auth/me');
-    if(me.ok){const p=new URLSearchParams(window.location.search);window.location.href=safeRedirect(p.get('redirect'));return;}
-  }catch{}
+  if(await settleLogout()){
+    try{
+      const me=await fetch('/api/auth/me');
+      if(me.ok){const p=new URLSearchParams(window.location.search);window.location.href=safeRedirect(p.get('redirect'));return;}
+    }catch{}
+  }else{
+    showError('The previous user could not be logged out: no connection to the server. Logging in again sends it first.');
+  }
 
   // Setup mode?
   let setupMode=false;
@@ -69,6 +90,9 @@
     submitBtn.textContent=setupMode?'Creating...':'Logging in...';
 
     try{
+      // The old session ends before a new one starts. Should that still fail,
+      // the new login replaces the cookie anyway, and nothing is owed after it.
+      await settleLogout();
       const endpoint=setupMode?'/api/auth/setup':'/api/auth/login';
       const r=await fetch(endpoint,{
         method:'POST',
@@ -81,6 +105,7 @@
         resetBtn();
         return;
       }
+      logoutSettled();
       // Verify session was actually established before redirecting
       try{
         const verify=await fetch('/api/auth/me');

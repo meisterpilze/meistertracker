@@ -1,7 +1,6 @@
 'use strict';
-// Live channel sync: sales_channel_config round-trip (+ secret masking) and Wix
-// order normalization, including end-to-end ingest via upsertOrder with the
-// structured ship-to address.
+// Live channel sync: sales_channel_config round-trip (+ secret masking), the
+// Billbee stand-in rule, and the per-channel normalizers and write-backs.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
@@ -36,29 +35,41 @@ describe('sales channel config', () => {
   });
 
   it('defaults to disabled with empty creds', () => {
-    const cfg = db.getChannelConfig(d, 'wix');
+    const cfg = db.getChannelConfig(d, 'ebay');
     assert.equal(cfg.enabled, false);
-    assert.equal(cfg.apiKey, '');
+    assert.equal(cfg.clientId, '');
+    assert.equal(cfg.clientSecret, '');
     assert.equal(cfg.siteId, '');
   });
 
   it('round-trips config and masks secrets in the list', () => {
-    db.updateChannelConfig(d, 'wix', { enabled: true, apiKey: 'KEY123', siteId: 'site-abc' });
-    const cfg = db.getChannelConfig(d, 'wix');
+    db.updateChannelConfig(d, 'ebay', {
+      enabled: true,
+      clientId: 'APP-1',
+      clientSecret: 'CERT-1',
+      siteId: 'Muster-RuName',
+      accessToken: 'TOKEN-1'
+    });
+    const cfg = db.getChannelConfig(d, 'ebay');
     assert.equal(cfg.enabled, true);
-    assert.equal(cfg.apiKey, 'KEY123');
-    assert.equal(cfg.siteId, 'site-abc');
+    assert.equal(cfg.clientSecret, 'CERT-1');
+    assert.equal(cfg.siteId, 'Muster-RuName');
+    assert.equal(cfg.accessToken, 'TOKEN-1');
     const list = db.listChannelConfigs(d);
-    const wix = list.find((c) => c.channel === 'wix');
-    assert.equal(wix.hasApiKey, true);
-    assert.equal(wix.apiKey, undefined, 'raw apiKey never leaves the server');
-    assert.equal(wix.connected, true, 'wix connected = apiKey + siteId set');
-    assert.equal(list.length, 4, 'wix/etsy/ebay/billbee');
+    const ebay = list.find((c) => c.channel === 'ebay');
+    assert.equal(ebay.hasClientSecret, true);
+    assert.equal(ebay.clientSecret, undefined, 'the raw secret never leaves the server');
+    assert.equal(ebay.accessToken, undefined, 'nor does the token');
+    assert.equal(ebay.connected, true, 'an OAuth channel is connected once it holds a token');
+    assert.deepEqual(
+      list.map((c) => c.channel),
+      ['etsy', 'ebay', 'billbee']
+    );
   });
 
   it('billbee counts as connected once key, login and API password are set', () => {
-    // Not accessToken like the OAuth channels, and not siteId like Wix: Billbee
-    // authenticates with an app key *and* the account it acts for.
+    // Not accessToken like the OAuth channels: Billbee authenticates with an app
+    // key *and* the account it acts for.
     db.updateChannelConfig(d, 'billbee', { apiKey: 'BB', clientId: 'erika@example.de' });
     const half = db.listChannelConfigs(d).find((c) => c.channel === 'billbee');
     assert.equal(half.connected, false, 'no API password yet');
@@ -70,8 +81,8 @@ describe('sales channel config', () => {
   });
 
   it('records sync state', () => {
-    db.setChannelSyncState(d, 'wix', { lastSync: '2026-06-16T00:00:00Z', lastError: null });
-    const cfg = db.getChannelConfig(d, 'wix');
+    db.setChannelSyncState(d, 'etsy', { lastSync: '2026-06-16T00:00:00Z', lastError: null });
+    const cfg = db.getChannelConfig(d, 'etsy');
     assert.equal(cfg.lastSync, '2026-06-16T00:00:00Z');
     assert.equal(cfg.lastError, null);
   });
@@ -89,7 +100,6 @@ describe('Billbee stands in for the direct connections', () => {
   const flags = () => Object.fromEntries(db.listChannelConfigs(d).map((c) => [c.channel, c.supersededBy]));
   before(() => {
     ({ db: d, path: p } = tmpDb());
-    on('wix', { apiKey: 'K', siteId: 'S' });
     on('etsy', { accessToken: 'T' });
   });
   after(() => {
@@ -100,14 +110,14 @@ describe('Billbee stands in for the direct connections', () => {
   it('supersedes nothing while Billbee is off', () => {
     on('billbee', { apiKey: 'BB', clientId: 'erika@example.de', clientSecret: 'pw' });
     db.updateChannelConfig(d, 'billbee', { enabled: false });
-    assert.deepEqual(flags(), { wix: null, etsy: null, ebay: null, billbee: null });
+    assert.deepEqual(flags(), { etsy: null, ebay: null, billbee: null });
   });
 
   it('supersedes nothing while Billbee is on but not connected', () => {
     // Half a credential imports no orders, so standing the others down for it
     // would stop the orders altogether instead of deduplicating them.
     db.updateChannelConfig(d, 'billbee', { enabled: true, clientSecret: '' });
-    assert.deepEqual(flags(), { wix: null, etsy: null, ebay: null, billbee: null });
+    assert.deepEqual(flags(), { etsy: null, ebay: null, billbee: null });
   });
 
   it('supersedes the connected direct channels once Billbee is on', () => {
@@ -115,17 +125,6 @@ describe('Billbee stands in for the direct connections', () => {
     const f = flags();
     assert.equal(f.etsy, 'billbee');
     assert.equal(f.billbee, null, 'the hub never supersedes itself');
-  });
-
-  it('never supersedes Wix, however well Billbee is connected', () => {
-    // Billbee has no Wix API to read. Its Wix connector parses the order mail Wix
-    // sends the merchant, and that mail carries no order data — the connector
-    // brings in no orders at all.
-    // So pausing this connection would not move the Wix orders to Billbee, it
-    // would drop them out of both systems; the hub keeps pulling and pushes them
-    // on instead.
-    db.updateChannelConfig(d, 'billbee', { enabled: true, apiKey: 'BB', clientId: 'a@example.de', clientSecret: 'pw' });
-    assert.equal(flags().wix, null);
   });
 
   it('leaves a channel that would not pull anyway alone', () => {
@@ -140,182 +139,7 @@ describe('Billbee stands in for the direct connections', () => {
 
   it('hands the flag back the moment Billbee goes off', () => {
     db.updateChannelConfig(d, 'billbee', { enabled: false });
-    assert.deepEqual(flags(), { wix: null, etsy: null, ebay: null, billbee: null });
-  });
-});
-
-describe('Wix order normalization', () => {
-  let d, p;
-  before(() => {
-    ({ db: d, path: p } = tmpDb());
-  });
-  after(() => {
-    d.close();
-    fs.unlinkSync(p);
-  });
-
-  it('normalizes a Wix order and ingests it with the ship address', () => {
-    const wixOrder = {
-      id: 'abc-1',
-      number: 1007,
-      status: 'APPROVED',
-      fulfillmentStatus: 'NOT_FULFILLED',
-      createdDate: '2026-06-15T10:00:00Z',
-      currency: 'EUR',
-      priceSummary: { total: { amount: '24.90', currency: 'EUR' } },
-      buyerInfo: { email: 'kunde@example.de' },
-      recipientInfo: {
-        contactDetails: { firstName: 'Max', lastName: 'Mustermann', phone: '+4915112345678', company: 'Beispiel GmbH' },
-        address: {
-          streetAddress: { name: 'Musterstr', number: '5' },
-          city: 'Musterstadt',
-          postalCode: '00000',
-          country: 'DE'
-        }
-      },
-      lineItems: [
-        {
-          quantity: 2,
-          productName: { original: 'Muster Kit' },
-          price: { amount: '12.45' },
-          physicalProperties: { sku: 'MUSTER-KIT' },
-          catalogReference: { catalogItemId: 'cat-1' }
-        }
-      ]
-    };
-    const o = channels._normalizeWix(wixOrder);
-    assert.equal(o.channel, 'wix');
-    assert.equal(o.channelOrderId, '1007');
-    assert.equal(o.status, 'new');
-    assert.equal(o.customerName, 'Max Mustermann');
-    assert.equal(o.customerEmail, 'kunde@example.de');
-    assert.equal(o.totalAmount, 24.9);
-    assert.equal(o.shipStreet, 'Musterstr');
-    assert.equal(o.shipHouse, '5');
-    assert.equal(o.shipPostal, '00000');
-    assert.equal(o.shipCity, 'Musterstadt');
-    assert.equal(o.items.length, 1);
-    assert.equal(o.items[0].channelSku, 'MUSTER-KIT');
-    assert.equal(o.items[0].qty, 2);
-
-    const orderId = db.upsertOrder(d, o);
-    const stored = db.getOrderForShipping(d, orderId);
-    assert.equal(stored.shipPostal, '00000');
-    assert.equal(stored.shipName, 'Max Mustermann');
-    assert.equal(stored.shipCity, 'Musterstadt');
-
-    // Re-sync is idempotent (dedupe by channel + channelOrderId).
-    db.upsertOrder(d, o);
-    const list = db.listOrders(d, { channel: 'wix' });
-    assert.equal(list.length, 1);
-  });
-
-  it('splits an embedded house number out of the Wix street line', () => {
-    const o = channels._normalizeWix({
-      number: 1001,
-      createdDate: '2026-01-15T00:00:00Z',
-      recipientInfo: {
-        contactDetails: { firstName: 'Erika', lastName: 'Musterfrau' },
-        address: { streetAddress: { name: 'Musterallee 18' }, city: 'Musterstadt', postalCode: '00000', country: 'DE' }
-      },
-      lineItems: []
-    });
-    assert.equal(o.shipStreet, 'Musterallee');
-    assert.equal(o.shipHouse, '18');
-  });
-
-  it('attributes the order to its true origin (Wix aggregates eBay/Etsy)', () => {
-    const mk = (type) =>
-      channels._normalizeWix({
-        number: 1,
-        channelInfo: type ? { type } : undefined,
-        recipientInfo: { contactDetails: {}, address: {} },
-        lineItems: []
-      });
-    assert.equal(mk('EBAY').channel, 'ebay');
-    assert.equal(mk('ETSY').channel, 'etsy');
-    assert.equal(mk('WEB').channel, 'wix');
-    assert.equal(mk(undefined).channel, 'wix');
-  });
-});
-
-describe('Wix write-back + WEB-only sync', () => {
-  function mockFetch(handler) {
-    const orig = global.fetch;
-    global.fetch = async (url, opts) => handler(url, opts);
-    return () => {
-      global.fetch = orig;
-    };
-  }
-  const jsonRes = (status, body) => ({
-    ok: status >= 200 && status < 300,
-    status,
-    text: async () => JSON.stringify(body)
-  });
-  const cfg = { apiKey: 'KEY', siteId: 'SITE', clientId: 'ACC' };
-
-  it('fetchOrders imports only WEB-origin orders', async () => {
-    const restore = mockFetch(async () =>
-      jsonRes(200, {
-        orders: [
-          {
-            id: 'a',
-            number: 1,
-            channelInfo: { type: 'WEB' },
-            recipientInfo: { contactDetails: {}, address: {} },
-            lineItems: []
-          },
-          {
-            id: 'b',
-            number: 2,
-            channelInfo: { type: 'EBAY' },
-            recipientInfo: { contactDetails: {}, address: {} },
-            lineItems: []
-          },
-          {
-            id: 'c',
-            number: 3,
-            channelInfo: { type: 'ETSY' },
-            recipientInfo: { contactDetails: {}, address: {} },
-            lineItems: []
-          }
-        ],
-        metadata: { cursors: {} }
-      })
-    );
-    try {
-      const { orders } = await channels.wix.fetchOrders(cfg, {});
-      assert.equal(orders.length, 1);
-      assert.equal(orders[0].channel, 'wix');
-      assert.equal(orders[0].channelOrderId, '1');
-    } finally {
-      restore();
-    }
-  });
-
-  it('pushTracking posts a Wix fulfillment with the tracking number', async () => {
-    let sent = null;
-    const restore = mockFetch(async (url, opts) => {
-      sent = { url, body: JSON.parse(opts.body), headers: opts.headers };
-      return jsonRes(200, { fulfillment: { id: 'f1' } });
-    });
-    try {
-      const r = await channels.wix.pushTracking(cfg, {
-        raw: { id: 'ORDER-GUID', lineItems: [{ id: 'li1', quantity: 2 }] },
-        trackingNumber: 'TRK123',
-        trackingUrl: 'http://t/123',
-        carrier: 'dhl_de'
-      });
-      assert.equal(r.ok, true);
-      assert.ok(sent.url.includes('/fulfillments/orders/ORDER-GUID/create-fulfillment'), 'create-fulfillment endpoint');
-      assert.equal(sent.headers['wix-account-id'], 'ACC');
-      assert.equal(sent.body.fulfillment.trackingInfo.trackingNumber, 'TRK123');
-      assert.equal(sent.body.fulfillment.trackingInfo.shippingProvider, 'dhl_de');
-      assert.equal(sent.body.fulfillment.lineItems[0].id, 'li1');
-      assert.equal(sent.body.fulfillment.lineItems[0].quantity, 2);
-    } finally {
-      restore();
-    }
+    assert.deepEqual(flags(), { etsy: null, ebay: null, billbee: null });
   });
 });
 
@@ -389,9 +213,9 @@ describe('channel review fixes (recall pass)', () => {
   });
 });
 
-// House-number extraction. Wix orders often come without
-// streetAddress.number, so the street line is the real source. Shared by all
-// three channels, hence tested directly.
+// House-number extraction. Channels rarely send a separate house number, so
+// the street line is the real source. Shared by the Etsy and eBay normalizers,
+// hence tested directly.
 describe('house number extraction from a street line', () => {
   const split = channels._splitHouse;
 
@@ -425,37 +249,19 @@ describe('house number extraction from a street line', () => {
     assert.deepEqual(split(null), { street: null, house: null });
   });
 
-  it('prefers Wix streetAddress.number when the channel does supply it', () => {
-    const o = channels._normalizeWix({
-      id: 'x-1',
-      number: 2001,
-      recipientInfo: {
-        contactDetails: { firstName: 'A', lastName: 'B' },
-        address: {
-          streetAddress: { name: 'Musterstr', number: '5' },
-          city: 'Musterstadt',
-          postalCode: '00000',
-          country: 'DE'
-        }
-      },
+  it('is what the Etsy and eBay normalizers run the street line through', () => {
+    const etsy = channels._normalizeEtsy({ receipt_id: 1, first_line: 'Musterallee 18', transactions: [] });
+    assert.equal(etsy.shipStreet, 'Musterallee');
+    assert.equal(etsy.shipHouse, '18');
+    const ebay = channels._normalizeEbay({
+      orderId: '2',
+      fulfillmentStartInstructions: [
+        { shippingStep: { shipTo: { contactAddress: { addressLine1: '12 Rue des Exemples' } } } }
+      ],
       lineItems: []
     });
-    assert.equal(o.shipStreet, 'Musterstr');
-    assert.equal(o.shipHouse, '5');
-  });
-
-  it('falls back to splitting the Wix address line when number is absent', () => {
-    const o = channels._normalizeWix({
-      id: 'x-2',
-      number: 2002,
-      recipientInfo: {
-        contactDetails: { firstName: 'A', lastName: 'B' },
-        address: { addressLine: '12 Rue des Exemples', city: 'Exempleville', postalCode: '00000', country: 'FR' }
-      },
-      lineItems: []
-    });
-    assert.equal(o.shipStreet, 'Rue des Exemples');
-    assert.equal(o.shipHouse, '12');
+    assert.equal(ebay.shipStreet, 'Rue des Exemples');
+    assert.equal(ebay.shipHouse, '12');
   });
 });
 
@@ -889,7 +695,7 @@ describe('an article can be mapped before anybody has ordered it', () => {
       ],
       'one channel only, and enough to spot a typo without opening the database'
     );
-    assert.equal(db.listChannelMappings(d, 'wix').length, 0);
+    assert.equal(db.listChannelMappings(d, 'ebay').length, 0);
   });
 
   it('maps the same SKU again instead of refusing it', () => {

@@ -93,6 +93,9 @@ function setup(opts = {}) {
     stateFile: path.join(dir, 'data', 'deploy-state.json'),
     pendingFile: path.join(dir, 'data', 'deploy-pending.json'),
     logFile: path.join(dir, 'data', 'deploy.log'),
+    bootFile: opts.watch ? path.join(dir, 'data', 'booted.json') : undefined,
+    lockFile: opts.lock ? path.join(dir, 'data', 'deploy.lock') : undefined,
+    pid: 4242,
     backupDir,
     git: async (args) => {
       seq.push('git ' + args.join(' '));
@@ -445,6 +448,236 @@ describe('one deploy at a time', () => {
   });
 });
 
+// data/deploy.lock, shared with update_server.sh and START.bat
+// (test/deploy-lock.test.js). The runner had only its in-memory flag, so a
+// manual update during a webhook deploy reset the checkout under the chain.
+describe('the lock shared with update_server.sh and START.bat', () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  const lockFile = (t) => path.join(t.dir, 'data', 'deploy.lock');
+  const holder = (t) => {
+    try {
+      return JSON.parse(fs.readFileSync(lockFile(t), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+
+  it('waits, without touching anything, while another update holds it, and goes once it is free', async () => {
+    const t = setup({ lock: true });
+    try {
+      fs.mkdirSync(path.join(t.dir, 'data'), { recursive: true });
+      // This test process stands in for update_server.sh: it is alive.
+      const theirs = { pid: process.pid, owner: 'update_server.sh', at: new Date().toISOString() };
+      fs.writeFileSync(lockFile(t), JSON.stringify(theirs));
+      assert.equal(await t.runner.deliver({ sha: 'aaaaaaa' }), 'queued');
+      assert.deepEqual(t.seq, [], 'the deploy fetched or snapshotted under another update');
+      assert.ok(t.logs.some((l) => /queued behind update_server\.sh \(pid/.test(l.msg)));
+      assert.equal(t.timers.length, 1, 'it never looks again');
+
+      t.timers.shift()();
+      await tick();
+      assert.equal(t.spawned.length, 0, 'it went while the lock was still held');
+      fs.rmSync(lockFile(t));
+      t.timers.shift()();
+      await tick();
+      await tick();
+      assert.equal(t.spawned.length, 1);
+      assert.equal(holder(t).pid, 4242, 'the deploy runs without holding the lock');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('gives it back when the deploy ends here, and leaves it to the watcher after a hand-over', async () => {
+    const t = setup({ lock: true, watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(holder(t).owner, 'webhook-deploy');
+      const job = JSON.parse(fs.readFileSync(path.join(t.dir, 'data', 'deploy-watch.json'), 'utf8'));
+      assert.equal(job.lockFile, lockFile(t));
+      assert.equal(job.lockPid, 4242);
+      t.setState({ status: 'restarting', sha: TARGET, started: NOON().toISOString(), snapshot: NOON_SNAPSHOT });
+      t.spawned[0].child.emit('exit', 0, null);
+      assert.equal(holder(t).pid, 4242, 'released before the watcher could take it over');
+
+      const u = setup({ lock: true });
+      await u.runner.deliver({ sha: 'aaaaaaa' });
+      u.spawned[0].child.emit('exit', 1, null);
+      assert.equal(holder(u), null, 'a failed deploy kept the lock');
+      u.cleanup();
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('gives it back when the deploy stops before the chain', async () => {
+    const t = setup({ lock: true, git: async () => Promise.reject(new Error('offline')) });
+    try {
+      assert.equal(await t.runner.deliver({ sha: 'aaaaaaa' }), 'stopped');
+      assert.equal(holder(t), null);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+// The GitHub delivery a deploy came from goes into its failed record. The
+// webhook remembers a delivery's id once its deploy has started, and answered
+// GitHub's "Redeliver" of a deploy that then failed as a duplicate; it now lets
+// one through whose id the failed record names (test/webhook-replay.test.js).
+describe('the delivery a failed deploy came from', () => {
+  const ID = '11111111-aaaa-4bbb-8ccc-000000000009';
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it('is in the record the chain left, and in one it did not get to write', async () => {
+    for (const [exit, chainWrote] of [
+      [[1, null], { status: 'failed', step: 'preflight', sha: TARGET, started: NOON().toISOString() }],
+      [[null, 'SIGKILL'], null]
+    ]) {
+      const t = setup();
+      try {
+        await t.runner.deliver({ sha: 'aaaaaaa', delivery: ID });
+        if (chainWrote) t.setState(chainWrote);
+        t.spawned[0].child.emit('exit', ...exit);
+        assert.equal(t.state().status, 'failed');
+        assert.equal(t.state().delivery, ID);
+      } finally {
+        t.cleanup();
+      }
+    }
+  });
+
+  it('is in the record of a queued deploy that stopped before its chain', async () => {
+    // The webhook counted it as handled when it was queued.
+    let offline = false;
+    const t = setup({
+      git: async (args) => {
+        if (offline) throw new Error('offline');
+        if (args[0] !== 'rev-parse') return '';
+        return (args[2] === 'origin/main^{commit}' ? TARGET : RUNNING) + '\n';
+      }
+    });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await t.runner.deliver({ sha: 'bbbbbbb', delivery: ID, onlyIfNew: true }), 'queued');
+      offline = true;
+      t.spawned[0].child.emit('exit', 1, null);
+      await tick();
+      await tick();
+      assert.equal(t.state().step, 'fetch');
+      assert.equal(t.state().delivery, ID);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('travels with a queued delivery, across the restart', async () => {
+    const first = setup();
+    try {
+      await first.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await first.runner.deliver({ sha: 'bbbbbbb', delivery: ID, onlyIfNew: true }), 'queued');
+      assert.equal(JSON.parse(fs.readFileSync(first.pendingFile, 'utf8')).delivery, ID);
+      const next = setup({ root: first.dir, runningCommit: '1234567', now: () => new Date(2026, 9, 2, 12, 5, 0) });
+      assert.equal(await next.runner.resumePending(), 'started');
+      next.spawned[0].child.emit('exit', 1, null);
+      await tick();
+      assert.equal(next.state().delivery, ID);
+    } finally {
+      first.cleanup();
+    }
+  });
+
+  it('goes to the restart watcher, which writes the record after a restart', async () => {
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa', delivery: ID });
+      assert.equal(JSON.parse(fs.readFileSync(path.join(t.dir, 'data', 'deploy-watch.json'), 'utf8')).delivery, ID);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('is left out without one, or with something that is not an id', async () => {
+    for (const delivery of [undefined, 'not an id; rm -rf']) {
+      const t = setup();
+      try {
+        await t.runner.deliver({ sha: 'manual', delivery });
+        t.spawned[0].child.emit('exit', null, 'SIGKILL');
+        assert.equal('delivery' in t.state(), false);
+      } finally {
+        t.cleanup();
+      }
+    }
+  });
+});
+
+// The restart, handed to scripts/deploy-watch.js (test/deploy-watch.test.js):
+// it waits for the new server and puts the running commit back when it does
+// not start.
+describe('the restart and the wait after it', () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it('runs from the source this process loaded, with its job, beside the deploy state', async () => {
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      const script = path.join(t.dir, 'data', 'deploy-watch.js');
+      assert.equal(
+        fs.readFileSync(script, 'utf8'),
+        fs.readFileSync(path.join(__dirname, '..', 'scripts', 'deploy-watch.js'), 'utf8')
+      );
+      const job = path.join(t.dir, 'data', 'deploy-watch.json');
+      assert.deepEqual(JSON.parse(fs.readFileSync(job, 'utf8')), {
+        dir: t.dir,
+        stateFile: path.join(t.dir, 'data', 'deploy-state.json'),
+        bootFile: path.join(t.dir, 'data', 'booted.json'),
+        logFile: path.join(t.dir, 'data', 'deploy.log'),
+        sha: TARGET,
+        started: NOON().toISOString(),
+        snapshot: NOON_SNAPSHOT,
+        pm2Name: 'meisterpilze-test',
+        rollback: RUNNING
+      });
+      const line = t.spawned[0].args[1];
+      assert.ok(line.includes("'" + script + "' '" + job + "'"), line);
+      assert.doesNotMatch(line, /pm2 restart/);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('keeps the queue for the restarted server once the chain has handed over', async () => {
+    // The chain exits before the restart now. Running what queued up meanwhile
+    // here would reset the tree under the watcher.
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await t.runner.deliver({ sha: 'bbbbbbb' }), 'queued');
+      t.setState({ status: 'restarting', sha: TARGET, started: NOON().toISOString(), snapshot: NOON_SNAPSHOT });
+      t.advance(60_000);
+      t.spawned[0].child.emit('exit', 0, null);
+      await tick();
+      await tick();
+      assert.equal(t.spawned.length, 1, 'a second deploy ran in the process about to be restarted');
+      assert.ok(fs.existsSync(t.pendingFile), 'the queue is not on disk for the next server');
+      assert.equal(await t.runner.deliver({ sha: 'ccccccc' }), 'queued');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('restarts as before when this process has no boot marker to wait for', async () => {
+    const t = setup();
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.match(t.spawned[0].args[1], /pm2 restart meisterpilze-test/);
+      assert.equal(fs.existsSync(path.join(t.dir, 'data', 'deploy-watch.js')), false);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
 // A step after the update that fails puts the running commit back, so the
 // tree on disk matches the code in memory: the old server keeps serving its
 // own frontend, and a crash or reboot starts the version that was running.
@@ -556,7 +789,7 @@ describe('webhook deliveries deploy only what is new', () => {
   const SRC_SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
   it('the webhook asks the runner for onlyIfNew', () => {
-    assert.match(SRC_SERVER, /deploys\.deliver\(\{ sha: targetSha, sender, onlyIfNew: true \}\)/);
+    assert.match(SRC_SERVER, /deploys\.deliver\(\{ sha: targetSha, sender, onlyIfNew: true, delivery: deliveryId \}\)/);
   });
 
   it('a replay of the push that is already running deploys nothing', async () => {

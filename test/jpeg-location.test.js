@@ -192,6 +192,84 @@ describe('scrubLocation', () => {
     assert.equal(r.buf.length, before.length);
   });
 
+  // A phone's "motion photo" is a JPEG with its video appended behind the last
+  // picture. The video is an MP4, and an MP4 can carry where it was filmed
+  // (a ©xyz atom); no header of a picture says anything about it.
+  const video = (...extra) =>
+    Buffer.concat([
+      Buffer.from('\0\0\0\x18ftypmp42\0\0\0\0mp42isom', 'latin1'),
+      ...extra,
+      Buffer.from('\0\0\0\x1e\xa9xyz\0\x12\x15\xc7+12.3456+065.4321/', 'latin1')
+    ]);
+
+  it('cuts what follows the last picture, the video of a motion photo', () => {
+    const photo = jpeg(exif(true), sof(8, 8));
+    const before = Buffer.concat([photo, video()]);
+    const r = scrubLocation(before);
+    assert.equal(r.buf.length, photo.length, 'ends with the picture');
+    assert.ok(r.buf.equals(scrubLocation(photo).buf), 'and is the picture, scrubbed');
+    assert.equal(r.trailingBytes, before.length - photo.length);
+    assert.ok(!r.buf.toString('latin1').includes('xyz'));
+  });
+
+  it('keeps every picture behind the first, and cuts behind the last', () => {
+    const pictures = Buffer.concat([jpeg(exif(true), sof(8, 8)), jpeg(sof(4, 4)), jpeg(exif(false), sof(2, 2))]);
+    const r = scrubLocation(Buffer.concat([pictures, video()]));
+    assert.equal(r.buf.length, pictures.length);
+    assert.equal(r.gpsBlocks, 2);
+  });
+
+  it('cuts a trailer that happens to hold a start marker, whole', () => {
+    // Compressed video is arbitrary bytes; FF D8 FF turns up in it by chance.
+    const photo = jpeg(sof(8, 8));
+    const r = scrubLocation(
+      Buffer.concat([photo, video(Buffer.from([0xff, 0xd8, 0xff, 0xe1, 0, 8]), jpeg(exif(true)))])
+    );
+    assert.equal(r.buf.length, photo.length);
+  });
+
+  it('finds the end past scans, tables between them, restarts and fill bytes', () => {
+    // A progressive picture: several scans, a table between them whose bytes
+    // hold FF D9, restart markers and fill bytes in the compressed data.
+    const dht = Buffer.from([0xff, 0xc4, 0x00, 0x06, 0x10, 0xff, 0xd9, 0x00]);
+    const photo = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      exif(true),
+      sof(8, 8),
+      Buffer.from([0xff, 0xda, 0x00, 0x02, 0x11, 0xff, 0x00, 0x22, 0xff, 0xd0, 0x33]),
+      dht,
+      Buffer.from([0xff, 0xda, 0x00, 0x02, 0x44, 0xff, 0xff, 0xd9])
+    ]);
+    const r = scrubLocation(Buffer.concat([photo, video()]));
+    assert.equal(r.buf.length, photo.length);
+    assert.equal(r.gpsBlocks, 1);
+  });
+
+  it('keeps a file whole when it cannot tell where the first picture ends', () => {
+    const cutShort = jpeg(exif(true), sof(8, 8)).subarray(0, -2);
+    const r = scrubLocation(cutShort);
+    assert.equal(r.buf.length, cutShort.length);
+    assert.equal(r.trailingBytes, 0);
+    assert.equal(r.gpsBlocks, 1, 'and still takes the location out of its header');
+  });
+
+  it('finds the end of a large picture in a moment', () => {
+    // Compressed data that is all stuffed bytes: a marker to look at every two.
+    const data = Buffer.alloc(10 * 1024 * 1024, 0xff);
+    for (let i = 1; i < data.length; i += 2) data[i] = 0x00;
+    const big = Buffer.concat([
+      Buffer.from([0xff, 0xd8]),
+      sof(10, 10),
+      Buffer.from([0xff, 0xda, 0, 2]),
+      data,
+      Buffer.from([0xff, 0xd9])
+    ]);
+    const t = Date.now();
+    const r = scrubLocation(Buffer.concat([big, video()]));
+    assert.ok(Date.now() - t < 1000, 'took ' + (Date.now() - t) + ' ms');
+    assert.equal(r.buf.length, big.length);
+  });
+
   it('refuses what is not a JPEG', () => {
     assert.throws(() => scrubLocation(Buffer.from('PNG...')), /not a JPEG/);
   });

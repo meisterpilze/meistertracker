@@ -19,6 +19,8 @@ if not "%~1"=="--relaunched" (
     set "IS_WORKTREE=0"
     set "PREV_HEAD="
     set "UPDATE_BROKEN="
+    set "START_PID="
+    set "DEPLOY_BUSY="
     where git >nul 2>&1
     if !errorlevel! equ 0 (
         set "GIT_DIR_VAL="
@@ -62,21 +64,40 @@ if not "%~1"=="--relaunched" (
             REM This whole block was read before it started, so it is safe.
             set "PREV_HEAD="
             for /f "tokens=*" %%H in ('git rev-parse HEAD 2^>nul') do set "PREV_HEAD=%%H"
-            git fetch origin >nul 2>&1
-            if !errorlevel! equ 0 (
-                git reset --hard origin/main <nul 2>&1
-                if !errorlevel! neq 0 (
-                    echo  WARNING: git reset had errors ^(locked files?^).
-                    if defined PREV_HEAD (
-                        echo  -^> Putting back the commit that was running: !PREV_HEAD!
-                        git reset --hard !PREV_HEAD! <nul 2>&1
-                        if !errorlevel! neq 0 set "UPDATE_BROKEN=1"
-                    ) else (
-                        set "UPDATE_BROKEN=1"
-                    )
-                )
+            REM One update of this checkout at a time: the webhook deploy,
+            REM update_server.sh and this script each take data\deploy.lock
+            REM first ^(scripts\deploy-lock.js^). This window holds it, by its
+            REM process id, which node reads as its parent's; Phase 2 inherits
+            REM START_PID and gives the lock back once the server is up, and the
+            REM end of Phase 1 gives it back in any case. node runs directly
+            REM here, not under for /f, whose own cmd.exe would be the parent.
+            if exist "scripts\deploy-lock.js" (
+                set "PID_FILE=%TEMP%\meisterpilze_pid_%RANDOM%.txt"
+                node -p "process.ppid" > "!PID_FILE!" 2>nul
+                set /p START_PID=<"!PID_FILE!"
+                del "!PID_FILE!" >nul 2>&1
+                node "scripts\deploy-lock.js" take START.bat !START_PID!
+                if !errorlevel! equ 1 set "DEPLOY_BUSY=1"
+            )
+            if "!DEPLOY_BUSY!"=="1" (
+                echo  -^> Not touching this folder while that update runs.
             ) else (
-                echo  WARNING: git fetch failed. Continuing with local code.
+                git fetch origin >nul 2>&1
+                if !errorlevel! equ 0 (
+                    git reset --hard origin/main <nul 2>&1
+                    if !errorlevel! neq 0 (
+                        echo  WARNING: git reset had errors ^(locked files?^).
+                        if defined PREV_HEAD (
+                            echo  -^> Putting back the commit that was running: !PREV_HEAD!
+                            git reset --hard !PREV_HEAD! <nul 2>&1
+                            if !errorlevel! neq 0 set "UPDATE_BROKEN=1"
+                        ) else (
+                            set "UPDATE_BROKEN=1"
+                        )
+                    )
+                ) else (
+                    echo  WARNING: git fetch failed. Continuing with local code.
+                )
             )
         ) else (
             echo  WARNING: No .git directory found ^(ZIP download?^). Auto-update disabled.
@@ -85,9 +106,16 @@ if not "%~1"=="--relaunched" (
     ) else (
         echo  WARNING: Git not found, skipping code update.
     )
+    REM Another update is running: starting the server here would restart it
+    REM under that update, half-way.
     REM A failed update that could not be put back either leaves a tree that
     REM is neither version. Starting that would run code nobody wrote.
-    if "!UPDATE_BROKEN!"=="1" (
+    if "!DEPLOY_BUSY!"=="1" (
+        echo.
+        echo  ERROR: another update of this folder is running ^(see above^). Not
+        echo  starting anything while it runs. Run START.bat again once it is done.
+        set "RC=1"
+    ) else if "!UPDATE_BROKEN!"=="1" (
         echo.
         echo  ERROR: the update stopped halfway and the previous commit could not
         echo  be put back. The files are a mix of two versions; not starting them.
@@ -103,6 +131,7 @@ if not "%~1"=="--relaunched" (
         set "RC=!errorlevel!"
         del "!TMPBAT!" >nul 2>&1
     )
+    if defined START_PID if not "!DEPLOY_BUSY!"=="1" if exist "scripts\deploy-lock.js" node "scripts\deploy-lock.js" release !START_PID!
     if !RC! neq 0 ( pause )
     exit /b !RC!
 )
@@ -303,10 +332,34 @@ REM ============================================================
 echo.
 echo [2/5] Installing dependencies...
 call npm install --omit=dev
+if !errorlevel! equ 0 goto :install_done
+echo  ERROR: npm install failed.
+REM When Phase 1 moved the tree to a new commit, that commit is checked out and
+REM nothing of it runs yet. Stopping here left a rebooted machine without a
+REM server, and with the new tree under an old server on a manual run. So, as
+REM after a refused preflight below, put back the commit that was running
+REM ^(PREV_HEAD^), reinstall its dependencies and start that. Without an update
+REM there is nothing to go back to.
+set "HEAD_NOW="
+if defined PREV_HEAD for /f "tokens=*" %%H in ('git rev-parse HEAD 2^>nul') do set "HEAD_NOW=%%H"
+if not defined PREV_HEAD exit /b 1
+if "!HEAD_NOW!"=="!PREV_HEAD!" exit /b 1
+echo  -^> Rolling back to the commit that was running: !PREV_HEAD!
+git reset --hard !PREV_HEAD! <nul
 if !errorlevel! neq 0 (
-    echo  ERROR: npm install failed.
+    echo  ERROR: rollback failed; the files may be a mix of two versions.
+    echo  Not starting them. Close whatever holds files in this folder and run
+    echo  START.bat again, or by hand: git reset --hard !PREV_HEAD!
     exit /b 1
 )
+call npm install --omit=dev
+if !errorlevel! neq 0 (
+    echo  ERROR: npm install failed after the rollback as well.
+    exit /b 1
+)
+echo  -^> Rolled back. Starting the previous version; the new commit is still
+echo     on origin/main and is tried again at the next start.
+:install_done
 
 REM ============================================================
 REM  Step 3: Backup data
@@ -524,14 +577,29 @@ if "%WORKTREE_MODE%"=="1" (
     )
 )
 
+REM The restart count right before the start, to compare against below.
+call :pm2_state
+set "PM2_RESTARTS_BEFORE=!PM2_RESTARTS!"
 echo  -^> Starting instance...
 call pm2 start server.js --name %PM2_PROCESS_NAME% --update-env
 call pm2 save >nul 2>&1
 
-REM Wait briefly for the process to initialize, then verify it stayed up
-ping -n 4 127.0.0.1 >nul 2>&1
-call pm2 show %PM2_PROCESS_NAME% 2>nul | findstr /i /c:"online" >nul 2>&1
-if !errorlevel! neq 0 (
+REM Then wait, and check it stayed up. pm2 restarts a crashing server at once
+REM and keeps doing so, so its status alone reads "online" through a crash
+REM loop; and the server takes several seconds to start, so one look three
+REM seconds in missed every crash during start-up, and the stable tag below
+REM moved to a commit that never came up. So any restart since the start, or a
+REM status other than online, is a crash. PM2_STARTUP_WAIT sets the wait in
+REM seconds, as in update_server.sh.
+if not defined PM2_STARTUP_WAIT set "PM2_STARTUP_WAIT=30"
+set /a "PM2_PINGS=PM2_STARTUP_WAIT+1"
+echo  -^> Waiting !PM2_STARTUP_WAIT!s to see that it stays up...
+ping -n !PM2_PINGS! 127.0.0.1 >nul 2>&1
+call :pm2_state
+set "STAYED_UP=1"
+if not "!PM2_STATUS!"=="online" set "STAYED_UP=0"
+if !PM2_RESTARTS! gtr !PM2_RESTARTS_BEFORE! set "STAYED_UP=0"
+if "!STAYED_UP!"=="0" (
     echo.
     echo  ERROR: Server process crashed on startup.
     echo.
@@ -553,6 +621,10 @@ if not "%WORKTREE_MODE%"=="1" (
         )
     )
 )
+
+REM The update is done: give back the lock Phase 1 took ^(START_PID^) before
+REM this window waits for a key, which can be for a long time.
+if defined START_PID if exist "scripts\deploy-lock.js" node "scripts\deploy-lock.js" release !START_PID!
 
 echo.
 echo  ========================================
@@ -589,6 +661,24 @@ exit /b %errorlevel%
 :check_pm2
 where pm2 >nul 2>&1
 exit /b %errorlevel%
+
+:pm2_state
+REM pm2's status of the server and how often pm2 has restarted it, into
+REM PM2_STATUS and PM2_RESTARTS (scripts\pm2-state.js says why the count). A
+REM tree from before that helper, which the rollback after a refused preflight
+REM can put back, gets the old look at the status alone.
+set "PM2_STATUS=missing"
+set "PM2_RESTARTS=0"
+if exist "scripts\pm2-state.js" (
+    for /f "tokens=1,2" %%A in ('pm2 jlist 2^>nul ^| node "scripts\pm2-state.js" %PM2_PROCESS_NAME%') do (
+        set "PM2_STATUS=%%A"
+        set "PM2_RESTARTS=%%B"
+    )
+) else (
+    call pm2 show %PM2_PROCESS_NAME% 2>nul | findstr /i /c:"online" >nul 2>&1
+    if !errorlevel! equ 0 set "PM2_STATUS=online"
+)
+exit /b 0
 
 :check_admin
 REM Listing file system filters is for administrators only. Unlike

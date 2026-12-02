@@ -4411,7 +4411,6 @@
                 <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px">
                   <select id="oh-m-channel">
                     <option value="manual">Manuell</option>
-                    <option value="wix">Wix</option>
                     <option value="etsy">Etsy</option>
                     <option value="ebay">eBay</option>
                     <option value="billbee">Billbee</option>
@@ -4466,7 +4465,6 @@
               <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
                 <select id="oh-fixmap-channel" style="width: auto">
                   <option value="billbee">Billbee</option>
-                  <option value="wix">Wix</option>
                   <option value="etsy">Etsy</option>
                   <option value="ebay">eBay</option>
                 </select>
@@ -5519,8 +5517,8 @@
                 Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal,
                 damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur, Bestand, Rechnungen
                 und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und
-                dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Wix, Etsy und
-                eBay von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.
+                dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Etsy und eBay
+                von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.
               </p>
               <div style="display: flex; flex-direction: column; gap: 10px; max-width: 440px">
                 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0">
@@ -5605,63 +5603,6 @@
                 id="syr-status"
                 style="color: var(--c-text-muted); padding: 6px 10px; background: var(--c-bg); border-radius: 7px; margin-top: 8px; display: none"
               ></div>
-            </div>
-            <div class="card">
-              <div class="sec" data-i18n="channels.wixTitle">Wix</div>
-              <p class="fs-meta"
-                style="color: var(--c-text-muted); margin-bottom: 10px; line-height: 1.6"
-                data-i18n="channels.wixDesc"
-              >
-                Bestellungen automatisch aus Wix holen. API-Key: Wix-Dashboard → Einstellungen → API-Keys (mit
-                Stores/Orders-Leserecht). Site-ID steht in der Dashboard-URL.
-              </p>
-              <div style="display: flex; flex-direction: column; gap: 10px; max-width: 440px">
-                <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0">
-                  <input type="checkbox" id="wix-enabled" style="width: auto" />
-                  <span data-i18n="channels.enable">Aktivieren</span>
-                </label>
-                <div>
-                  <label class="fs-meta"
-                    style="font-weight: 600; color: var(--c-text-sec); display: block; margin-bottom: 4px"
-                    data-i18n="channels.apiKey"
-                    >API-Key</label
-                  >
-                  <input
-                    type="password"
-                    id="wix-apikey"
-                    data-i18n-placeholder="channels.secretPlaceholder"
-                    placeholder="(leer lassen = unverändert)"
-                    style="width: 100%"
-                  />
-                </div>
-                <div>
-                  <label class="fs-meta"
-                    style="font-weight: 600; color: var(--c-text-sec); display: block; margin-bottom: 4px"
-                    data-i18n="channels.siteId"
-                    >Site-ID</label
-                  >
-                  <input type="text" id="wix-siteid" style="width: 100%" />
-                </div>
-                <div>
-                  <label class="fs-meta"
-                    style="font-weight: 600; color: var(--c-text-sec); display: block; margin-bottom: 4px"
-                    data-i18n="channels.accountId"
-                    >Account-ID (falls erforderlich)</label
-                  >
-                  <input type="text" id="wix-accountid" style="width: 100%" />
-                </div>
-                <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px">
-                  <button id="wix-save-btn" class="btn btn-sm btn-p" data-i18n="common.save">Speichern</button>
-                  <button id="wix-test-btn" class="btn btn-sm" data-i18n="channels.test">Verbindung testen</button>
-                  <button id="wix-sync-btn" class="btn btn-sm" data-i18n="channels.syncNow">
-                    Jetzt synchronisieren
-                  </button>
-                </div>
-                <div class="fs-meta"
-                  id="wix-status"
-                  style="color: var(--c-text-muted); padding: 6px 10px; background: var(--c-bg); border-radius: 7px; display: none"
-                ></div>
-              </div>
             </div>
             <div class="card">
               <div class="sec" data-i18n="channels.ebayTitle">eBay</div>
@@ -6131,7 +6072,7 @@
                     data-i18n-html="duckdns.tokenHint"
                   >
                     You can find the token on
-                    <a href="https://www.duckdns.org" target="_blank" rel="noopener">duckdns.org</a> after login.
+                    <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> after login.
                   </div>
                 </div>
                 <div style="display: flex; gap: 6px; flex-wrap: wrap; margin-top: 4px">

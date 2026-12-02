@@ -15,6 +15,10 @@ set -e
 # distinct PM2 names, or to match a fork's branding. Must match the
 # value the server itself reads from PM2_PROCESS_NAME (server.js).
 PM2_PROCESS_NAME="${PM2_PROCESS_NAME:-meisterpilze}"
+# How long a restarted server has to stay up, in seconds, before an update
+# counts it as started (stayed_up below). It takes several seconds to start,
+# and a crash during that time is what the wait is there to see.
+PM2_STARTUP_WAIT="${PM2_STARTUP_WAIT:-30}"
 
 # ---- Helper functions ----
 
@@ -84,7 +88,12 @@ ensure_certs() {
         return
     fi
     if [ -f gen-cert.sh ]; then
-        bash gen-cert.sh
+        # Returned, not left to `set -e`: during an update the caller has to put
+        # the tree back before it stops.
+        if ! bash gen-cert.sh; then
+            echo "  -> ERROR: gen-cert.sh failed."
+            return 1
+        fi
     else
         echo "  -> WARNING: gen-cert.sh not found — skipping HTTPS setup."
     fi
@@ -92,8 +101,14 @@ ensure_certs() {
 
 backup_data() {
     BACKUP_DIR="backups"
-    mkdir -p "$BACKUP_DIR"
-    chmod u+w "$BACKUP_DIR"
+    # Checked, not left to `set -e`, which ended the update here with the new
+    # commit checked out under the old server.
+    if ! mkdir -p "$BACKUP_DIR" || ! chmod u+w "$BACKUP_DIR"; then
+        echo ""
+        echo "  ABORTED: $BACKUP_DIR/ cannot be created or made writable, so no snapshot"
+        echo "  can be written. The server is still running the previous code."
+        abort_update
+    fi
     local stamp snapshot
     stamp="$(date +%Y%m%d_%H%M%S)"
     if [ -f meistertracker.db ]; then
@@ -205,6 +220,54 @@ run_preflight() {
     abort_update
 }
 
+# pm2's status of the server and how often pm2 has restarted it, as
+# "<status> <restarts>" (scripts/pm2-state.js says why the count matters). A
+# tree from before that helper, which a rollback can put back, gets the old
+# look at the status alone.
+pm2_state() {
+    if [ -f scripts/pm2-state.js ]; then
+        pm2 jlist 2>/dev/null | node scripts/pm2-state.js "$PM2_PROCESS_NAME" 2>/dev/null || echo "missing 0"
+    elif pm2 show "$PM2_PROCESS_NAME" 2>/dev/null | grep -qi 'online'; then
+        echo "online 0"
+    else
+        echo "missing 0"
+    fi
+}
+
+# Did the server just started stay up? $1 is what pm2_state said right before
+# the start. pm2 restarts a crashing server at once and keeps doing so, so its
+# status alone reads "online" through a crash loop; and the server takes several
+# seconds to start, so one look three seconds in missed every crash during
+# start-up. The rollback never fired, and stable moved to a commit that never
+# came up. So: wait, then any restart since the start, or a status other than
+# online, is a crash.
+stayed_up() {
+    local now
+    echo "  -> Waiting ${PM2_STARTUP_WAIT}s to see that it stays up..."
+    sleep "$PM2_STARTUP_WAIT"
+    now="$(pm2_state)"
+    [ "${now%% *}" = "online" ] && [ "${now##* }" -le "${1##* }" ]
+}
+
+# One update of this checkout at a time. The GitHub webhook deploy, this
+# script and START.bat each take data/deploy.lock first (scripts/deploy-lock.js
+# says how a stale one is told apart). Without it a run during a webhook deploy
+# reset and reinstalled the checkout under the deploy's install or preflight,
+# and one restart killed the other half-way. Held until the script exits.
+take_deploy_lock() {
+    if [ ! -f scripts/deploy-lock.js ]; then return 0; fi
+    local holder rc=0
+    holder="$(node scripts/deploy-lock.js take update_server.sh $$)" || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        echo "Error: $holder is updating this checkout. Try again once it has finished."
+        exit 1
+    elif [ "$rc" -ne 0 ]; then
+        echo "  -> WARNING: the deploy lock could not be taken; carrying on without it."
+        return 0
+    fi
+    trap 'node scripts/deploy-lock.js release $$ >/dev/null 2>&1 || true' EXIT
+}
+
 # The commit that was running before this update, read before the fetch. The
 # one to go back to when the update fails, and the one a crash rolls back to.
 PREV_HEAD=""
@@ -275,10 +338,11 @@ rollback_to_previous() {
         return 1
     fi
     pm2 delete "$PM2_PROCESS_NAME" >/dev/null 2>&1 || true
+    local before
+    before="$(pm2_state)"
     pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env
     pm2 save
-    sleep 3
-    if pm2 show "$PM2_PROCESS_NAME" 2>/dev/null | grep -qi 'online'; then
+    if stayed_up "$before"; then
         echo "  -> Rolled back. The previous version is running again."
         echo "     The failing commit is still on origin/main; fix it there."
         return 0
@@ -291,6 +355,7 @@ do_update() {
     echo "==== Meisterpilze Server — Update & Restart ===="
     check_node
     ensure_pm2
+    take_deploy_lock
 
     if [ "$IS_WORKTREE" = true ]; then
         echo "[1/6] Skipping git pull (worktree mode)."
@@ -319,25 +384,43 @@ do_update() {
     backup_data
 
     echo "[4/6] Ensuring TLS certificates..."
-    ensure_certs
+    if ! ensure_certs; then
+        echo ""
+        echo "  ABORTED: no TLS certificate could be generated (see above)."
+        echo "  The server is still running the previous code."
+        abort_update
+    fi
 
     echo "[5/6] Checking the new version against your data..."
     run_preflight
 
     echo "[6/6] Restarting server..."
+    # From here on every failure is checked rather than left to `set -e`, which
+    # ended the script with the new commit under the old server, or, after the
+    # delete, with no server at all.
     if pm2 describe "$PM2_PROCESS_NAME" > /dev/null 2>&1; then
         echo "  -> Process found, deleting for clean restart..."
-        pm2 delete "$PM2_PROCESS_NAME"
+        if ! pm2 delete "$PM2_PROCESS_NAME"; then
+            echo ""
+            echo "  ABORTED: pm2 could not stop the running server."
+            abort_update
+        fi
     fi
+    local before
+    before="$(pm2_state)"
     echo "  -> Starting instance..."
-    pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env
-    pm2 save
+    if ! pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env; then
+        echo ""
+        echo "  ERROR: pm2 could not start the server."
+        rollback_to_previous || true
+        exit 1
+    fi
+    pm2 save || echo "  -> WARNING: pm2 save failed; a reboot may start what pm2 saved last."
 
-    # Wait briefly for the process to initialize, then verify it stayed up.
+    # Wait for the process to initialize, then verify it stayed up (stayed_up).
     # Match START.bat's "tag stable on success" behavior so we have a marker
     # of the last known-good deployment on both platforms.
-    sleep 3
-    if ! pm2 show "$PM2_PROCESS_NAME" 2>/dev/null | grep -qi 'online'; then
+    if ! stayed_up "$before"; then
         echo ""
         echo "  ERROR: Server process crashed on startup."
         echo "  Recent error log:"
@@ -360,6 +443,8 @@ do_start() {
     echo "==== Meisterpilze Server — Start ===="
     check_node
     ensure_pm2
+    # Its restart would end a webhook deploy's chain half-way.
+    take_deploy_lock
 
     # Ensure dependencies are installed
     if [ -f package.json ] && [ ! -d node_modules ]; then

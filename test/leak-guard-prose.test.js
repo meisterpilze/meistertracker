@@ -16,7 +16,8 @@ const fs = require('fs');
 const path = require('path');
 
 const { guardProse, SURFACES } = require('../scripts/leak-guard-prose.js');
-const { redact } = require('../scripts/leak-scan.js');
+const leakScan = require('../scripts/leak-scan.js');
+const { redact } = leakScan;
 
 // An invented host, as everywhere in these tests. It has to be leak-shaped or
 // there is nothing to redact; the marker keeps the tree scan off this one line.
@@ -146,6 +147,49 @@ describe('leak-guard prose: every surface', () => {
     const { calls, log } = await run('discussion_comment', { comment: { body: LEAK, user: USER } });
     assert.deepEqual(calls, []);
     assert.match(log[0], /^FAILED: leak-guard cannot read a discussion_comment event/);
+  });
+});
+
+describe('leak-guard prose: what the redaction left', () => {
+  // Invented, like the host above, and as leak-shaped as it has to be.
+  const ADDRESS = 'Getestet bei Ahornweg 12, 12345 Beispielheim am Stand.'; // leak-scan:allow
+
+  it('replaces a postal address, not only reports it', async () => {
+    // scan() flagged addresses and redact() had no rule for them, so this wrote
+    // the body back unchanged and commented that it had been replaced.
+    const { calls, log } = await run('pull_request_target', PAYLOADS.pull_request_target(ADDRESS));
+    assert.deepEqual(
+      calls.map((c) => c.name),
+      ['pulls.update', 'issues.createComment']
+    );
+    assert.equal(calls[0].args.body, 'Getestet bei <redacted-address> Beispielheim am Stand.');
+    assert.match(calls[1].args.body, /^\*\*leak-guard redacted this automatically\.\*\*/);
+    assert.ok(!log.some((l) => l.startsWith('FAILED')), log.join('\n'));
+  });
+
+  it('fails, and says so on the thread, when something is still there afterwards', async () => {
+    // Whatever rule scan() learns next and redact() does not: the result is
+    // checked, not trusted.
+    const real = leakScan.redact;
+    leakScan.redact = (text) => text;
+    let result;
+    try {
+      result = await run('pull_request_target', PAYLOADS.pull_request_target(LEAK));
+    } finally {
+      leakScan.redact = real;
+    }
+    const { calls, log } = result;
+    assert.deepEqual(
+      calls.map((c) => c.name),
+      ['issues.createComment'],
+      'nothing to write back when nothing changed'
+    );
+    assert.match(calls[0].args.body, /^\*\*leak-guard could not redact all of this\.\*\*/);
+    assert.ok(
+      log.includes('FAILED: leak-guard could not redact 1 finding(s) in this pull request. Edit it by hand, now.'),
+      log.join('\n')
+    );
+    assert.ok(!JSON.stringify(result).includes('acme-intra'), 'the log and the comment name a location only');
   });
 });
 
