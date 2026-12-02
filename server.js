@@ -328,6 +328,29 @@ function closeAllMcpSessions() {
   }
   mcpSessions.clear();
 }
+// Each session holds an McpServer, about a megabyte, for MCP_SESSION_TTL, and
+// every initialize made one: a client that never reuses its session id, or a
+// script, could keep adding them for as long as its token was good. One
+// identity (an OAuth user, or the static token) now keeps its most recently
+// used MCP_MAX_SESSIONS_PER_IDENTITY, and the process MCP_MAX_SESSIONS. A
+// client whose session was closed initializes again, as after a restart.
+const MCP_MAX_SESSIONS_PER_IDENTITY = 10;
+const MCP_MAX_SESSIONS = 50;
+function makeRoomForMcpSession(auth) {
+  const evict = (belongs, limit) => {
+    const held = [...mcpSessions].filter(([, s]) => belongs(s)).sort((a, b) => a[1].lastActive - b[1].lastActive);
+    for (const [sid, s] of held.slice(0, Math.max(0, held.length - limit + 1))) {
+      mcpSessions.delete(sid);
+      try {
+        s.server.close().catch(() => {});
+      } catch (e) {
+        /* best-effort */
+      }
+    }
+  };
+  evict((s) => !!s.auth && s.auth.userId === auth.userId, MCP_MAX_SESSIONS_PER_IDENTITY);
+  evict(() => true, MCP_MAX_SESSIONS);
+}
 setInterval(
   () => {
     const now = Date.now();
@@ -8027,6 +8050,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
             const transport = new StreamableHTTPServerTransport({
               sessionIdGenerator: () => crypto.randomUUID(),
               onsessioninitialized: (sid) => {
+                makeRoomForMcpSession(mcpAuth);
                 mcpSessions.set(sid, { transport, server, lastActive: Date.now(), auth: mcpAuth });
               }
             });
