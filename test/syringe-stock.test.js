@@ -565,3 +565,149 @@ describe('Spritzenbestand: regelmäßig noch einmal an die Shops', () => {
     assert.match(src, /run\(due \? \{ resend: true \} : undefined\)/);
   });
 });
+
+// "Jetzt an Billbee melden" while a run is going. Every data change starts a
+// run five seconds later, so that is common. run({ force }) used to answer
+// { busy: true } at once and queue a follow-up run without force: the page
+// read "0 Artikel an Billbee gemeldet", and a confirmed drop to zero stayed
+// held back.
+// The queued run now takes the strongest flags of everyone who asked, and each
+// caller hears how the run that answered them went.
+describe('Spritzenbestand: „Jetzt melden" während eines Laufs', () => {
+  let d, dir, a, b, sent, langsam;
+  const fakeChannels = {
+    getChannelProvider: () => ({
+      async setStock(cfg, args) {
+        if (langsam) await langsam;
+        sent.push([args.sku, args.count, args.resend]);
+        return { ok: true, currentStock: args.count };
+      }
+    })
+  };
+  let sync;
+  // A Billbee that answers only when told to.
+  const halte = () => {
+    let los;
+    langsam = new Promise((r) => (los = r));
+    return () => {
+      langsam = null;
+      los();
+    };
+  };
+
+  before(() => {
+    ({ d, dir } = freshDb());
+    a = Number(db.createMushroomStrain(d, { name: 'Testart Iota', kuerzel: 'TI' }));
+    b = Number(db.createMushroomStrain(d, { name: 'Testart Kappa', kuerzel: 'TK' }));
+    db.updateChannelConfig(d, 'billbee', BILLBEE_CFG);
+    db.setSyringeStockSyncEnabled(d, true);
+    db.setSyringeSku(d, a, 10, 'SPRI-TEST-IOTA');
+    db.setSyringeSku(d, b, 10, 'SPRI-TEST-KAPPA');
+    syringe(d, a, 'active');
+    syringe(d, b, 'active');
+    sync = createSyringeStockSync({
+      getDatabase: () => d,
+      dbApi: db,
+      channels: fakeChannels,
+      log: () => {},
+      skip: false
+    });
+  });
+  after(() => {
+    sync.stop();
+    d.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('meldet die bestätigte Null, auch wenn gerade ein Lauf unterwegs ist', async () => {
+    sent = [];
+    await sync.runOnce();
+    // One more syringe: the run after the data change starts reporting it.
+    syringe(d, a, 'active');
+    sent = [];
+    const weiter = halte();
+    const zeitLauf = sync.run();
+    await new Promise((r) => setImmediate(r));
+    // Meanwhile the lab really is out of everything, and the admin confirms it.
+    d.prepare("UPDATE cultures SET status = 'used' WHERE type = 'SY'").run();
+    const knopf = sync.run({ force: true });
+    weiter();
+    const [zeit, gedrueckt] = await Promise.all([zeitLauf, knopf]);
+    assert.equal(zeit.pushed, 1, 'the run already going reports what it set out to');
+    assert.equal(gedrueckt.busy, undefined, 'the button waits for its run instead of answering busy');
+    assert.equal(gedrueckt.held, undefined);
+    assert.equal(gedrueckt.pushed, 2);
+    assert.deepEqual(sent, [
+      ['SPRI-TEST-IOTA', 2, false],
+      ['SPRI-TEST-IOTA', 0, true],
+      ['SPRI-TEST-KAPPA', 0, true]
+    ]);
+    assert.equal(row(d, a).pushedCount, 0);
+    assert.equal(row(d, b).pushedCount, 0);
+    assert.equal(row(d, a).lastError, null);
+  });
+
+  it('der Knopf bekommt das Ergebnis seines eigenen Laufs, nicht das des nächsten', async () => {
+    syringe(d, a, 'active');
+    syringe(d, b, 'active');
+    sent = [];
+    const weiter = halte();
+    const knopf = sync.run({ force: true });
+    await new Promise((r) => setImmediate(r));
+    // A data change asks for a run while the button's is going.
+    const danach = sync.run();
+    weiter();
+    const [gedrueckt, nachlauf] = await Promise.all([knopf, danach]);
+    assert.equal(gedrueckt.pushed, 2);
+    assert.deepEqual(nachlauf, { pushed: 0, errors: [] }, 'the run after it had nothing left to report');
+  });
+
+  it('wer wartet, bekommt den einen Folgelauf, mit dem stärksten Wunsch aller', async () => {
+    syringe(d, a, 'active');
+    sent = [];
+    const weiter = halte();
+    const erster = sync.run();
+    await new Promise((r) => setImmediate(r));
+    const einfach = sync.run();
+    const nochmal = sync.run({ resend: true });
+    weiter();
+    const [, x, y] = await Promise.all([erster, einfach, nochmal]);
+    assert.deepEqual(x, y, 'one follow-up run answers both');
+    assert.equal(y.pushed, 2);
+    assert.deepEqual(sent, [
+      ['SPRI-TEST-IOTA', 2, false],
+      ['SPRI-TEST-IOTA', 2, true],
+      ['SPRI-TEST-KAPPA', 1, true]
+    ]);
+  });
+
+  it('ein Lauf, der abbricht, lässt niemanden hängen', async () => {
+    // The database goes away under the first run: storing its answer throws,
+    // and so does storing the error.
+    let kaputtNoch = 2;
+    const kaputt = createSyringeStockSync({
+      getDatabase: () => d,
+      dbApi: {
+        ...db,
+        recordSyringePush(...x) {
+          if (kaputtNoch-- > 0) throw new Error('Datenbank zu');
+          return db.recordSyringePush(...x);
+        }
+      },
+      channels: fakeChannels,
+      log: () => {},
+      skip: false
+    });
+    syringe(d, a, 'active');
+    sent = [];
+    const weiter = halte();
+    const erster = kaputt.run();
+    await new Promise((r) => setImmediate(r));
+    const knopf = kaputt.run({ force: true });
+    weiter();
+    const [e, k] = await Promise.all([erster, knopf]);
+    assert.equal(e.error, 'Datenbank zu');
+    assert.equal(k.pushed, 2, 'the run asked for during it still goes');
+    assert.equal(row(d, a).pushedCount, 3);
+  });
+});
