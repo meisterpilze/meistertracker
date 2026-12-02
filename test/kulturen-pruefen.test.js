@@ -451,10 +451,13 @@ describe('Kulturen prüfen: die Slants vom Blatt der Art', () => {
       assert.ok(svg[1].includes(teil) && HTML.slice(HTML.indexOf('id="cam-fab"')).includes(teil), teil);
   });
   it('ein Tipp schließt das Blatt und öffnet die Prüfung für diese Art in diesem Gefäß', () => {
-    assert.match(APP, /closest\('\[data-lb-scan\]'\);\s*if \(sc\) return lbScannen\(sc\.dataset\.lbScan\);/);
+    assert.match(APP, /const sc = an\('\[data-lb-scan\]'\);/);
+    assert.match(APP, /else if \(sc\) lbScannen\(sc\.dataset\.lbScan, ort\);/);
+    // An beiden Orten des Laborteils (Option C): das Blatt über der Seite geht
+    // zu, auf Chargen gibt es keins, das zugehen müsste.
     assert.match(
       APP,
-      /function lbScannen\(kind\) \{[^}]*lbSheetClose\(\);\s*openLabCheck\(\{ strainId: sp\.strainId, name: sp\.name, kind \}\);/
+      /function lbScannen\(kind, ort\) \{[^}]*lbSheetClose\(\);\s*openLabCheck\(\{ strainId: sp\.strainId, name: sp\.name, kind \}\);/
     );
     const CSS = quelle('styles.css');
     assert.match(CSS, /\.lb-cam \{[^}]*min-height: var\(--tap-sm\)/);

@@ -35,7 +35,8 @@ function welt({
   kg = {},
   nachschub = [],
   filter = null,
-  ernten = []
+  ernten = [],
+  labor = []
 } = {}) {
   const els = {};
   const el = (id) =>
@@ -59,6 +60,7 @@ function welt({
     'NACHSCHUB',
     'FILTER',
     'ERNTEN',
+    'LABOR',
     `const Date = class extends globalThis.Date {
        constructor(...a) { super(...(a.length ? a : [JETZT])); }
        static now() { return JETZT; }
@@ -85,6 +87,20 @@ function welt({
      const openMoveBatchModal = (id) => geoeffnet.push('umzug:' + id);
      const openNote = (id) => geoeffnet.push('notiz:' + id);
      const harvests = ERNTEN;
+     // Der Teil Labor (Option C, Phase 2): seine Zeilen und Tipps prüft
+     // test/sorte-labor.test.js; hier, wo er steht und wann.
+     let _lbNeben = null;
+     const _lbSorteVon = (key) => LABOR.find((sp) => 'id:' + sp.strainId === key) || null;
+     ${APP.match(/^const _lbFehlt = .*;$/m)[0]}
+     ${APP.match(/^const _lbStandNeu = .*;$/m)[0]}
+     const lbNebenHtml = (sp) => '<div class="sl-lb">labor:' + sp.strainId + '</div>';
+     const lbNebenKnopfHtml = (sp) => '<knopf:' + sp.strainId + '>';
+     const lbKlick = (e) => {
+       const x = e.target.closest('[data-lb-make]');
+       if (!x) return false;
+       geoeffnet.push('lb-make:' + x.dataset.lbMake);
+       return true;
+     };
      const _strainByKey = (key) => mushroomStrains.find((m) => 'id:' + m.id === key) || null;
      const msQuickLabor = (id) => geoeffnet.push('labor:' + id);
      const _msqPickType = (art) => geoeffnet.push('art:' + art);
@@ -99,6 +115,7 @@ function welt({
      ${_hf('_spKey', APP)}
      ${_hf('sorteKey', APP)}
      ${_hf('sorteName', APP)}
+     ${_hf('_strainKeys', APP)}
      ${BLOCK}
      const liste = { kb: SL_KULTUREN, ch: SL_CHARGEN, gr: SL_KOERNER };
      const klick = (id, attr, wert) =>
@@ -114,8 +131,25 @@ function welt({
        slKlick(liste[id], {
          target: { closest: (sel) => (sel === '[data-sl-kopf-tun]' ? { dataset: { slKopfTun: name, slKey: key } } : null) }
        });
-     return { liste, slRender, slArchiv, slZeige, slScan, klick, klickKopf, kbZeige, renderBatches, renderGrainBatches, renderCultures };`
-  )({ getElementById: el, querySelector: () => null }, geoeffnet, JETZT, status, beutel, kg, nachschub, filter, ernten);
+     return {
+       liste, slRender, slArchiv, slZeige, slScan, klick, klickKopf, kbZeige, renderBatches, renderGrainBatches, renderCultures,
+       neben: () => _lbNeben,
+       teil: () => _chTeil,
+       _lbChargenGruppe,
+       _lbChargenHtml
+     };`
+  )(
+    { getElementById: el, querySelector: () => null },
+    geoeffnet,
+    JETZT,
+    status,
+    beutel,
+    kg,
+    nachschub,
+    filter,
+    ernten,
+    labor
+  );
   return {
     ...api,
     els,
@@ -578,5 +612,122 @@ describe('Sortenliste: das Blatt einer Sorte (Option C, Phase 1)', () => {
     w.klick('ch', 'sl-sorte', 'id:1');
     const h = w.html('ch');
     assert.doesNotMatch(h, /sl-faellig|data-sl-kopf-tun="charge"|sl-proben/);
+  });
+});
+
+describe('Sortenliste: das Blatt einer Sorte, mit ihrem Labor (Option C, Phase 2)', () => {
+  // Kennt das Labor die Sorte, schaltet das Blatt auf Chargen zwischen ihren
+  // Chargen und ihrem Labor um. Der Teil Labor sind dieselben Zeilen wie im
+  // Blatt über der Seite (lbNebenHtml, geprüft in test/sorte-labor.test.js);
+  // hier steht, wo er steht und wann.
+  const CHARGEN = [
+    ch('TA-101026-01', 1, vor(18), vor(4)),
+    ch('TB-011026-01', 2, vor(27), vor(13)),
+    ch('TA-010926-01', 1, vor(57), vor(43))
+  ];
+  const STATUS = { 'TA-010926-01': 'DONE' };
+  const BEUTEL = { 'TA-101026-01': { incubation: 4 }, 'TB-011026-01': { incubation: 20 } };
+  const LABOR = [
+    { strainId: 1, items: [{ key: 'MC', make: 0 }] },
+    { strainId: 2, items: [{ key: 'MC', make: 2 }] }
+  ];
+  const offen = (o = {}) => {
+    const w = welt({ batches: CHARGEN, status: STATUS, beutel: BEUTEL, labor: LABOR, ...o });
+    w.klick('ch', 'sl-sorte', o.sorte || 'id:1');
+    return w;
+  };
+
+  it('schaltet zwischen Chargen und Labor um, Chargen zuerst, mit "+ Charge" daneben', () => {
+    const h = offen().html('ch');
+    assert.match(
+      h,
+      /<div class="sorte-wahl" role="group" aria-label="sl\.ch\.parts">.*data-sorte-teil="chargen" aria-pressed="true">nav\.batches <span class="sorte-n">1<\/span>.*data-sorte-teil="labor" aria-pressed="false">nav\.lab<\/button><\/div>/
+    );
+    assert.match(h, /<\/div><button type="button" class="sl-link" data-sl-kopf-tun="charge" data-sl-key="id:1">/);
+    assert.doesNotMatch(h, /class="sl-seite-zeile"><span>nav\.batches/, 'die Zeile aus Phase 1 geht im Umschalter auf');
+    assert.match(h, /data-sl-id="TA-101026-01"/);
+  });
+
+  it('zeigt am Labor einen Punkt, wenn der Sorte dort etwas fehlt', () => {
+    assert.doesNotMatch(offen().html('ch'), /sorte-fehlt/);
+    assert.match(
+      offen({ sorte: 'id:2' }).html('ch'),
+      /data-sorte-teil="labor" aria-pressed="false">nav\.lab <i class="sorte-fehlt" role="img" aria-label="sl\.ch\.labShort"/
+    );
+  });
+
+  it('zeigt mit Labor dessen Zeilen statt der Chargen, ihrer Knöpfe und der Stichproben', () => {
+    const w = offen();
+    w.klick('ch', 'sorte-teil', 'labor');
+    const h = w.html('ch');
+    // Rechts im Umschalter steht jetzt sein Knopf, wo "+ Charge" stand.
+    assert.match(h, /data-sorte-teil="labor" aria-pressed="true">nav\.lab<\/button><\/div><knopf:1><\/div>/);
+    assert.match(h, /<div class="sl-lb">labor:1<\/div>/);
+    for (const weg of [/data-sl-id=/, /class="sl-fuss"/, /class="sl-proben"/, /data-sl-kopf-tun="charge"/])
+      assert.doesNotMatch(h, weg);
+    assert.equal(w.neben().strainId, 1, 'mit eigenem Stand, für diese Sorte');
+    // Ein Tipp darin geht an den Laborteil, nicht an die Liste.
+    w.klick('ch', 'lb-make', '1');
+    assert.deepEqual(w.geoeffnet, ['lb-make:1']);
+    w.klick('ch', 'sorte-teil', 'chargen');
+    assert.match(w.html('ch'), /data-sl-id="TA-101026-01"/);
+  });
+
+  it('bleibt beim Labor, wenn eine andere Sorte aufgeht, und fängt deren Stand neu an', () => {
+    const w = offen();
+    w.klick('ch', 'sorte-teil', 'labor');
+    w.neben().make.MC = 3;
+    w.klick('ch', 'sl-sorte', 'id:2');
+    assert.match(w.html('ch'), /<div class="sl-lb">labor:2<\/div>/);
+    assert.deepEqual(w.neben(), { strainId: 2, make: {}, sollOffen: null, wegOffen: null, weg: new Set() });
+    assert.equal(w.teil(), 'labor');
+  });
+
+  it('schaltet im Archiv und mit einem Filter nicht um, und nicht für eine Sorte, die das Labor nicht kennt', () => {
+    const fremd = offen({ labor: [] }).html('ch');
+    assert.doesNotMatch(fremd, /sorte-wahl/);
+    assert.match(
+      fremd,
+      /class="sl-seite-zeile"><span>nav\.batches<\/span><button type="button" class="sl-link" data-sl-kopf-tun="charge"/
+    );
+
+    const w = welt({ batches: CHARGEN, status: STATUS, beutel: BEUTEL, labor: LABOR });
+    w.klick('ch', 'sorte-teil', 'labor');
+    w.slArchiv(w.liste.ch);
+    w.klick('ch', 'sl-sorte', 'id:1');
+    assert.match(w.html('ch'), /data-sl-id="TA-010926-01"/);
+    assert.doesNotMatch(w.html('ch'), /sorte-wahl|sl-lb/);
+
+    const f = offen({ filter: { pred: () => true } });
+    f.klick('ch', 'sorte-teil', 'labor');
+    assert.doesNotMatch(f.html('ch'), /sorte-wahl|sl-lb/);
+    assert.match(f.html('ch'), /data-sl-id="TA-101026-01"/);
+  });
+
+  it('zeigt im Blatt über der Seite die Chargen der Sorte, ohne Knöpfe, ohne Auswahl und ohne Kennung zum Finden', () => {
+    const ernte = { time: vor(2), batch: 'TA-101026-01', bag: 'TA-101026-01-01', flush: 1, grams: 900 };
+    // Ein Filter auf Chargen gilt der Seite, nicht dem Blatt.
+    const w = welt({
+      batches: CHARGEN,
+      status: STATUS,
+      beutel: BEUTEL,
+      labor: LABOR,
+      ernten: [ernte],
+      filter: { pred: () => false }
+    });
+    const g = w._lbChargenGruppe(1);
+    assert.equal(g.key, 'id:1');
+    const h = w._lbChargenHtml(g, g.key);
+    assert.match(h, /^<div class="sl-teile">.*data-sl-id="TA-101026-01"/);
+    for (const weg of [/data-find=/, /aria-pressed/, /data-sl-tun=/, /TA-010926-01/, /TB-011026-01/])
+      assert.doesNotMatch(h, weg);
+    assert.match(h, /<div class="sl-proben">.*TA-101026-01-01.*data-sl-kopf-tun="ernten"/);
+    // Ohne Chargen: ein Satz, und die Stichproben trotzdem.
+    const leer = welt({ labor: LABOR });
+    assert.equal(leer._lbChargenGruppe(1), null);
+    assert.match(
+      leer._lbChargenHtml(null, 'id:1'),
+      /^<p class="sl-proben-leer">sl\.ch\.noneRunning<\/p><div class="sl-proben">/
+    );
   });
 });

@@ -51,7 +51,7 @@ describe('the room view under Chargen is gone', () => {
     assert.match(hebe('brettNeuZeichnen'), /renderBatches\(\);/);
     assert.match(
       hebe('refresh'),
-      /if \(id === 'batch'\) \{\s*renderBatches\(\);\s*\}|if \(id === 'batch'\) renderBatches\(\);/
+      /if \(id === 'batch'\) \{\s*renderBatches\(\);|if \(id === 'batch'\) renderBatches\(\);/
     );
   });
 });

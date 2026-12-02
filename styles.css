@@ -5914,6 +5914,81 @@ button.lb-st {
 .sl-proben > .sl-link {
   margin: 4px 16px 0;
 }
+/* Phase 2: ihre Chargen und ihr Labor, als Umschalter (sorteTeileHtml), an
+   beiden Orten derselbe; rechts daneben "+ Charge". */
+.sorte-teile {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 14px 20px 0;
+}
+.sorte-wahl {
+  display: inline-flex;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background: var(--c-well);
+}
+.sorte-teil {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: var(--tap-sm);
+  padding: 0 14px;
+  border: 0;
+  border-radius: calc(var(--radius-sm) - 2px);
+  background: none;
+  color: var(--c-text-sec);
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  cursor: pointer;
+}
+.sorte-teil[aria-pressed='true'] {
+  background: var(--c-surface);
+  color: var(--c-text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.12);
+}
+.sorte-n {
+  color: var(--c-text-sec);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.sorte-fehlt {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--c-amber-strong);
+}
+/* Der Teil Labor auf Chargen: die Zeilen des Blatts; sein Knopf steht oben
+   im Umschalter. */
+.sl-lb {
+  padding: 4px 20px 8px;
+}
+#ch-lb-make[hidden] {
+  display: none;
+}
+/* Im Blatt über der Seite steht der Kopf im Rand des Fensters, nicht in dem
+   der Seite Chargen. */
+#m-lb-kopf .sl-faellig {
+  margin: 10px 0 0;
+}
+#m-lb-kopf .sorte-teile {
+  padding: 12px 0 10px;
+}
+#m-lb-items > .sl-teile {
+  padding: 4px 0 8px;
+}
+#m-lb-items .sl-proben-liste,
+#m-lb-items .sl-proben-leer,
+#m-lb-items .sl-seite-zeile {
+  padding-left: 0;
+  padding-right: 0;
+}
+#m-lb-items .sl-proben > .sl-link {
+  margin: 4px -4px 0;
+}
 .sl-zu {
   display: none;
 }
@@ -6154,6 +6229,13 @@ button.lb-st {
     overscroll-behavior: contain;
     padding: 12px 16px 8px;
   }
+  .sl-mit-blatt .sl-lb {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 4px 16px 8px;
+  }
   .sl-mit-blatt .sl-fuss {
     flex: none;
     padding: 12px 16px calc(12px + env(safe-area-inset-bottom, 0px));
@@ -6243,8 +6325,14 @@ button.lb-st {
   .sl-zwei .sl-fuss,
   .sl-zwei .sl-proben,
   .sl-zwei .sl-faellig,
-  .sl-zwei .sl-seite-zeile {
+  .sl-zwei .sl-seite-zeile,
+  .sl-zwei .sorte-teile {
     flex: none;
+  }
+  .sl-zwei .sl-lb {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
   }
 }
 @media (prefers-reduced-motion: reduce) {

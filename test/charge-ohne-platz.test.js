@@ -191,6 +191,10 @@ function liste(batches) {
      const _grainKgOf = (b) => b.bags.length * 3;
      const sorteRollup = () => [];
      const harvests = [];
+     // Der Teil Labor (Option C, Phase 2) kennt hier keine Sorte.
+     let _lbNeben = null;
+     const _lbSorteVon = () => null;
+     const lbKlick = () => false;
      let batchAttentionFilter = null;
      const renderBatchAttentionBanner = () => {};
      const openCultureSheet = () => {};
