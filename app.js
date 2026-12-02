@@ -30624,9 +30624,17 @@ function _labelQr(bcVal, absaetze, badge) {
   const code = { type: 'qr', x: LABEL_RAND.seite, y: LABEL_RAND.oben, size: 125, mag: 5, val: bcVal };
   const x = code.x + code.size + 12;
   const feld = { x: x, w: labelDims.widthDots - LABEL_RAND.seite - x };
+  // Neben dem Code stehen die Absätze untereinander: das Datum (eine Zeile),
+  // darunter der Kommentar, so viele Zeilen, wie dann noch daneben passen.
+  let frei = code.size + 4;
   const neben = absaetze
     .filter((a) => a.neben)
-    .map((a) => Object.assign({}, a, { maxZeilen: Math.floor((code.size + 4) / (a.fontH + 4)) }));
+    .map((a) => {
+      const passen = Math.floor(frei / (a.fontH + 4));
+      const zeilen = a.datum ? Math.min(1, passen) : passen;
+      frei -= zeilen * (a.fontH + 4);
+      return Object.assign({}, a, { maxZeilen: zeilen });
+    });
   const seite = labelLines(neben, code.y, null, feld);
   const text = labelLines(
     absaetze.filter((a) => !a.neben),
@@ -30637,6 +30645,19 @@ function _labelQr(bcVal, absaetze, badge) {
     passt: text.unten <= labelDims.heightDots - LABEL_RAND.unten,
     items: [code].concat(seite.items, text.items)
   };
+}
+// Das Datum, an dem die Charge beimpft wurde, groß und fett auf jedem
+// Beutel-Etikett, ob mit Flüssigkultur oder Körnerbrut beimpft und in jedem
+// Druckmodus. Vorher stand es nur bei "Vollständig", klein in einer Zeile mit
+// der Fälligkeit, und man musste es unter dem Code suchen. Mit QR steht es
+// rechts neben dem Code, wo sonst nur der Kommentar steht; mit Strichcode als
+// erste Zeile darunter. Ohne Datum kommt nichts dazu.
+function labelBeimpft(created) {
+  const d = new Date(created);
+  if (!created || isNaN(d.getTime())) return [];
+  const zz = (n) => String(n).padStart(2, '0');
+  const text = zz(d.getDate()) + '.' + zz(d.getMonth() + 1) + '.' + String(d.getFullYear()).slice(-2);
+  return [{ text: text, fontH: 48, minH: 32, bold: true, neben: true, datum: true }];
 }
 // Der Kommentar als eigener Absatz, ganz unten auf dem Etikett: klein, bis zwei
 // Zeilen. Vorher standen seine ersten 13 Zeichen hinter der Sorte, und oft
@@ -30694,12 +30715,14 @@ function bagLabelItems(bagId, batch, detail, _legacyFallbackIds, qr, bagKg) {
   // line and printed cut off. Cultures keep theirs (see labLabelItems).
   const _badge = _bagTotalBadge(batch);
   const items = _badge ? _badge.items.slice() : [];
-  // Von oben nach unten: die Nummer des Beutels — lieber kleiner als
+  // Von oben nach unten: das Beimpfungsdatum, die Nummer des Beutels — lieber kleiner als
   // umbrochen, sie muss ganz dastehen —, die Angaben zur Sorte, bis zwei
   // Zeilen, bei "Vollständig" die Daten, und der Kommentar. Wo was steht, rechnet
   // labelLayout() aus: QR oben links und der Text darunter, oder der
   // Strichcode oben und alles senkrecht mittig.
-  const absaetze = [{ text: bagId, fontH: qr ? 28 : 24, minH: 18, maxZeilen: 2 }];
+  // Ganz oben das Beimpfungsdatum, groß (labelBeimpft), in jedem Modus.
+  const absaetze = labelBeimpft(batch.created);
+  absaetze.push({ text: bagId, fontH: qr ? 28 : 24, minH: 18, maxZeilen: 2 });
   if (detail === 'sorte' || detail === 'full') {
     const species = batch.strainName || batch.species || '';
     const strainTxt = (batch.strainText || '').trim();
@@ -30708,9 +30731,9 @@ function bagLabelItems(bagId, batch, detail, _legacyFallbackIds, qr, bagKg) {
     if (strainTxt) parts.push(strainTxt);
     absaetze.push({ text: parts.filter(Boolean).join(' \u2013 '), fontH: 24, maxZeilen: 2, kuerzbar: true });
   }
+  // Das Beimpfungsdatum steht schon groß oben; hier nur noch, bis wann.
   if (detail === 'full' && batch.due) {
-    const daten = (batch.created ? fmtDt(batch.created) + ' - ' : '') + fmtDt(batch.due);
-    absaetze.push({ text: daten, fontH: qr ? 24 : 28, minH: 18, bold: true });
+    absaetze.push({ text: '→ ' + fmtDt(batch.due), fontH: 24, minH: 18, bold: true });
   }
   // Zuletzt der Kommentar der Charge, als eigene Zeile ganz unten.
   if (detail === 'sorte' || detail === 'full') absaetze.push(...labelNotiz(batch.notes));

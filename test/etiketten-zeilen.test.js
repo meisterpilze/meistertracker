@@ -35,7 +35,8 @@ const FUNKTIONEN = [
   'labelLayout',
   '_labelBarcode',
   '_labelQr',
-  'labelNotiz'
+  'labelNotiz',
+  'labelBeimpft'
 ];
 const runter = (src) => src.match(/^const LABEL_RUNTER = \d+;$/m)[0];
 // Die Rolle: 57 × 32 mm, und die Ränder, in denen nichts steht.
@@ -102,11 +103,36 @@ const REISHI = {
 };
 const texte = (items) => items.filter((i) => i.type === 'text');
 
+// Das Beimpfungsdatum steht groß auf jedem Beutel: in jedem Modus, mit QR
+// und mit Strichcode, aus beiden Druckwegen. Vorher stand es nur bei
+// "Vollständig", klein neben der Fälligkeit.
+describe('Das Beimpfungsdatum', () => {
+  for (const [name, d] of Object.entries(DRUCKER)) {
+    for (const qr of [false, true]) {
+      for (const detail of ['minimal', 'sorte', 'full']) {
+        it(name + ', ' + detail + (qr ? ', QR' : ', Strichcode') + ': groß und fett', () => {
+          const datum = texte(d.beutel(BEUTEL, REISHI, detail, qr, 2.5)).find((i) => i.text === '28.09.26');
+          assert.ok(datum, 'kein Beimpfungsdatum');
+          assert.ok(datum.fontH >= 32, 'zu klein: ' + datum.fontH);
+          assert.equal(datum.bold, true);
+        });
+      }
+    }
+  }
+  it('fehlt ohne Datum, statt "NaN" zu drucken', () => {
+    const ohne = Object.assign({}, REISHI, { created: '' });
+    for (const d of Object.values(DRUCKER)) {
+      assert.ok(!texte(d.beutel(BEUTEL, ohne, 'minimal', false, 2.5)).some((i) => /NaN/.test(i.text)));
+    }
+  });
+});
+
 describe('Das Reishi-Etikett', () => {
   it('bricht "multipileum KQ07" in die zweite Zeile um, statt es darüber zu drucken', () => {
     const zeilen = texte(APP_E.bagLabelItems(BEUTEL, REISHI, 'sorte', null, false, 2.5)).map((i) => i.text);
     // "/4" ist der Zähler unten rechts, er steht zuerst in der Liste.
-    assert.deepEqual(zeilen, ['/4', BEUTEL, 'Reishi - 2,5kg - Ganoderma', 'multipileum KQ07']);
+    // Darunter das Beimpfungsdatum, groß, dann die Nummer.
+    assert.deepEqual(zeilen, ['/4', '28.09.26', BEUTEL, 'Reishi - 2,5kg - Ganoderma', 'multipileum KQ07']);
   });
 
   it('schickt dem Drucker keine Zeile, die er umbrechen müsste', () => {

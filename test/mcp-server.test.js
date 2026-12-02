@@ -1185,7 +1185,7 @@ describe('MCP label printing', () => {
       // Barcode: ^BY{mw},2.0,90^BCN,90,N,N,N^FD100^FS
       const expectedBc = bcParams('100');
       assert.ok(
-        mcpZpl.includes('^FO' + expectedBc.x + ',31^BY' + expectedBc.mw + ',2.0,90^BCN,90,N,N,N^FD100^FS'),
+        mcpZpl.includes('^FO' + expectedBc.x + ',33^BY' + expectedBc.mw + ',2.0,90^BCN,90,N,N,N^FD100^FS'),
         'barcode command must match frontend format'
       );
 
