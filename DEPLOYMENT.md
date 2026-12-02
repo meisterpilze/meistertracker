@@ -213,8 +213,11 @@ the snapshot it has just taken, whenever its update moved the checkout to a
 new commit. If the preflight fails, it resets back to the commit that was
 checked out before the update, reinstalls dependencies and starts that one.
 The same happens when `git reset --hard origin/main` itself fails halfway (a
-locked file); if even the reset back fails, it does not start a tree that is
-a mix of two versions and says so.
+locked file), and when `npm install` fails for the new commit; if even the
+reset back fails, it does not start a tree that is a mix of two versions and
+says so. When `START.bat` fails it exits with an error code, and
+`autostart.bat` now passes that on to the scheduled task instead of reporting
+success, so the task's restart settings can apply.
 
 ### And if the new version still will not start
 

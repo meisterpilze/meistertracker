@@ -303,10 +303,34 @@ REM ============================================================
 echo.
 echo [2/5] Installing dependencies...
 call npm install --omit=dev
+if !errorlevel! equ 0 goto :install_done
+echo  ERROR: npm install failed.
+REM When Phase 1 moved the tree to a new commit, that commit is checked out and
+REM nothing of it runs yet. Stopping here left a rebooted machine without a
+REM server, and with the new tree under an old server on a manual run. So, as
+REM after a refused preflight below, put back the commit that was running
+REM ^(PREV_HEAD^), reinstall its dependencies and start that. Without an update
+REM there is nothing to go back to.
+set "HEAD_NOW="
+if defined PREV_HEAD for /f "tokens=*" %%H in ('git rev-parse HEAD 2^>nul') do set "HEAD_NOW=%%H"
+if not defined PREV_HEAD exit /b 1
+if "!HEAD_NOW!"=="!PREV_HEAD!" exit /b 1
+echo  -^> Rolling back to the commit that was running: !PREV_HEAD!
+git reset --hard !PREV_HEAD! <nul
 if !errorlevel! neq 0 (
-    echo  ERROR: npm install failed.
+    echo  ERROR: rollback failed; the files may be a mix of two versions.
+    echo  Not starting them. Close whatever holds files in this folder and run
+    echo  START.bat again, or by hand: git reset --hard !PREV_HEAD!
     exit /b 1
 )
+call npm install --omit=dev
+if !errorlevel! neq 0 (
+    echo  ERROR: npm install failed after the rollback as well.
+    exit /b 1
+)
+echo  -^> Rolled back. Starting the previous version; the new commit is still
+echo     on origin/main and is tried again at the next start.
+:install_done
 
 REM ============================================================
 REM  Step 3: Backup data

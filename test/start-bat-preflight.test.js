@@ -288,3 +288,113 @@ describe('START.bat, step 5: did the server stay up', () => {
     }
   });
 });
+
+// Step 2, the install. After an update it failed with the new commit checked
+// out and exited: at boot that left no server at all, and autostart.bat ended
+// in `exit /b 0`, so the scheduled task took the run for a success and its
+// restart settings never applied.
+describe('START.bat, step 2: a failed install', () => {
+  const install = at(PHASE2_CODE, 'call npm install --omit=dev', 'npm install');
+  const done = at(PHASE2_CODE, /^:install_done$/m, 'the :install_done label');
+  const STEP2 = PHASE2_CODE.slice(install, done);
+
+  it('puts back the running commit, reinstalls, and goes on to start it', () => {
+    const passed = at(STEP2, 'if !errorlevel! equ 0 goto :install_done', 'the pass check');
+    const back = at(STEP2, 'git reset --hard !PREV_HEAD! <nul', 'the reset to PREV_HEAD');
+    const reinstall = STEP2.indexOf('call npm install --omit=dev', back);
+    assert.ok(passed < back && back < reinstall, 'no reinstall after the reset');
+    const backup = at(PHASE2_CODE, 'scripts\\backup-db.js', 'the snapshot');
+    const start = at(PHASE2_CODE, 'call pm2 start server.js', 'pm2 start');
+    assert.ok(done < backup && backup < start);
+  });
+
+  it('stops only when there is nothing to go back to, or going back failed', () => {
+    const exits = STEP2.split('\n').filter((l) => /exit \/b/.test(l));
+    assert.deepEqual(
+      exits.map((l) => l.trim()),
+      ['if not defined PREV_HEAD exit /b 1', 'if "!HEAD_NOW!"=="!PREV_HEAD!" exit /b 1', 'exit /b 1', 'exit /b 1']
+    );
+    assert.match(STEP2, /git reset --hard !PREV_HEAD! <nul\nif !errorlevel! neq 0 \([^)]*?exit \/b 1\n\)/s);
+  });
+
+  it('leaves the preflight to the commit the update brought, not the one put back', () => {
+    // The preflight runs only when HEAD is not PREV_HEAD, which after the
+    // rollback it is.
+    const pre = at(PHASE2_CODE, 'if "!HEAD_NOW!"=="!PREV_HEAD!" goto :preflight_done', 'the unchanged-commit skip');
+    assert.ok(done < pre);
+  });
+
+  it('autostart.bat hands START.bat’s exit code to the scheduled task', () => {
+    const AUTO = fs
+      .readFileSync(path.join(ROOT, 'autostart.bat'), 'utf8')
+      .split(/\r?\n/)
+      .filter((l) => l.trim() && !/^\s*REM\b/i.test(l));
+    assert.equal(AUTO.at(-2), 'call "%~dp0START.bat" <NUL');
+    assert.equal(AUTO.at(-1), 'exit /b %errorlevel%');
+  });
+
+  // The block itself, by cmd.exe, with a stand-in npm that fails its first
+  // install and a stand-in git. The stand-in is a .cmd, and a batch file that
+  // names another one without `call` never comes back from it; the real git
+  // is an .exe, so the test adds the `call`.
+  it('runs the rollback and carries on', { skip: process.platform !== 'win32' && 'needs cmd.exe' }, () => {
+    const lines = BAT.split(/\r?\n/);
+    const from = lines.findIndex((l) => l.includes('echo [2/5] Installing dependencies...'));
+    const to = lines.findIndex((l, i) => i > from && l === ':install_done');
+    assert.ok(from > 0 && to > from);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-startbat-install-'));
+    try {
+      fs.writeFileSync(
+        path.join(dir, 'npm.cmd'),
+        [
+          '@echo off',
+          '>>"%~dp0calls.txt" echo npm %*',
+          'if exist "%~dp0npm-failed" exit /b 0',
+          'type nul > "%~dp0npm-failed"',
+          'exit /b 1',
+          ''
+        ].join('\r\n')
+      );
+      fs.writeFileSync(
+        path.join(dir, 'git.cmd'),
+        ['@echo off', '>>"%~dp0calls.txt" echo git %*', 'if "%1"=="rev-parse" echo newcommit', 'exit /b 0', ''].join(
+          '\r\n'
+        )
+      );
+      const bat = path.join(dir, 'step2.bat');
+      fs.writeFileSync(
+        bat,
+        [
+          '@echo off',
+          'setlocal enabledelayedexpansion',
+          'cd /d "%~dp0"',
+          'set "PREV_HEAD=oldcommit"',
+          ...lines.slice(from, to + 1).map((l) => l.replace(/^(\s*)git /, '$1call git ')),
+          'echo REACHED THE SNAPSHOT',
+          'exit /b 0',
+          ''
+        ].join('\r\n')
+      );
+      const r = spawnSync('cmd.exe', ['/d', '/c', bat], {
+        encoding: 'utf8',
+        windowsHide: true,
+        env: { ...process.env, PATH: [dir, process.env.PATH].join(path.delimiter) }
+      });
+      assert.equal(r.status, 0, r.stdout + r.stderr);
+      assert.match(r.stdout, /REACHED THE SNAPSHOT/);
+      const calls = fs
+        .readFileSync(path.join(dir, 'calls.txt'), 'utf8')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+      assert.deepEqual(calls, [
+        'npm install --omit=dev',
+        'git rev-parse HEAD',
+        'git reset --hard oldcommit',
+        'npm install --omit=dev'
+      ]);
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
