@@ -9968,7 +9968,9 @@ function lbSheetOpen(strainId, teil) {
 // nicht da, holt es sie erst.
 function sorteOeffnen(strainId, teil) {
   const seite = (document.querySelector('.page.active') || {}).id;
-  const wie = teil || (seite === 'p-lab' || seite === 'p-bedarf' ? 'labor' : 'chargen');
+  const wie =
+    teil ||
+    (seite === 'p-lab' || seite === 'p-bedarf' ? 'labor' : seite === 'p-strains' ? 'einstellungen' : 'chargen');
   const liste = document.getElementById('sp-batch-list');
   if (seite === 'p-batch' && liste && liste.classList.contains('active')) {
     const g = _lbChargenGruppe(strainId);
@@ -9985,7 +9987,16 @@ function sorteOeffnen(strainId, teil) {
     }
   }
   const da = () => _lbSpecies().some((x) => x.strainId === strainId);
-  const auf = () => (da() ? lbSheetOpen(strainId, wie) : toast(t('todo.supplyNoSorte'), 'err'));
+  // Ohne die Zahlen des Labors (offline, ein Server ohne /api/lab-stock) gibt
+  // es kein Blatt; bearbeiten soll man eine Sorte trotzdem können, also geht
+  // dann für die Einstellungen gleich ihr Formular auf.
+  const bekannt = () => (mushroomStrains || []).some((x) => x.id === strainId);
+  const auf = () =>
+    da()
+      ? lbSheetOpen(strainId, wie)
+      : wie === 'einstellungen' && bekannt()
+        ? msFormOeffnen(strainId)
+        : toast(t('todo.supplyNoSorte'), 'err');
   if (da()) auf();
   else Promise.resolve(loadLabStock()).then(auf);
 }
@@ -10247,10 +10258,14 @@ function kulturenLoeschen(weg, zurueck) {
 // Unten ein Knopf: "N ansetzen" mit dem, was eingetippt ist; ist nichts
 // eingetippt und fehlt etwas, wie bisher "Alles ansetzen" mit dem, was fehlt.
 // Im Blatt über der Seite steht er nur im Teil Labor.
+// Fehlt nichts und ist nichts eingetippt, ist es "+ Laborarbeit": die eine
+// Laborarbeit für diese Sorte, jede Art, wie früher "+ Labor" in der Tabelle
+// von Pilzsorten. Sonst bliebe etwa Körnerbrut, die nicht fällig ist, ohne Weg
+// aus dem Blatt.
 const _lbKnopfText = (sp, ort) => {
   const summe = _lbMengeSumme(ort);
   if (summe) return t('lb.goN', { n: summe });
-  return _lbFehlt(sp).length ? t('np.goAll') : '';
+  return _lbFehlt(sp).length ? t('np.goAll') : t('lb.plusWork');
 };
 function lbSheetKnopf(sp, ort) {
   const go = document.getElementById(_lbId(ort) + '-make');
@@ -10288,6 +10303,12 @@ function lbKlick(e, ort) {
 function lbMengeAnsetzen(ort) {
   const st = _lbVon(ort);
   if (!st) return;
+  const sp = _lbSpecies().find((x) => x.strainId === st.strainId);
+  if (!_lbMengeSumme(ort) && sp && !_lbFehlt(sp).length) {
+    lbSheetClose();
+    msQuickLabor(st.strainId);
+    return;
+  }
   const menge = _lbMengeSumme(ort) ? st.make : null;
   if (ort === 'ch') {
     st.make = {};
@@ -15544,7 +15565,7 @@ function sorteEinstHtml(ms) {
     ['strains.tentMaxDays', ms.tentMaxDays, tage],
     ['strains.tentMin', ms.tentMin, String],
     ['strains.tentMax', ms.tentMax, String]
-  ].filter(([, n]) => n != null && n !== '');
+  ].filter(([, n]) => n > 0); // 0 heißt wie leer: keine Prüfung (db.js, max > 0)
   if (grenzen.length) for (const [k, n, wie] of grenzen) zeilen.push(zeile(t(k), esc(wie(n))));
   else zeilen.push(zeile(t('strains.limitsTitle'), esc(t('sl.ch.limitsNone'))));
   zeilen.push(zeile(t('strains.weekBlocks'), ms.weekBlocks != null ? esc(ms.weekBlocks) : esc(t('sl.ch.planNone'))));
@@ -26146,12 +26167,11 @@ function fillStrainSelects() {
 // create a strain without hunting for it. Called from the "Create now →"
 // shortcut in the new-batch form and from createBatch / createGrainBatch
 // when no strains are defined yet.
+// Das Formular steht seit Option C, Phase 4 im Fenster #m-ms: es geht auf,
+// leer, über der Liste.
 function goCreateStrain() {
   go('strains', 'n-strains');
-  setTimeout(() => {
-    const el = document.getElementById('ms-name');
-    if (el) el.focus();
-  }, 60);
+  msFormOeffnen(null);
 }
 
 // ── Was wir gerade anbauen: Sorten an und aus ──
@@ -26415,6 +26435,7 @@ function editMStrain(id) {
   for (const [eid, key] of [...MS_LIMIT_FIELDS, ...MS_PLAN_FIELDS]) sv(eid, ms[key] == null ? '' : ms[key]);
   msRecTypeChange();
   _msFillRecCopyOptions(id);
+  document.getElementById('ms-save-btn').setAttribute('data-i18n', 'strains.saveChanges');
   document.getElementById('ms-save-btn').textContent = t('strains.saveChanges');
 }
 
@@ -26462,17 +26483,36 @@ function cancelMStrain() {
 // neue ("+ Neue Sorte"), gefüllt für eine, die man im Teil Einstellungen ihres
 // Blatts bearbeitet. Es stand neben der Tabelle auf der Seite, und wer eine
 // Sorte bearbeiten wollte, suchte sie dort in der Tabelle.
+let _msFormStand = '';
+const _msFormWerte = () =>
+  [...document.querySelectorAll('#m-ms input, #m-ms select, #m-ms textarea')]
+    .map((el) => (el.type === 'checkbox' ? String(el.checked) : el.value))
+    .join('\u0001');
 function msFormOeffnen(id) {
   cancelMStrain();
   if (id) editMStrain(id);
-  document.getElementById('m-ms-title').textContent = t(id ? 'strains.editTitle' : 'strains.newTitle');
+  // Titel mit seinem Schlüssel, damit ein Sprachwechsel ihn nicht auf "Neue
+  // Pilzsorte" zurücksetzt, während man eine bearbeitet.
+  const titel = document.getElementById('m-ms-title');
+  const key = id ? 'strains.editTitle' : 'strains.newTitle';
+  titel.setAttribute('data-i18n', key);
+  titel.textContent = t(key);
   document.getElementById('m-ms').classList.add('open');
+  _msFormStand = _msFormWerte();
   document.getElementById('ms-name').focus();
 }
 function msFormZu() {
   const m = document.getElementById('m-ms');
   if (m) m.classList.remove('open');
   cancelMStrain();
+}
+// Ohne Speichern zumachen, mit einem Tipp daneben, Escape oder Zurück: wer
+// etwas geändert hat, wird erst gefragt. Auf der Seite konnte das Formular
+// nicht aus Versehen verschwinden; im Fenster reicht ein Tipp neben den Rand.
+// "Abbrechen" fragt nicht, das ist schon die Antwort.
+function msFormVerlassen() {
+  if (_msFormWerte() === _msFormStand) return msFormZu();
+  confirm2(t('strains.discardTitle'), t('strains.discardMsg'), t('strains.discard'), () => msFormZu());
 }
 function deleteMStrain(id) {
   const ms = mushroomStrains.find((x) => x.id === id);
@@ -38238,9 +38278,12 @@ document.addEventListener('keydown', function (e) {
       // naechste Aufruf faende einen halben Zustand von vorhin vor.
       else if (id === 'm-dayqty') closeDayQty();
       else if (id === 'm-rhythm') closeRhythmEditor();
-      else if (id === 'm-ms') msFormZu();
+      else if (id === 'm-ms') msFormVerlassen();
       else if (id === 'm-lb') lbSheetClose();
       else el.classList.remove('open');
+      // Verbraucht: das Blatt der offenen Sorte auf Chargen hört auch auf
+      // Escape und ginge sonst mit zu, weil dann kein Fenster mehr offen ist.
+      e.preventDefault();
       return;
     }
   }
@@ -38363,7 +38406,7 @@ const _Z_SCHLIESSEN = {
   'm-labfach': () => lfClose(),
   'm-kbz': () => kbzClose(),
   'm-lb': () => lbSheetClose(),
-  'm-ms': () => msFormZu(),
+  'm-ms': () => msFormVerlassen(),
   'm-culture-print': () => cprClose(),
   'm-subinfo': () => closeSubstrateInfo(),
   'm-photo-annotate': () => closeAnnotate(),
@@ -39804,7 +39847,8 @@ function initEventListeners() {
   // a finger on its head (sheetDrag).
   const chSheet = () => document.querySelector('#ch-list.sl-mit-blatt > .sl-grund');
   document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape' && chSheet() && !document.querySelector('.modal-bg.open')) slZu(SL_CHARGEN);
+    if (e.key === 'Escape' && !e.defaultPrevented && chSheet() && !document.querySelector('.modal-bg.open'))
+      slZu(SL_CHARGEN);
   });
   sheetDrag($('ch-list'), {
     grip: '[data-sl-griff]',
@@ -39940,7 +39984,7 @@ function initEventListeners() {
   // Formular im Fenster, eine Zeile das Blatt der Sorte im Teil Einstellungen.
   $('ms-neu').addEventListener('click', () => msFormOeffnen(null));
   $('m-ms').addEventListener('click', (e) => {
-    if (e.target.id === 'm-ms') msFormZu();
+    if (e.target.id === 'm-ms') msFormVerlassen();
   });
   $('strains-body').addEventListener('click', (e) => {
     const z = e.target.closest('[data-ms-oeffnen]');

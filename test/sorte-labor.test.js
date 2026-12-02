@@ -86,6 +86,7 @@ function welt({ nachschub = {}, gruppe = { key: 'id:1', n: 2 } } = {}) {
      const clearTimeout = () => {};
      const lbSollSave = (id, i, n) => log.push('soll:' + id + ':' + i.key + ':' + n);
      const lbAnsetzen = (id, menge) => log.push('ansetzen:' + id + ':' + JSON.stringify(menge));
+     const msQuickLabor = (id) => log.push('laborarbeit:' + id);
      const openLabCheck = (o) => log.push('kamera:' + o.strainId + ':' + o.kind);
      const lbWegLoeschen = (ort) => log.push('weg:' + (ort || 'blatt'));
      const lbProgrammAendern = () => log.push('programm');
@@ -202,7 +203,7 @@ describe('Der Laborteil an zwei Orten', () => {
     assert.equal(w._lbSorteVon('n:alte sorte'), null);
   });
 
-  it('hat auf Chargen seinen Knopf für sich, versteckt, wenn nichts anzusetzen ist', () => {
+  it('hat auf Chargen seinen Knopf für sich, "+ Laborarbeit", wenn nichts anzusetzen ist', () => {
     const w = welt();
     w.nebenAuf(2);
     assert.equal(
@@ -211,8 +212,12 @@ describe('Der Laborteil an zwei Orten', () => {
     );
     assert.equal(
       w.lbNebenKnopfHtml(ARTEN[1]),
-      '<button type="button" class="btn btn-p btn-sm" id="ch-lb-make" data-lb-act="make" hidden></button>'
+      '<button type="button" class="btn btn-p btn-sm" id="ch-lb-make" data-lb-act="make">lb.plusWork</button>'
     );
+    // Er öffnet die eine Laborarbeit für die Sorte, jede Art, wie "+ Labor" früher.
+    w.lbKlick(tipp('[data-lb-act]', { lbAct: 'make' }), 'ch');
+    assert.equal(w.log.at(-1), 'laborarbeit:2');
+
     w.nebenAuf(1);
     assert.match(w.lbNebenKnopfHtml(ARTEN[0]), /data-lb-act="make">np\.goAll<\/button>$/, 'der Petri fehlt');
     w.lbMakeStep('MC', 1, 'ch');

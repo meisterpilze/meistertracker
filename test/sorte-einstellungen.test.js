@@ -91,25 +91,53 @@ describe('Pilzsorten als Liste', () => {
 });
 
 describe('Das Formular einer Pilzsorte, im Fenster', () => {
-  function fenster() {
+  function fenster({ ja = true } = {}) {
     const log = [];
     const klassen = new Set();
+    const titelAttr = {};
+    // Zwei Felder des Formulars: was darin steht, sagt, ob etwas geändert ist.
+    const felder = [
+      { type: 'text', value: '' },
+      { type: 'checkbox', checked: false }
+    ];
     const els = {
       'm-ms': { classList: { add: (k) => klassen.add(k), remove: (k) => klassen.delete(k) } },
-      'm-ms-title': { textContent: '' },
+      'm-ms-title': { textContent: '', setAttribute: (k, v) => (titelAttr[k] = v) },
       'ms-name': { focus: () => log.push('fokus') }
     };
     const api = new Function(
       'document',
       'log',
+      'JA',
       `const t = (k) => k;
        const cancelMStrain = () => log.push('leer');
        const editMStrain = (id) => log.push('fuellen:' + id);
+       const confirm2 = (titel, text, knopf, ja) => {
+         log.push('frage:' + titel + ':' + knopf);
+         if (JA) ja();
+       };
+       let _msFormStand = '';
+       ${APP.match(/^const _msFormWerte = [\s\S]*?;$/m)[0]}
        ${_hf('msFormOeffnen', APP)}
        ${_hf('msFormZu', APP)}
-       return { msFormOeffnen, msFormZu };`
-    )({ getElementById: (id) => els[id] }, log);
-    return { ...api, log, offen: () => klassen.has('open'), titel: () => els['m-ms-title'].textContent };
+       ${_hf('msFormVerlassen', APP)}
+       return { msFormOeffnen, msFormZu, msFormVerlassen };`
+    )(
+      {
+        getElementById: (id) => els[id],
+        querySelectorAll: (sel) => (sel === '#m-ms input, #m-ms select, #m-ms textarea' ? felder : [])
+      },
+      log,
+      ja
+    );
+    return {
+      ...api,
+      log,
+      felder,
+      offen: () => klassen.has('open'),
+      titel: () => els['m-ms-title'].textContent,
+      titelAttr
+    };
   }
 
   it('geht leer auf für eine neue Sorte, gefüllt für eine, die man bearbeitet', () => {
@@ -122,6 +150,28 @@ describe('Das Formular einer Pilzsorte, im Fenster', () => {
     alt.msFormOeffnen(3);
     assert.deepEqual(alt.log, ['leer', 'fuellen:3', 'fokus']);
     assert.equal(alt.titel(), 'strains.editTitle');
+    // Mit seinem Schlüssel: ein Sprachwechsel lässt "bearbeiten" stehen.
+    assert.equal(alt.titelAttr['data-i18n'], 'strains.editTitle');
+    assert.match(_hf('editMStrain', APP), /setAttribute\('data-i18n', 'strains\.saveChanges'\)/);
+  });
+
+  it('fragt vor dem Verwerfen, wenn etwas geändert ist, und nur dann', () => {
+    const still = fenster();
+    still.msFormOeffnen(3);
+    still.msFormVerlassen();
+    assert.equal(still.offen(), false, 'nichts geändert: geht gleich zu');
+    assert.ok(!still.log.some((x) => x.startsWith('frage:')));
+    const nein = fenster({ ja: false });
+    nein.msFormOeffnen(3);
+    nein.felder[0].value = 'Testart Neu';
+    nein.msFormVerlassen();
+    assert.ok(nein.log.includes('frage:strains.discardTitle:strains.discard'));
+    assert.equal(nein.offen(), true, 'nicht verworfen: es bleibt offen');
+    const ja = fenster({ ja: true });
+    ja.msFormOeffnen(null);
+    ja.felder[1].checked = true;
+    ja.msFormVerlassen();
+    assert.equal(ja.offen(), false);
   });
 
   it('geht zu und vergisst, was darin stand', () => {
@@ -160,12 +210,12 @@ describe('Das Formular einer Pilzsorte, im Fenster', () => {
     assert.match(APP, /\$\('ms-cancel-btn'\)\.addEventListener\('click', msFormZu\);/);
     assert.match(
       APP,
-      /\$\('m-ms'\)\.addEventListener\('click', \(e\) => \{\s*if \(e\.target\.id === 'm-ms'\) msFormZu\(\);/
+      /\$\('m-ms'\)\.addEventListener\('click', \(e\) => \{\s*if \(e\.target\.id === 'm-ms'\) msFormVerlassen\(\);/
     );
-    assert.match(APP, /'m-ms': \(\) => msFormZu\(\),/);
+    assert.match(APP, /'m-ms': \(\) => msFormVerlassen\(\),/);
     // Escape: erst das Formular, dann das Blatt darunter, je mit ihrem Schließen.
     assert.match(APP, /'m-worklist',[\s\S]{0,400}'m-ms',\s*'m-lb'\s*\];/);
-    assert.match(APP, /else if \(id === 'm-ms'\) msFormZu\(\);\s*else if \(id === 'm-lb'\) lbSheetClose\(\);/);
+    assert.match(APP, /else if \(id === 'm-ms'\) msFormVerlassen\(\);\s*else if \(id === 'm-lb'\) lbSheetClose\(\);/);
   });
 
   it('schließt nach dem Speichern und zeigt das Neue im Blatt; gelöscht geht auch das Blatt zu', () => {
@@ -197,5 +247,26 @@ describe('Der Teil Einstellungen im Blatt über der Seite', () => {
     assert.match(r, /teil === 'einstellungen'\s*\?\s*ms\s*\?\s*sorteEinstHtml\(ms\)/);
     assert.match(_hf('lbSheetKnopf', APP), /\(st\.teil \|\| 'labor'\) === 'labor'/);
     assert.match(APP, /if \(lbKlick\(e\) \|\| sorteEinstKlick\(e\)\) return;/);
+  });
+});
+
+describe('Was die Durchsicht fand (Option C, Phase 4)', () => {
+  it('"Jetzt anlegen" öffnet das leere Formular über der Liste', () => {
+    const log = [];
+    new Function('go', 'msFormOeffnen', _hf('goCreateStrain', APP) + '\ngoCreateStrain();')(
+      (p) => log.push('seite:' + p),
+      (id) => log.push('formular:' + id)
+    );
+    assert.deepEqual(log, ['seite:strains', 'formular:null']);
+  });
+
+  it('Escape schließt nur das oberste: das Blatt auf Chargen bleibt, wenn ein Fenster zuging', () => {
+    assert.match(APP, /else el\.classList\.remove\('open'\);[\s\S]{0,200}e\.preventDefault\(\);\s*return;/);
+    assert.match(APP, /if \(e\.key === 'Escape' && !e\.defaultPrevented && chSheet\(\)/);
+  });
+
+  it('lässt in der Liste die zweite Zeile vor dem Pfeil enden, und die drei Teile passen auf 320 px', () => {
+    assert.match(CSS, /\.ms-zeile-unter \{[^}]*grid-column: 1 \/ 3;/);
+    assert.match(CSS, /@media \(max-width: 374px\) \{\s*\.sorte-teil \{\s*gap: 4px;\s*padding: 0 8px;/);
   });
 });

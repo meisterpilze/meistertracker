@@ -762,6 +762,9 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihren Einstellungen (Option C,
       kuerzel: 'TA',
       description: 'Testgenetik',
       latin: 'Testus alphus',
+      // 0 heißt wie leer: keine Prüfung (db.js prüft max > 0).
+      incMaxDays: 0,
+      tentMin: 0,
       recBatchType: 'block',
       recIncDays: 21,
       recFruitDays: 0
