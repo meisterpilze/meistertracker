@@ -21701,9 +21701,19 @@ function restoreBackup() {
           setStatus(st, e.error || 'Restore failed', false);
           return;
         }
-        setStatus(st, 'Restored successfully. Reloading…', true);
+        const d = await r.json().catch(() => ({}));
+        setStatus(st, t('settings.restoreDone'), true);
         document.getElementById('backup-restore-pw').value = '';
-        setTimeout(() => window.location.reload(), 1500);
+        // The restore ended every login, and what the backup holds as a
+        // secret is back as it was: said once, before the page reloads.
+        const reload = () => window.location.reload();
+        confirm2(
+          t('settings.restoreDone'),
+          d.loggedIn ? t('settings.restoreCredentials') : t('settings.restoreLoggedOut'),
+          t('settings.restoreReload'),
+          reload,
+          reload
+        );
       } catch (err) {
         setStatus(st, 'Restore failed', false);
       }

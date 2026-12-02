@@ -1873,6 +1873,12 @@ window.LANG['de'] = {
   'settings.restoreBackup': 'Dieses Backup wiederherstellen?',
   'settings.restoreMsg': 'Ersetzt ALLE Daten auf dem Server für alle Benutzer. Kann nicht rückgängig gemacht werden.',
   'settings.restoreConfirm': 'Ja, wiederherstellen',
+  'settings.restoreDone': 'Backup wiederhergestellt',
+  'settings.restoreCredentials':
+    'Alle Anmeldungen sind beendet, auf jedem Gerät, auch die von MCP-Clients über OAuth; angemeldet bist nur noch du. Passwörter, CalDAV-App-Passwörter und der MCP-Token sind wieder so wie im Backup: was seitdem geändert wurde, gilt wieder in der alten Fassung, und was gesperrt wurde, ist wieder offen. Ändere oder sperre es jetzt noch einmal.',
+  'settings.restoreLoggedOut':
+    'Alle Anmeldungen sind beendet, auch deine: im Backup gibt es deinen Benutzernamen nicht. Melde dich mit einem Konto an, das es dort gibt. Passwörter, CalDAV-App-Passwörter und der MCP-Token sind wieder so wie im Backup: was seitdem geändert wurde, gilt wieder in der alten Fassung, und was gesperrt wurde, ist wieder offen. Ändere oder sperre es jetzt noch einmal.',
+  'settings.restoreReload': 'Neu laden',
   // Table headers - scan log
   // Sync
   // Inventory

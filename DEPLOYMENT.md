@@ -706,6 +706,8 @@ If you downloaded a password-encrypted archive from **Settings → Backup → Do
 3. Enter the password used at download time.
 4. The server validates the file, copies the current database first, swaps in the new one, and broadcasts the change to all connected clients. If the new database does not open, it goes back to the copy.
 
+Restoring logs everybody out. The backup holds the sessions, OAuth tokens and authorization codes of the day it was taken, including ones revoked since (a deleted account's cookie, a refresh token ended by a password change), so the restore ends all of them. The admin who restored stays logged in when the backup has an account of the same name. Passwords, CalDAV app passwords and the MCP token are as they were in the backup, and the app says so after the restore: one changed since is back to its old value, one revoked since works again. Change or revoke those again.
+
 The copy of the database as it was before the restore is kept, not deleted: `backups/pre-restore-<time>.db`, never rotated, like the copy taken before a reset. It is taken with `VACUUM INTO`, so it is complete even while another program reads the file. It holds whatever the restore discarded, the lab notebook's history entries and timestamps among them. Delete old ones by hand once nobody needs them.
 
 The restore is recorded in the lab notebook's history, in two ways:

@@ -1863,6 +1863,12 @@ window.LANG['en'] = {
   'settings.restoreBackup': 'Restore this backup?',
   'settings.restoreMsg': 'Replaces ALL data on the server for all users. Cannot be undone.',
   'settings.restoreConfirm': 'Yes, restore',
+  'settings.restoreDone': 'Backup restored',
+  'settings.restoreCredentials':
+    'Every login has ended, on every device, MCP clients connected through OAuth included; only you are still logged in. Passwords, CalDAV app passwords and the MCP token are as they were in the backup: one changed since is back to its old value, and one revoked since works again. Change or revoke them again now.',
+  'settings.restoreLoggedOut':
+    'Every login has ended, yours too: the backup has no account with your username. Log in with an account it has. Passwords, CalDAV app passwords and the MCP token are as they were in the backup: one changed since is back to its old value, and one revoked since works again. Change or revoke them again now.',
+  'settings.restoreReload': 'Reload',
   // Table headers - scan log
   // Sync
   // Inventory

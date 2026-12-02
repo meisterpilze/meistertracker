@@ -2216,6 +2216,24 @@ function clearSessionCookie(res) {
   ]);
 }
 
+// What a restored backup brings back besides the data: every session, OAuth
+// token and authorization code it held. One revoked after the backup was taken
+// (a deleted account's cookie, a refresh token good for 30 days) is a row like
+// any other, and the swap put it back. They all end here, for everybody, and
+// the CalDAV cache goes too, since it can hold a password the backup does not.
+// The admin who restored gets a fresh session under the same name, if the
+// backup knows that name, so the page that sent the restore stays logged in.
+// Passwords, app passwords and the MCP token are as the backup has them; the
+// restore route says so in its answer.
+function endSessionsAfterRestore(req, res) {
+  db.revokeAllCredentials(database);
+  clearCaldavAuthCache();
+  const wer = req.authUser && db.getUserByUsername(database, req.authUser.username);
+  if (!wer) return { loggedIn: false };
+  setSessionCookie(res, db.createSession(database, wer.id));
+  return { loggedIn: true };
+}
+
 // Clean expired sessions + OAuth data on startup and hourly
 db.deleteExpiredSessions(database);
 db.deleteExpiredOAuthData(database);
@@ -15436,6 +15454,15 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         } catch (e) {
           log('error', 'Failed to record the restore in the lab history', { error: e.message });
         }
+        // The logins the backup brought back end here; see endSessionsAfterRestore.
+        let anmeldung;
+        try {
+          anmeldung = endSessionsAfterRestore(req, res);
+        } catch (e) {
+          log('error', 'Restore: could not end the logins the backup brought back', { error: e.message });
+          jsonErr(res, 500, 'The backup was restored, but the logins it holds could not be ended; restore it again');
+          return;
+        }
         // Trigger auto-sync of CalDAV after restore
         try {
           autoSyncAllCaldav(readData());
@@ -15444,7 +15471,11 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         }
         log('info', 'Backup restored successfully', { actor: req.authUser.username });
         broadcastSSE(res);
-        jsonOk(res);
+        jsonOk(res, {
+          ok: true,
+          loggedIn: anmeldung.loggedIn,
+          credentialsFromBackup: ['passwords', 'caldavAppPasswords', 'mcpToken']
+        });
       } catch (err) {
         if (tmpPath)
           try {

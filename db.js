@@ -5755,6 +5755,24 @@ function revokeUserCredentials(db, userId) {
   }
 }
 
+// After a backup is restored: the same grants as above, for every account.
+// A backup holds them like any other row, so a session or a refresh token
+// revoked after it was taken came back with the restore. CalDAV app passwords
+// stay: they are secrets the backup holds like passwords, not grants, and the
+// restore tells the admin about them instead.
+function revokeAllCredentials(db) {
+  db.exec('BEGIN');
+  try {
+    db.prepare('DELETE FROM oauth_tokens').run();
+    db.prepare('DELETE FROM oauth_codes').run();
+    db.prepare('DELETE FROM sessions').run();
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
 function deleteExpiredSessions(db) {
   db.prepare("DELETE FROM sessions WHERE expires < strftime('%Y-%m-%dT%H:%M:%fZ', 'now')").run();
 }
@@ -18102,6 +18120,7 @@ module.exports = {
   setUserTileOrder,
   deleteSession,
   revokeUserCredentials,
+  revokeAllCredentials,
   deleteExpiredSessions,
   cleanupExpiredSessions,
   cleanupOldNotifications,

@@ -1461,6 +1461,12 @@ window.LANG['pt'] = {
   'settings.restoreBackup': 'Restaurar este backup?',
   'settings.restoreMsg': 'Substitui TODOS os dados no servidor para todos os usuários. Não pode ser desfeito.',
   'settings.restoreConfirm': 'Sim, restaurar',
+  'settings.restoreDone': 'Backup restaurado',
+  'settings.restoreCredentials':
+    'Todos os logins foram encerrados, em todos os dispositivos, incluindo clientes MCP conectados via OAuth; só você continua conectado. Senhas, senhas de app do CalDAV e o token MCP estão como estavam no backup: o que foi alterado desde então voltou ao valor antigo, e o que foi revogado voltou a funcionar. Altere ou revogue de novo agora.',
+  'settings.restoreLoggedOut':
+    'Todos os logins foram encerrados, o seu também: o backup não tem uma conta com o seu nome de usuário. Entre com uma conta que exista nele. Senhas, senhas de app do CalDAV e o token MCP estão como estavam no backup: o que foi alterado desde então voltou ao valor antigo, e o que foi revogado voltou a funcionar. Altere ou revogue de novo agora.',
+  'settings.restoreReload': 'Recarregar',
   // Table headers - scan log
   // Sync
   // Inventory
