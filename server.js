@@ -5618,6 +5618,161 @@ function syncAllTasksLocal(data) {
   return results;
 }
 
+// ── What a calendar may hold, and what reading it back may cost ──
+//
+// Every account may write into the shared calendars (checkCalendarAccess), and
+// a PUT was limited only per file, to CALDAV_MAX_ICS_BYTES: one worker could
+// write file after file until the disk was full. The calendar page's import
+// then read every one of them, synchronously, on each visit, and a
+// calendar-query REPORT built a single string of them all. The app's own
+// entries are a few hundred bytes each, so these limits leave a lab decades of
+// them; a client that writes past them is answered 507.
+const CALDAV_MAX_FILES = 10000;
+const CALDAV_MAX_CALENDAR_BYTES = 32 * 1024 * 1024;
+// How long a calendar's count stays trusted. handlePut adds its own writes;
+// the server's sync and a DELETE are seen at the next look at the folder.
+const CALDAV_USAGE_REFRESH_MS = 60 * 1000;
+// One REPORT answer, and one import across every calendar the caller sees.
+const CALDAV_REPORT_MAX_BYTES = 64 * 1024 * 1024;
+const CALDAV_IMPORT_MAX_BYTES = 64 * 1024 * 1024;
+const caldavUsage = new Map(); // calName → { files, bytes, at }
+const _caldavImportCutLogged = { at: 0 };
+
+// How many .ics files a calendar holds and what they weigh, from a recent look.
+function caldavCalendarUsage(calName, dir) {
+  const now = Date.now();
+  const known = caldavUsage.get(calName);
+  if (known && now - known.at < CALDAV_USAGE_REFRESH_MS) return known;
+  const usage = { files: 0, bytes: 0, at: now };
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    if (!f.endsWith('.ics')) continue;
+    usage.files++;
+    const st = fs.statSync(path.join(dir, f), { throwIfNoEntry: false });
+    if (st) usage.bytes += st.size;
+  }
+  caldavUsage.set(calName, usage);
+  return usage;
+}
+
+// Whether a PUT of `bytes` to dir/fileName fits: in the calendar, and on the
+// disk, which keeps the floor the small photos keep (PHOTO_SMALL_MIN_FREE_BYTES).
+// null when it does, otherwise what it would break. A file that is replaced
+// counts with what it adds.
+function caldavRoomFor(calName, dir, fileName, bytes) {
+  const usage = caldavCalendarUsage(calName, dir);
+  const st = fs.statSync(path.join(dir, fileName), { throwIfNoEntry: false });
+  const added = bytes - (st ? st.size : 0);
+  let refused = null;
+  if (!st && usage.files >= CALDAV_MAX_FILES) refused = 'calendar holds ' + CALDAV_MAX_FILES + ' files';
+  else if (added > 0 && usage.bytes + added > CALDAV_MAX_CALENDAR_BYTES) refused = 'calendar is over its bytes';
+  else if (added > 0) {
+    try {
+      photoCap.enforceFreeSpace(dir, added, PHOTO_SMALL_MIN_FREE_BYTES);
+    } catch {
+      refused = 'disk nearly full';
+    }
+  }
+  if (refused)
+    log('warn', 'CalDAV PUT refused for want of room', { calendar: calName, file: fileName, reason: refused });
+  return refused;
+}
+
+// The files of a REPORT, read in order a few at a time, up to
+// CALDAV_REPORT_MAX_BYTES. `contents` has one entry per path read (null for a
+// file that vanished); `full` says it stopped before the end.
+async function readReportFiles(paths) {
+  const contents = [];
+  let total = 0;
+  for (let i = 0; i < paths.length; i += 32) {
+    const batch = await Promise.all(
+      paths.slice(i, i + 32).map((p) => fs.promises.readFile(p, 'utf8').catch(() => null))
+    );
+    for (const c of batch) {
+      if (c !== null) {
+        total += c.length;
+        if (total > CALDAV_REPORT_MAX_BYTES) return { contents, full: true };
+      }
+      contents.push(c);
+    }
+  }
+  return { contents, full: false };
+}
+
+// The events of calendar files the app did not write itself, for the calendar
+// page: GET /api/caldav/import. Shared category calendars are visible to
+// everyone, the user's own slug is always visible, and admins see everything.
+// Read without blocking, and no more than CALDAV_IMPORT_MAX_BYTES in all.
+async function readCaldavImport(authUser) {
+  const imported = [];
+  const isAdmin = authUser && authUser.role === 'admin';
+  const callerSlug = authUser ? db.caldavSlug(authUser.username) : null;
+  const canSeeDir = (dir) => {
+    if (CALDAV_CATEGORY_CALS[dir]) return true;
+    if (isAdmin) return true;
+    return dir === callerSlug;
+  };
+  const dirs = [];
+  for (const d of await fs.promises.readdir(CAL_DIR).catch(() => [])) {
+    if (!canSeeDir(d)) continue;
+    const st = await fs.promises.stat(path.join(CAL_DIR, d)).catch(() => null);
+    if (st && st.isDirectory()) dirs.push(d);
+  }
+  let read = 0;
+  for (const dir of dirs) {
+    const files = (await fs.promises.readdir(path.join(CAL_DIR, dir)).catch(() => [])).filter((f) =>
+      f.endsWith('.ics')
+    );
+    for (const f of files) {
+      try {
+        // Read with the PUT path's parser, and only what a PUT may write. A
+        // file it cannot read cheaply is skipped rather than tried again on
+        // each visit.
+        const file = path.join(CAL_DIR, dir, f);
+        const size = (await fs.promises.stat(file)).size;
+        if (size > CALDAV_MAX_ICS_BYTES) {
+          if (!_icsTooBigLogged.has(file)) {
+            _icsTooBigLogged.add(file);
+            log('warn', 'CalDAV import: skipped a file over the size cap', { calendar: dir, file: f, bytes: size });
+          }
+          continue;
+        }
+        read += size;
+        if (read > CALDAV_IMPORT_MAX_BYTES) {
+          if (Date.now() - _caldavImportCutLogged.at > 60 * 60 * 1000) {
+            _caldavImportCutLogged.at = Date.now();
+            log('warn', 'CalDAV import: stopped at its byte cap, some events are missing', {
+              calendar: dir,
+              capMB: Math.round(CALDAV_IMPORT_MAX_BYTES / (1024 * 1024))
+            });
+          }
+          return imported;
+        }
+        const obj = readCalendarObject(unfoldIcs(await fs.promises.readFile(file, 'utf8')));
+        if (obj.error || !obj.items.length) continue;
+        // Skip meistertracker-generated events
+        if (icsAppType(obj)) continue;
+        const item = icsMaster(obj);
+        const start = icsDateTime(item, 'DTSTART');
+        if (!start) continue;
+        const end = icsDateTime(item, 'DTEND');
+        imported.push({
+          uid: obj.uid || f,
+          summary: (icsText(item, 'SUMMARY') || '(kein Titel)').replace(/\n/g, ' '),
+          date: start.date,
+          startTime: start.time,
+          endTime: end ? end.time : null,
+          allDay: start.allDay,
+          description: icsText(item, 'DESCRIPTION') || null,
+          calendar: dir
+        });
+      } catch (e) {
+        /* skip broken files */
+      }
+    }
+  }
+  return imported;
+}
+
 // ── CalDAV HTTP handler ─────────────────────────────────────
 // Handles requests under /caldav/
 function handleCaldav(req, res) {
@@ -6103,26 +6258,34 @@ async function handleReport(parts, body, req, res) {
     // constant time and the scan is linear.
     const hrefMatches = body.match(/<(?:[a-zA-Z0-9]+:)?href(?:\s[^<>]*)?>([^<]+)<\/(?:[a-zA-Z0-9]+:)?href>/gi) || [];
     let responses = '';
+    let truncated = false;
 
     // If calendar-multiget with specific hrefs
     if (hrefMatches.length > 0) {
       // R-09: parallelize disk reads. Build the work list first, then read
       // all files concurrently with Promise.all so a 100-item REPORT runs at
       // the speed of one read instead of N.
+      //
+      // Each file once, however often the body names it: a 5 MB body names one
+      // 256 KB file about a hundred thousand times. readReportFiles stops at
+      // CALDAV_REPORT_MAX_BYTES.
       const targets = [];
+      const named = new Set();
       for (const hrefTag of hrefMatches) {
         const href = hrefTag.replace(/<\/?(?:[a-zA-Z0-9]+:)?href(?:\s[^>]*)?>/gi, '');
         const decoded = safeDecode(href.split('/').pop());
         if (decoded === null) continue;
         const filename = sanitizePart(decoded);
-        if (!filename) continue;
+        if (!filename || named.has(filename)) continue;
         const filePath = path.join(calDir, filename);
         if (fs.existsSync(filePath) && filename.endsWith('.ics')) {
+          named.add(filename);
           targets.push({ href, filename, filePath });
         }
       }
-      const reads = await Promise.all(targets.map((t) => fs.promises.readFile(t.filePath, 'utf8').catch(() => null)));
-      for (let i = 0; i < targets.length; i++) {
+      const { contents: reads, full } = await readReportFiles(targets.map((t) => t.filePath));
+      truncated = full;
+      for (let i = 0; i < reads.length; i++) {
         const content = reads[i];
         if (content == null) continue; // file vanished between exists() and read()
         const t = targets[i];
@@ -6141,10 +6304,9 @@ async function handleReport(parts, body, req, res) {
     } else {
       // calendar-query: return all items
       const files = listIcsFiles(calName);
-      const reads = await Promise.all(
-        files.map((f) => fs.promises.readFile(path.join(calDir, f), 'utf8').catch(() => null))
-      );
-      for (let i = 0; i < files.length; i++) {
+      const { contents: reads, full } = await readReportFiles(files.map((f) => path.join(calDir, f)));
+      truncated = full;
+      for (let i = 0; i < reads.length; i++) {
         const content = reads[i];
         if (content == null) continue;
         const f = files[i];
@@ -6162,6 +6324,16 @@ async function handleReport(parts, body, req, res) {
       }
     }
 
+    // An answer cut at CALDAV_REPORT_MAX_BYTES says so the way WebDAV does
+    // (RFC 5323 §2.4): the collection itself, with 507.
+    if (truncated) {
+      log('warn', 'CalDAV REPORT cut at its size cap', { calendar: calName, actor: req.caldavUser.username });
+      responses += `\n  <d:response>
+    <d:href>/caldav/calendars/${encodeURIComponent(calName)}/</d:href>
+    <d:status>HTTP/1.1 507 Insufficient Storage</d:status>
+    <d:error><d:number-of-matches-within-limits/></d:error>
+  </d:response>`;
+    }
     const xml = `<?xml version="1.0" encoding="utf-8"?>
 <d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
   ${responses}
@@ -6372,7 +6544,19 @@ function handlePut(parts, body, req, res) {
       return;
     }
 
+    // Room for it, in the calendar and on the disk; see caldavRoomFor.
+    const before = existed ? fs.statSync(filePath).size : 0;
+    if (caldavRoomFor(calName, dir, fileName, bytes)) {
+      res.writeHead(507);
+      res.end('Insufficient Storage');
+      return;
+    }
     fs.writeFileSync(filePath, body, 'utf8');
+    const usage = caldavUsage.get(calName);
+    if (usage) {
+      usage.bytes += bytes - before;
+      if (!existed) usage.files++;
+    }
     invalidateCtag(calName);
     recordChange(calName, fileName, 'changed');
 
@@ -6678,6 +6862,7 @@ function handleDelete(parts, req, res) {
       res.end('Not found');
       return;
     }
+    caldavUsage.delete(calName);
 
     // Read content before deleting to sync back to DB
     let content = '';
@@ -15844,74 +16029,16 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
 
   // GET /api/caldav/import — read external events from calendar files
   if (req.method === 'GET' && req.url === '/api/caldav/import') {
-    try {
-      const imported = [];
-      // Determine which calendar directories the caller may see.
-      // Shared category calendars are visible to everyone, the user's own
-      // slug is always visible, and admins see everything.
-      const isAdmin = req.authUser && req.authUser.role === 'admin';
-      const callerSlug = req.authUser ? db.caldavSlug(req.authUser.username) : null;
-      const canSeeDir = (dir) => {
-        if (CALDAV_CATEGORY_CALS[dir]) return true;
-        if (isAdmin) return true;
-        return dir === callerSlug;
-      };
-      if (fs.existsSync(CAL_DIR)) {
-        const dirs = fs
-          .readdirSync(CAL_DIR)
-          .filter((d) => fs.statSync(path.join(CAL_DIR, d)).isDirectory())
-          .filter(canSeeDir);
-        for (const dir of dirs) {
-          const files = fs.readdirSync(path.join(CAL_DIR, dir)).filter((f) => f.endsWith('.ics'));
-          for (const f of files) {
-            try {
-              // Read with the PUT path's parser, and only what a PUT may write.
-              // This route runs every time the calendar opens, over every file
-              // of the shared calendars, so a file it cannot read cheaply is
-              // skipped rather than tried again on each visit.
-              const file = path.join(CAL_DIR, dir, f);
-              const size = fs.statSync(file).size;
-              if (size > CALDAV_MAX_ICS_BYTES) {
-                if (!_icsTooBigLogged.has(file)) {
-                  _icsTooBigLogged.add(file);
-                  log('warn', 'CalDAV import: skipped a file over the size cap', {
-                    calendar: dir,
-                    file: f,
-                    bytes: size
-                  });
-                }
-                continue;
-              }
-              const obj = readCalendarObject(unfoldIcs(fs.readFileSync(file, 'utf8')));
-              if (obj.error || !obj.items.length) continue;
-              // Skip meistertracker-generated events
-              if (icsAppType(obj)) continue;
-              const item = icsMaster(obj);
-              const start = icsDateTime(item, 'DTSTART');
-              if (!start) continue;
-              const end = icsDateTime(item, 'DTEND');
-              imported.push({
-                uid: obj.uid || f,
-                summary: (icsText(item, 'SUMMARY') || '(kein Titel)').replace(/\n/g, ' '),
-                date: start.date,
-                startTime: start.time,
-                endTime: end ? end.time : null,
-                allDay: start.allDay,
-                description: icsText(item, 'DESCRIPTION') || null,
-                calendar: dir
-              });
-            } catch (e) {
-              /* skip broken files */
-            }
-          }
-        }
+    readCaldavImport(req.authUser).then(
+      (imported) => {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(imported));
+      },
+      () => {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify([]));
       }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(imported));
-    } catch (e) {
-      res.writeHead(500, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify([]));
-    }
+    );
     return;
   }
 

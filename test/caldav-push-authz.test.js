@@ -341,6 +341,9 @@ describe('CalDAV PUT is judged by the file it replaces as well', () => {
       const broadcastSSE = () => {};
       const autoPushTaskCaldav = () => {};
       const deleteIcsFile = () => {};
+      // Room in the calendar is test/caldav-calendar-room.test.js's subject.
+      const caldavRoomFor = () => null;
+      const caldavUsage = new Map();
       ${teile.join('\n')}
       return handlePut;`
     )(db, d, path, fs, DIR);

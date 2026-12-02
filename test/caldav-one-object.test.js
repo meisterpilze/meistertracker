@@ -68,6 +68,9 @@ function handler(database, DIR, logs) {
     const broadcastSSE = () => {};
     const autoPushTaskCaldav = () => {};
     const deleteIcsFile = () => {};
+    // Room in the calendar is test/caldav-calendar-room.test.js's subject.
+    const caldavRoomFor = () => null;
+    const caldavUsage = new Map();
     ${teile.join('\n')}
     return { handlePut, handleDelete };`
   )(db, database, path, fs, DIR, (level, msg, meta) => logs.push({ level, msg, meta }));
@@ -366,8 +369,15 @@ describe('the import reads calendar files the same way', () => {
     name: 'kalenderimport',
     von: '// GET /api/caldav/import',
     bis: '// GET /api/printer-status',
-    helfer: LESER,
-    konstanten: ['CAL_DIR', 'CALDAV_MAX_ICS_BYTES', 'ICS_ITEM_COMPONENTS', '_icsTooBigLogged'],
+    helfer: [...LESER, 'readCaldavImport'],
+    konstanten: [
+      'CAL_DIR',
+      'CALDAV_MAX_ICS_BYTES',
+      'ICS_ITEM_COMPONENTS',
+      '_icsTooBigLogged',
+      'CALDAV_IMPORT_MAX_BYTES',
+      '_caldavImportCutLogged'
+    ],
     literale: ['CALDAV_CATEGORY_CALS']
   };
   let r;

@@ -918,6 +918,19 @@ along with their sessions and OAuth grants. A password change is the answer to
 "this account may be compromised", and somebody who had the account could have
 created one; the cost is re-adding the calendar on each device.
 
+#### How much a calendar may hold
+
+Every account may write into the shared calendars. So that no client can fill
+the disk that way, a calendar client cannot take a calendar past 10,000 files or
+32 MB, a single entry is at most 256 KB, and no write from a client leaves less
+free disk space than the smaller photos keep (256 MB, or `PHOTO_MIN_FREE_GB` if
+that is lower). Past any of these the write is answered `507 Insufficient
+Storage`, and the log says `CalDAV PUT refused for want of room`. The app's own
+entries count towards the calendar but are a few hundred bytes each, so a lab
+does not reach these in normal use. An answer to a calendar client stops at
+64 MB and says it was cut short, and the calendar page reads at most 64 MB of
+calendar files on each visit.
+
 #### Certificate pinning
 
 The bridge's certificate is self-signed, so there is no chain for the server to
