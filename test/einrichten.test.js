@@ -129,3 +129,29 @@ describe('Die Zeile Einrichten und ihre Liste', () => {
     }
   });
 });
+
+describe('Die Seitenleiste auf kurzen Bildschirmen', () => {
+  // Gemessen mit der App am Schreibtisch, auf jeder Seite: 1366×768 hat 544 px
+  // für die Liste und braucht 532; 1280×720 hat 496, ein Browserfenster auf
+  // einem 768 px hohen Laptop (1366×657) 433. Darunter werden Zeilen und
+  // Überschriften in zwei Stufen dichter, nie unter 24 px (WCAG 2.5.8).
+  const stufe = (hoehe) => {
+    const re = new RegExp('@media \\(min-width: 769px\\) and \\(max-height: ' + hoehe + 'px\\) \\{', 'g');
+    const b = [...blocks(CSS, re)];
+    assert.equal(b.length, 1, 'keine Stufe für ' + hoehe + ' px Höhe');
+    return b[0].body;
+  };
+
+  it('hat eine Stufe bis 760 px und eine bis 680 px Höhe', () => {
+    assert.match(stufe(760), /\.sb-nav > \.sb-btn \{\s*padding-top: 5px;\s*padding-bottom: 5px;/);
+    assert.match(stufe(680), /\.sb-nav > \.sb-btn \{\s*padding-top: 4px;\s*padding-bottom: 4px;/);
+  });
+
+  it('lässt eine Zeile nicht unter 24 px fallen', () => {
+    // 4 px oben und unten um eine Zeile Text von 18 px.
+    for (const h of [760, 680]) {
+      const px = Number((stufe(h).match(/\.sb-nav > \.sb-btn \{\s*padding-top: (\d+)px/) || [])[1]);
+      assert.ok(px * 2 + 18 >= 24, h + ': ' + (px * 2 + 18) + ' px');
+    }
+  });
+});

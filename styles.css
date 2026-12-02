@@ -12440,6 +12440,32 @@ button.wk-an-zeile:active {
 .sb-btn.active:has(+ .sb-sub) {
   background: transparent;
 }
+/* A short screen: a laptop window below 760 px, or 1280×720. The list needs
+   532 px at the rows above, and 720 leaves it 496. Rows of 28 px and headings
+   of 28 px bring it to 460; 28 is still above the 24 px floor for a mouse
+   (--tap-sm on a desk, WCAG 2.5.8). 1366×768 keeps the rows it has. */
+@media (min-width: 769px) and (max-height: 760px) {
+  .sb-nav > .sb-btn {
+    padding-top: 5px;
+    padding-bottom: 5px;
+  }
+  .sb-nav > .sb-group-label {
+    padding-top: 6px;
+  }
+}
+/* A browser window on a 768 px laptop screen: tabs and the address bar leave
+   the page about 657 px, and the sidebar 433. Rows of 26 px, one apart, and
+   headings of 26 px: 418. */
+@media (min-width: 769px) and (max-height: 680px) {
+  .sb-nav > .sb-btn {
+    padding-top: 4px;
+    padding-bottom: 4px;
+    margin-bottom: 1px;
+  }
+  .sb-nav > .sb-group-label {
+    padding-top: 4px;
+  }
+}
 /* On a desk the views of the open page are tabs on the page (.stabs-nav), not
    a list under its entry: the entry is the one row marked, list or no list. */
 @media (min-width: 769px) {
