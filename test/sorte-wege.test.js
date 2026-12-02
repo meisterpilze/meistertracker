@@ -34,6 +34,8 @@ function oeffne({ seite = 'p-work', liste = true, gruppe = null, laden = [3], fi
      const t = (k) => k;
      const toast = (m, art) => log.push('toast:' + m + ':' + art);
      const lbSheetOpen = (id, teil) => log.push('blatt:' + id + ':' + teil);
+     const msFormOeffnen = (id) => log.push('formular:' + id);
+     const mushroomStrains = [{ id: 3 }, { id: 4 }];
      const renderBatches = () => log.push('chargen');
      const STAND = { offen: null, archiv: true };
      const _slStand = () => STAND;
@@ -62,7 +64,7 @@ describe('Eine Sorte öffnen, von wo auch immer', () => {
       ['p-lab', 'labor'],
       ['p-bedarf', 'labor'],
       ['p-work', 'chargen'],
-      ['p-strains', 'chargen']
+      ['p-strains', 'einstellungen']
     ]) {
       const w = oeffne({ seite });
       w.setzeDaten([3]);
@@ -106,6 +108,12 @@ describe('Eine Sorte öffnen, von wo auch immer', () => {
     fremd.sorteOeffnen(4);
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(fremd.log, ['laden', 'toast:todo.supplyNoSorte:err']);
+    // Ohne die Zahlen des Labors lässt sich eine Sorte aus Pilzsorten trotzdem
+    // bearbeiten: dann geht gleich ihr Formular auf.
+    const offline = oeffne({ seite: 'p-strains', laden: [] });
+    offline.sorteOeffnen(4, 'einstellungen');
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(offline.log, ['laden', 'formular:4']);
   });
 });
 
@@ -181,7 +189,7 @@ describe('Das Blatt als Ort einer Sorte', () => {
   });
 
   it('füllt am Telefon den Schirm', () => {
-    const i = CSS.indexOf('@media (max-width: 768px) {\n  #m-lb .modal {');
+    const i = CSS.indexOf('@media (max-width: 768px) {\n  #m-ms .modal,\n  #m-lb .modal {');
     assert.ok(i > 0, 'keine Regel für das Blatt am Telefon');
     const block = CSS.slice(i, CSS.indexOf('\n}\n', i));
     assert.match(block, /width: 100%;\s*max-width: none;\s*height: 100dvh;\s*max-height: none;\s*border-radius: 0;/);

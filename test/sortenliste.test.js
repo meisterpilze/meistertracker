@@ -36,7 +36,11 @@ function welt({
   nachschub = [],
   filter = null,
   ernten = [],
-  labor = []
+  labor = [],
+  sorten = [
+    { id: 1, name: 'Testart Alpha' },
+    { id: 2, name: 'Testart Beta' }
+  ]
 } = {}) {
   const els = {};
   const el = (id) =>
@@ -67,7 +71,7 @@ function welt({
      };
      let cultures = ${JSON.stringify(cultures)};
      let batches = ${JSON.stringify(batches)};
-     const mushroomStrains = [{ id: 1, name: 'Testart Alpha' }, { id: 2, name: 'Testart Beta' }];
+     const mushroomStrains = ${JSON.stringify(sorten)};
      const esc = (s) => String(s);
      const t = (k, p) => (p ? k + JSON.stringify(p) : k);
      const loc = () => 'de';
@@ -95,6 +99,11 @@ function welt({
      ${APP.match(/^const _lbStandNeu = .*;$/m)[0]}
      const lbNebenHtml = (sp) => '<div class="sl-lb">labor:' + sp.strainId + '</div>';
      const lbNebenKnopfHtml = (sp) => '<knopf:' + sp.strainId + '>';
+     // Der Teil Einstellungen (Phase 4): sorteEinstHtml läuft echt.
+     const staemmeFor = (id) => (id === 1 ? [{ name: 'Teststamm A' }, { name: 'Teststamm B' }] : []);
+     const msRecipeSummary = (ms) => '<rezept:' + (ms.recBatchType || '-') + '>';
+     const msFormOeffnen = (id) => geoeffnet.push('formular:' + id);
+     const deleteMStrain = (id) => geoeffnet.push('loeschen:' + id);
      const lbKlick = (e) => {
        const x = e.target.closest('[data-lb-make]');
        if (!x) return false;
@@ -133,10 +142,13 @@ function welt({
        });
      return {
        liste, slRender, slArchiv, slZeige, slScan, klick, klickKopf, kbZeige, renderBatches, renderGrainBatches, renderCultures,
+       klickMit: (id, sel, dataset) =>
+         slKlick(liste[id], { target: { closest: (s) => (s === sel ? { dataset } : null) } }),
        neben: () => _lbNeben,
        teil: () => _chTeil,
        _lbChargenGruppe,
-       _lbChargenHtml
+       _lbChargenHtml,
+       sorteEinstHtml
      };`
   )(
     { getElementById: el, querySelector: () => null },
@@ -641,7 +653,7 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihrem Labor (Option C, Phase 2
     const h = offen().html('ch');
     assert.match(
       h,
-      /<div class="sorte-wahl" role="group" aria-label="sl\.ch\.parts">.*data-sorte-teil="chargen" aria-pressed="true">nav\.batches <span class="sorte-n">1<\/span>.*data-sorte-teil="labor" aria-pressed="false">nav\.lab<\/button><\/div>/
+      /<div class="sorte-wahl" role="group" aria-label="sl\.ch\.parts">.*data-sorte-teil="chargen" aria-pressed="true">nav\.batches <span class="sorte-n">1<\/span>.*data-sorte-teil="labor" aria-pressed="false">nav\.lab<\/button><button[^>]*data-sorte-teil="einstellungen" aria-pressed="false">sl\.ch\.einst<\/button><\/div>/
     );
     assert.match(h, /<\/div><button type="button" class="sl-link" data-sl-kopf-tun="charge" data-sl-key="id:1">/);
     assert.doesNotMatch(h, /class="sl-seite-zeile"><span>nav\.batches/, 'die Zeile aus Phase 1 geht im Umschalter auf');
@@ -661,7 +673,10 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihrem Labor (Option C, Phase 2
     w.klick('ch', 'sorte-teil', 'labor');
     const h = w.html('ch');
     // Rechts im Umschalter steht jetzt sein Knopf, wo "+ Charge" stand.
-    assert.match(h, /data-sorte-teil="labor" aria-pressed="true">nav\.lab<\/button><\/div><knopf:1><\/div>/);
+    assert.match(
+      h,
+      /data-sorte-teil="labor" aria-pressed="true">nav\.lab<\/button><button[^>]*data-sorte-teil="einstellungen" aria-pressed="false">sl\.ch\.einst<\/button><\/div><knopf:1><\/div>/
+    );
     assert.match(h, /<div class="sl-lb">labor:1<\/div>/);
     for (const weg of [/data-sl-id=/, /class="sl-fuss"/, /class="sl-proben"/, /data-sl-kopf-tun="charge"/])
       assert.doesNotMatch(h, weg);
@@ -729,5 +744,99 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihrem Labor (Option C, Phase 2
       leer._lbChargenHtml(null, 'id:1'),
       /^<p class="sl-proben-leer">sl\.ch\.noneRunning<\/p><div class="sl-proben">/
     );
+  });
+});
+
+describe('Sortenliste: das Blatt einer Sorte, mit ihren Einstellungen (Option C, Phase 4)', () => {
+  // Der dritte Teil des Blatts: was an der Sorte eingestellt ist, zum Lesen,
+  // mit "Bearbeiten" (das Formular von Pilzsorten im Fenster) und "Löschen".
+  const CHARGEN = [ch('TA-101026-01', 1, vor(18), vor(4))];
+  const LABOR = [
+    { strainId: 1, items: [] },
+    { strainId: 2, items: [] }
+  ];
+  const SORTEN = [
+    {
+      id: 1,
+      name: 'Testart Alpha',
+      kuerzel: 'TA',
+      description: 'Testgenetik',
+      latin: 'Testus alphus',
+      // 0 heißt wie leer: keine Prüfung (db.js prüft max > 0).
+      incMaxDays: 0,
+      tentMin: 0,
+      recBatchType: 'block',
+      recIncDays: 21,
+      recFruitDays: 0
+    },
+    { id: 2, name: 'Testart Beta', kuerzel: 'TB', incMaxDays: 30, tentMin: 4, weekBlocks: 12 }
+  ];
+  const einst = (sorte) => {
+    const w = welt({ batches: CHARGEN.concat(ch('TB-011026-01', 2, vor(27), vor(13))), labor: LABOR, sorten: SORTEN });
+    w.klick('ch', 'sl-sorte', sorte);
+    w.klick('ch', 'sorte-teil', 'einstellungen');
+    return w;
+  };
+
+  it('ist der dritte Teil des Umschalters und steht statt der Chargen da', () => {
+    const w = einst('id:1');
+    const h = w.html('ch');
+    assert.match(h, /data-sorte-teil="einstellungen" aria-pressed="true">sl\.ch\.einst<\/button><\/div><\/div>/);
+    assert.match(h, /<div class="sl-einst"><dl class="sl-einst-liste">/);
+    for (const weg of [
+      /data-sl-id=/,
+      /class="sl-fuss"/,
+      /class="sl-proben"/,
+      /data-sl-kopf-tun="charge"/,
+      /class="sl-lb"/
+    ])
+      assert.doesNotMatch(h, weg);
+  });
+
+  it('zeigt Kürzel, Genetik, Stämme und Rezept, die Tage nur mit einem Rezept', () => {
+    const a = einst('id:1').html('ch');
+    assert.match(
+      a,
+      /<dt>strains\.kuerzel<\/dt><dd><span class="sl-id">TA<\/span><\/dd><dt>strains\.latin<\/dt><dd><i>Testus alphus<\/i><\/dd><dt>strains\.descriptor<\/dt><dd>Testgenetik<\/dd><dt>stamm\.manage<\/dt><dd>Teststamm A, Teststamm B<\/dd><dt>sl\.ch\.recipe<\/dt><dd><rezept:block><\/dd>/
+    );
+    assert.match(
+      a,
+      /<dt>batch\.incDays<\/dt><dd>sl\.ch\.daysN\{"n":21\}<\/dd><dt>strains\.recFruitDays<\/dt><dd>—<\/dd>/
+    );
+    const b = einst('id:2').html('ch');
+    assert.match(
+      b,
+      /<dt>strains\.latin<\/dt><dd>—<\/dd><dt>strains\.descriptor<\/dt><dd>—<\/dd><dt>stamm\.manage<\/dt><dd>—<\/dd>/
+    );
+    assert.doesNotMatch(b, /batch\.incDays/, 'ohne Rezept keine Tage');
+  });
+
+  it('sagt, was leer Gelassenes heißt, und zeigt nur die Grenzen, die gesetzt sind', () => {
+    const a = einst('id:1').html('ch');
+    assert.match(a, /<dt>strains\.limitsTitle<\/dt><dd>sl\.ch\.limitsNone<\/dd>/);
+    assert.match(a, /<dt>strains\.weekBlocks<\/dt><dd>sl\.ch\.planNone<\/dd>/);
+    const b = einst('id:2').html('ch');
+    assert.match(
+      b,
+      /<dt>strains\.incMaxDays<\/dt><dd>sl\.ch\.daysN\{"n":30\}<\/dd><dt>strains\.tentMin<\/dt><dd>4<\/dd>/
+    );
+    assert.doesNotMatch(b, /strains\.tentMax|strains\.limitsTitle/);
+    assert.match(b, /<dt>strains\.weekBlocks<\/dt><dd>12<\/dd>/);
+  });
+
+  it('bearbeitet im Formular und löscht nur, was nichts an sich hat', () => {
+    const w = einst('id:1');
+    assert.match(w.html('ch'), /data-sorte-einst="bearbeiten" data-strain="1">sl\.ch\.edit</);
+    assert.match(
+      w.html('ch'),
+      /data-sorte-einst="loeschen" data-strain="1" disabled title="strains\.deleteProtected">strains\.delete</
+    );
+    w.klickMit('ch', '[data-sorte-einst]', { sorteEinst: 'bearbeiten', strain: '1' });
+    w.klickMit('ch', '[data-sorte-einst]', { sorteEinst: 'loeschen', strain: '2' });
+    assert.deepEqual(w.geoeffnet, ['formular:1', 'loeschen:2']);
+    // Ohne Charge und ohne Kultur darf sie gehen (so öffnet sie das Blatt über
+    // der Seite, denn auf Chargen steht nur, was eine Charge hat).
+    const frei = welt({ batches: CHARGEN, labor: LABOR, sorten: SORTEN });
+    assert.match(frei.sorteEinstHtml(SORTEN[1]), /data-sorte-einst="loeschen" data-strain="2">strains\.delete</);
   });
 });

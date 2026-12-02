@@ -267,7 +267,8 @@ describe('Was wir gerade anbauen: die Knöpfe', () => {
   it('stehen oben auf der Pilzsorten-Seite, als benannte Gruppe', () => {
     const seite = HTML.slice(HTML.indexOf('id="p-strains"'));
     assert.ok(seite.indexOf('id="ms-schalter"') > 0);
-    assert.ok(seite.indexOf('id="ms-schalter"') < seite.indexOf('id="ms-name"'), 'vor dem Formular');
+    // Das Formular steht seit Phase 4 im Fenster #m-ms; die Knöpfe stehen vor der Liste.
+    assert.ok(seite.indexOf('id="ms-schalter"') < seite.indexOf('id="strains-body"'), 'vor der Liste');
     assert.match(HTML, /id="ms-schalter-t"/);
     assert.match(HTML, /id="ms-schalter" role="group" aria-labelledby="ms-schalter-t"/);
     assert.match(hebeFunktion('renderStrains', SRC), /^function renderStrains\(\) \{\s*renderSortenSchalter\(\);/);
