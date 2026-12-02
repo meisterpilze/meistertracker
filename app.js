@@ -33374,10 +33374,18 @@ function cultureBackHint(c) {
 // angesetzt, und das Fenster der Kultur kann es noch immer.
 const KULTUR_NOCHMAL_MS = 60000;
 let _kulturNochmal = { id: null, at: 0 };
+// true, solange processScan ein Lesen der Kamera verarbeitet, bei dem das
+// Etikett seit seinem letzten Lesen im Bild lag (_camImBildGeblieben). Die
+// Kamera nimmt dasselbe Etikett nach SCAN_DEDUP_MS von selbst wieder an: wer
+// die Schale beim Lesen der Meldung vor der Kamera ließ, hatte sie nach drei
+// Sekunden wieder im Bestand und als Herkunft eingetragen. So ein Lesen ist
+// kein zweiter Scan. Aus dem Bild und wieder davor, oder der Handscanner, schon.
+let _scanImBildGeblieben = false;
 function kulturNochmalGescannt(c) {
   if (c.status === 'contam') return false;
   const jetzt = Date.now();
   const nochmal = _kulturNochmal.id === c.id && jetzt - _kulturNochmal.at < KULTUR_NOCHMAL_MS;
+  if (nochmal && _scanImBildGeblieben) return false;
   _kulturNochmal = nochmal ? { id: null, at: 0 } : { id: c.id, at: jetzt };
   if (!nochmal) return false;
   const vorher = c.status;
@@ -38052,6 +38060,38 @@ const SCAN_PAUSE_MS = 800;
 const ZC_SCAN_PAUSE_MS = 250;
 let _camLastDecoded = '';
 let _camLastDecodedAt = 0;
+// Ob ein Etikett seit seinem letzten angenommenen Lesen aus dem Bild war. Der
+// Doppel-Filter oben lässt dasselbe Etikett nach SCAN_DEDUP_MS wieder durch,
+// auch wenn es die ganze Zeit vor der Kamera lag; wo ein zweiter Scan "ja"
+// heißt (kulturNochmalGescannt), darf so ein Lesen nicht mitzählen.
+//
+// Gezählt wird in Bildern, nicht in Sekunden: nach jedem Scan liest die Kamera
+// eine Weile gar nicht (SCAN_PAUSE_MS, länger, wenn das Video hängt), und in
+// der Zeit war das Etikett nicht weg. Aus dem Bild heißt: CAM_WEG_BILDER Bilder
+// hintereinander ohne dieses Etikett, ein bis zwei Sekunden. Je Etikett, damit
+// ein zweites daneben im Bild es nicht wegnimmt; je Kamera, damit zu und
+// wieder auf als neu gilt.
+const CAM_WEG_BILDER = 20;
+let _camSicht = { scanner: null, bild: 0, codes: new Map() };
+// Ein Bild ist gelesen worden: code ist, was darauf erkannt wurde, sonst null.
+function _camGesehen(scanner, code) {
+  if (_camSicht.scanner !== scanner) _camSicht = { scanner, bild: 0, codes: new Map() };
+  const s = _camSicht;
+  s.bild++;
+  if (code == null) return;
+  const c = s.codes.get(code);
+  if (!c || s.bild - c.bild > CAM_WEG_BILDER) s.codes.set(code, { bild: s.bild, auftritt: s.bild, gelesen: 0 });
+  else c.bild = s.bild;
+}
+// Beim Annehmen eines Lesens: true, wenn dieses Etikett seit dem letzten
+// angenommenen Lesen ununterbrochen im Bild lag.
+function _camImBildGeblieben(code) {
+  const c = _camSicht.codes.get(code);
+  if (!c) return false;
+  const blieb = c.gelesen === c.auftritt;
+  c.gelesen = c.auftritt;
+  return blieb;
+}
 // Persisted between sessions so workers who flipped to the front camera once
 // (e.g. to scan a label they were holding up to themselves) don't have to flip
 // every time. Falls back to 'environment' (rear) for first-time / desktop use.
@@ -38301,6 +38341,9 @@ function openCamScan() {
       },
       function (decoded) {
         if (scanner !== _camScanner) return;
+        // Vor allem Verwerfen: auch ein Lesen, das nicht angenommen wird, heißt,
+        // das Etikett ist noch im Bild (_camImBildGeblieben).
+        _camGesehen(scanner, decoded);
         // Solange die Zielliste über dem Bild liegt, wird nichts gelesen: ein
         // Beutel, der dabei noch im Bild ist, würde sonst gebucht, bevor das
         // Ziel feststeht — oder sein Beutel-Fenster öffnete sich über der Liste.
@@ -38328,14 +38371,22 @@ function openCamScan() {
         // trotzdem weiter, statt stehen zu bleiben. Ob sie noch offen ist, prüft
         // _camWeiter.
         setTimeout(() => _camWeiter(scanner, 0), pauseMs);
+        // Lag das Etikett seit dem letzten Lesen im Bild, ist das kein neuer
+        // Scan — nur für diesen einen Durchlauf (kulturNochmalGescannt).
+        _scanImBildGeblieben = _camImBildGeblieben(decoded);
         try {
           processScan(decoded);
         } catch (e) {
           console.error('Scan failed:', decoded, e);
           setFb('err', t('cam.scanFailed'));
+        } finally {
+          _scanImBildGeblieben = false;
         }
       },
-      function () {}
+      // Ein Bild ohne Etikett: zählt für _camGesehen, wie lange eins weg ist.
+      function () {
+        if (scanner === _camScanner) _camGesehen(scanner, null);
+      }
     )
     .then(function () {
       // If the modal was closed (or re-opened) while start() was still pending,
