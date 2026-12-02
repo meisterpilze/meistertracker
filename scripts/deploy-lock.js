@@ -73,9 +73,12 @@ function take(file, { pid, owner, now = Date.now(), isAlive = alive, bootedAt })
     owner: OWNER.test(String(owner)) ? owner : 'unknown',
     at: new Date(now).toISOString()
   });
+  // Outside the EEXIST handling below: a file where the folder should be is
+  // EEXIST on Windows (ENOTDIR elsewhere), and read as "held" it would turn a
+  // broken checkout into an update that waits for ever instead of failing.
+  fs.mkdirSync(path.dirname(file), { recursive: true });
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
-      fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, lock, { flag: 'wx' });
       return { ok: true };
     } catch (e) {
