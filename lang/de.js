@@ -1190,8 +1190,11 @@ window.LANG['de'] = {
   // Batch page
   'batch.allBatches': 'Alle Chargen',
   'batch.noSorte': 'Ohne Sorte',
-  'batch.supply.now': 'Jetzt ansetzen',
-  'batch.supply.nospawn': 'K\u00f6rner fehlen',
+  // Dieselben Worte wie die Kachel Körnerbrut und "Was ansteht": überfällig
+  // ist 'now', fällig ist 'nospawn' (wkTileDue). Hier stand "Jetzt ansetzen"
+  // und "Körner fehlen" für dieselben zwei Fälle.
+  'batch.supply.now': 'Körnerbrut überfällig',
+  'batch.supply.nospawn': 'Körnerbrut fällig',
   'batch.supply.low': 'Knapp',
   'batch.supply.ok': 'L\u00e4uft',
   'batch.supply.nowWhy': 'keine K\u00f6rner, nichts in der Inkubation \u2014 nach der Fruchtung ist die Sorte leer',
@@ -2837,8 +2840,8 @@ window.LANG['de'] = {
   'work.tentEmpty': 'leer',
   'work.atLab.one': 'Kultur',
   'work.atLab.other': 'Kulturen',
-  'work.atGrain.one': 'Sorte ohne Körner',
-  'work.atGrain.other': 'Sorten ohne Körner',
+  'work.atGrain.one': 'Sorte ohne Körnerbrut',
+  'work.atGrain.other': 'Sorten ohne Körnerbrut',
   'work.atBatch': 'kg Körner',
   'work.atMove': 'in Inkubation',
   'work.atHarvest': 'in Fruchtung',
