@@ -163,7 +163,8 @@ names ARE translatable; the underlying schema is not.
 | `PM2_PROCESS_NAME` | `meisterpilze` | env (also `update_server.sh` and `START.bat`) |
 | `BACKUP_FILENAME_PREFIX` | `meisterpilze_backup_` | env — pick a fork-specific value **before** the first auto-backup, otherwise existing files won't match the rotation regex |
 | `PUBLIC_HOSTNAME` | derived from `Host:` header | env — recommended in production behind a proxy |
-| `TRUST_PROXY` | `false` | env — set to `true` when behind an nginx/cloudflare/traefik proxy so rate limits track the real client IP |
+| `TRUST_PROXY` | `false` | env — set to `true` when behind an nginx/cloudflare/traefik proxy so rate limits track the real client IP (`X-Real-IP`) and the session cookie and HSTS follow `X-Forwarded-Proto` |
+| `HOST` | `0.0.0.0`, or `127.0.0.1` with `TRUST_PROXY` | env — with a proxy on another machine or in another container, set it (e.g. `0.0.0.0`) and close the port to everyone but the proxy |
 | `GITHUB_WEBHOOK_SECRET` | unset → webhook disabled | env |
 
 ## 7. Documentation references

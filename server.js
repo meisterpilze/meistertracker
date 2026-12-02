@@ -115,7 +115,17 @@ const WORKTREE_MODE = process.env.WORKTREE_MODE === '1' || process.env.WORKTREE_
 // measuring stand spawns this file against a fixture database whose only
 // account is an admin, and on the LAN that is an open door for as long as the
 // run takes. Set HOST=127.0.0.1 there.
-const HOST = process.env.HOST || '0.0.0.0';
+//
+// Behind a reverse proxy (TRUST_PROXY, DEPLOYMENT.md Path B) the default is
+// loopback instead. The client address then comes from X-Real-IP, so anybody
+// who could reach this port directly could send their own and step around
+// every per-address limit. A proxy on another machine or in another container
+// needs HOST set explicitly, and this port closed to everyone else.
+const HOST =
+  process.env.HOST || (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1' ? '127.0.0.1' : '0.0.0.0');
+if (!process.env.HOST && HOST === '127.0.0.1') {
+  log('info', 'TRUST_PROXY is set and HOST is not: listening on 127.0.0.1 only, for a proxy on this machine');
+}
 const DIR = __dirname;
 const CERT_KEY = path.join(DIR, 'certs', 'server.key');
 const CERT_CRT = path.join(DIR, 'certs', 'server.crt');
@@ -2241,8 +2251,19 @@ function contamReportTargets(data) {
 //     it cannot be used over plaintext; we keep the unprefixed name there).
 // We always parse BOTH names on incoming requests so a session minted
 // before the protocol changed (e.g. cert renewal cycle) still resolves.
-function sessionCookieName() {
-  return protocol === 'https' ? '__Host-session' : 'session';
+//
+// Behind a reverse proxy the transport here is plain HTTP while the browser's
+// is HTTPS, and the proxy says so in X-Forwarded-Proto. Read only with
+// TRUST_PROXY, like X-Real-IP: without a proxy the header is anybody's.
+function requestIsHttps(req) {
+  if (protocol === 'https') return true;
+  if (!TRUST_PROXY || !req || !req.headers) return false;
+  const proto = String(req.headers['x-forwarded-proto'] || '').split(',')[0];
+  return proto.trim().toLowerCase() === 'https';
+}
+
+function sessionCookieName(https) {
+  return https ? '__Host-session' : 'session';
 }
 
 function getSessionToken(req) {
@@ -2259,7 +2280,7 @@ function getSessionToken(req) {
   // `session=<their token>` and silently place a victim inside their account. It
   // also kept honouring non-Secure sessions minted during an HTTP fallback (what
   // happens on a cert-renewal failure) after TLS came back.
-  if (protocol === 'https') return null;
+  if (requestIsHttps(req)) return null;
   const m2 = cookies.match(/(?:^|;\s*)session=([a-f0-9]+)/);
   return m2 ? m2[1] : null;
 }
@@ -2280,14 +2301,17 @@ function sendUnauthorized(res, isApi) {
   }
 }
 
-function cookieFlags() {
-  return 'HttpOnly; SameSite=Strict; Path=/;' + (protocol === 'https' ? ' Secure;' : '');
+function cookieFlags(https) {
+  return 'HttpOnly; SameSite=Strict; Path=/;' + (https ? ' Secure;' : '');
 }
 
+// res.req is the request this answers; without it (a response built in a
+// test) the transport decides, as before.
 function setSessionCookie(res, token) {
+  const https = requestIsHttps(res.req);
   res.setHeader(
     'Set-Cookie',
-    sessionCookieName() + '=' + token + '; ' + cookieFlags() + ' Max-Age=' + SESSION_TTL_SECONDS
+    sessionCookieName(https) + '=' + token + '; ' + cookieFlags(https) + ' Max-Age=' + SESSION_TTL_SECONDS
   );
 }
 
@@ -2297,9 +2321,10 @@ function clearSessionCookie(res) {
   // cookie behind (and vice versa). Most browsers ignore the second
   // header line if it duplicates the first so emit them as a single
   // multi-value array instead.
+  const https = requestIsHttps(res.req);
   res.setHeader('Set-Cookie', [
-    'session=; ' + cookieFlags() + ' Max-Age=0',
-    '__Host-session=; ' + cookieFlags() + ' Max-Age=0'
+    'session=; ' + cookieFlags(https) + ' Max-Age=0',
+    '__Host-session=; ' + cookieFlags(https) + ' Max-Age=0'
   ]);
 }
 
@@ -7418,7 +7443,7 @@ function handleRequest(req, res) {
     'Content-Security-Policy',
     "default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self'; worker-src 'self' blob:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; report-uri /api/csp-reports"
   );
-  if (protocol === 'https') res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  if (requestIsHttps(req)) res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   // same-origin: a link out of the app (a shop's order page, a supplier,
   // duckdns.org) told the site it leads to which instance it came from, and
   // an instance's address is not something to hand out.
@@ -13933,7 +13958,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       // leaked `state` alone can't complete the connect from another browser/account.
       res.setHeader(
         'Set-Cookie',
-        'mt_oauth=' + state + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=900' + (protocol === 'https' ? '; Secure' : '')
+        'mt_oauth=' + state + '; HttpOnly; SameSite=Lax; Path=/; Max-Age=900' + (requestIsHttps(req) ? '; Secure' : '')
       );
       const url = channels.buildAuthorizeUrl(channel, cfg, {
         redirectUri: _channelCallbackUrl(channel),
@@ -13954,7 +13979,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     const sendHtml = (ok, msg) => {
       res.writeHead(ok ? 200 : 400, {
         'Content-Type': 'text/html; charset=utf-8',
-        'Set-Cookie': 'mt_oauth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' + (protocol === 'https' ? '; Secure' : '')
+        'Set-Cookie': 'mt_oauth=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0' + (requestIsHttps(req) ? '; Secure' : '')
       });
       res.end(_oauthResultHtml(channel, ok, msg));
     };

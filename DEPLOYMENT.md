@@ -90,8 +90,16 @@ HTTP_REDIRECT_PORT=80
 
 # Set to true ONLY when behind a reverse proxy (e.g. Nginx, Section 7).
 # DO NOT set to true without a proxy — it allows clients to spoof their
-# IP via X-Forwarded-For headers.
+# IP via the X-Real-IP header. With it, the app takes the client address
+# from X-Real-IP and treats X-Forwarded-Proto: https as HTTPS (Secure
+# session cookie, HSTS), and listens on 127.0.0.1 unless HOST is set.
 # TRUST_PROXY=false
+
+# The address to listen on. Default 0.0.0.0 (every interface, so phones on
+# the LAN reach the app), or 127.0.0.1 when TRUST_PROXY is set. Set it
+# explicitly when the proxy runs on another machine or in another
+# container, and then let nothing but the proxy reach PORT.
+# HOST=0.0.0.0
 
 # Windows-only: printer name for label printing (no effect on Linux)
 # PRINTER_NAME=ZDesigner GK420d
@@ -440,14 +448,14 @@ server {
 
     # Health check endpoint
     location /api/health {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
     }
 
     # Server-Sent Events (real-time sync)
     location /api/events {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Connection "";
         proxy_set_header Host $host;
@@ -462,7 +470,7 @@ server {
 
     # All other requests proxied to Node.js
     location / {
-        proxy_pass http://localhost:3000;
+        proxy_pass http://127.0.0.1:3000;
         proxy_http_version 1.1;
         proxy_set_header Host $host;
         proxy_set_header X-Real-IP $remote_addr;
@@ -480,10 +488,12 @@ sudo systemctl restart nginx
 sudo certbot --nginx -d <your-domain>
 ```
 
-Set `TRUST_PROXY=true` in your `.env` so the server reads client IPs from `X-Forwarded-For` headers, then restart:
+Set `TRUST_PROXY=true` in your `.env`, then restart:
 ```bash
 bash update_server.sh
 ```
+
+With it the server reads the client address from `X-Real-IP` and takes `X-Forwarded-Proto: https` as HTTPS, so the session cookie is `__Host-session` with `Secure` and the `Strict-Transport-Security` header goes out. It also listens on `127.0.0.1` only, unless `HOST` is set: a client that could reach port 3000 directly could otherwise send its own `X-Real-IP` and step around every per-address limit. Run nginx on the same machine, as above, or set `HOST` and let nothing but the proxy reach port 3000. Existing sessions use the old cookie name, so everyone logs in once more after the change.
 
 ---
 
