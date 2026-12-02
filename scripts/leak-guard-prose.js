@@ -86,11 +86,26 @@ async function guardProse({ github, context, core }) {
   core.info(guard.formatFindings(findings));
 
   const repo = { owner: context.repo.owner, repo: context.repo.repo };
-  try {
-    await surface.write(github.rest, repo, p, { title: guard.redact(title, OPTS), body: guard.redact(body, OPTS) });
-  } catch (err) {
-    core.setFailed('leak-guard found something and could not redact it. Edit it by hand, now: ' + err.message);
-    return;
+  const redacted = { title: guard.redact(title, OPTS), body: guard.redact(body, OPTS) };
+  // Checked, not trusted. scan() flagged postal addresses long before redact()
+  // could replace one, and this wrote such a body back unchanged under a
+  // comment saying it had been replaced. Whatever is still found now fails the
+  // job, and the comment says so instead.
+  const left = [
+    ...guard.scan(redacted.title, { ...OPTS, label: `${kind} title` }),
+    ...guard.scan(redacted.body, { ...OPTS, label: `${kind} body` })
+  ];
+  if (redacted.title !== title || redacted.body !== body) {
+    try {
+      await surface.write(github.rest, repo, p, redacted);
+    } catch (err) {
+      core.setFailed('leak-guard found something and could not redact it. Edit it by hand, now: ' + err.message);
+      return;
+    }
+  }
+  if (left.length) {
+    core.info(guard.formatFindings(left));
+    core.setFailed(`leak-guard could not redact ${left.length} finding(s) in this ${kind}. Edit it by hand, now.`);
   }
 
   const number = (p.pull_request || p.issue || {}).number;
@@ -99,10 +114,20 @@ async function guardProse({ github, context, core }) {
     ...repo,
     issue_number: number,
     body: [
-      '**leak-guard redacted this automatically.**',
-      '',
-      `It carried something that must not be public — see the run log for the`,
-      `location (never the value). The text has been replaced with a placeholder.`,
+      ...(left.length
+        ? [
+            '**leak-guard could not redact all of this.**',
+            '',
+            `It carried something that must not be public — see the run log for the`,
+            `location (never the value). Some of it is still there, and a maintainer`,
+            `has to edit it by hand, now.`
+          ]
+        : [
+            '**leak-guard redacted this automatically.**',
+            '',
+            `It carried something that must not be public — see the run log for the`,
+            `location (never the value). The text has been replaced with a placeholder.`
+          ]),
       '',
       '**This is not the end of it.** GitHub keeps an edit history and shows it to',
       'anyone who can see this page, so the original is still one click away. A',

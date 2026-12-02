@@ -246,9 +246,17 @@ describe('leak-scan: redaction', () => {
     const dirty = [
       '- [ ] Server: `https://acme-intra.duckdns.org:3000/caldav/`',
       'reachable at 203.0.114.9, DUCKDNS_TOKEN=9f8e7d6c5b4a39281706fedcba098765',
-      'LAN 192.168.1.42'
+      'LAN 192.168.1.42',
+      'Lieferung an Lindenstraße 3a, 54321 Musterhausen, Rückruf +49 30 23125 789'
     ].join('\n');
-    assert.ok(prose(dirty).length >= 4);
+    assert.deepEqual([...new Set(rules(prose(dirty)))].sort(), [
+      'credential',
+      'dynamic-host',
+      'phone',
+      'postal-address',
+      'private-ip',
+      'public-ip'
+    ]);
     assert.deepEqual(prose(redact(dirty, { surface: 'prose' })), []);
   });
 
@@ -258,6 +266,23 @@ describe('leak-scan: redaction', () => {
       'Rückruf an <redacted-phone>, danke'
     );
     assert.deepEqual(prose(redact('Handy 0171 3920042', { surface: 'prose' })), []);
+  });
+
+  it('replaces a street and postcode, and keeps the town and the sentence', () => {
+    // scan() flagged addresses from the start, and redact() had no rule for
+    // them: the pull request workflow wrote the text back unchanged and
+    // commented that it had replaced it.
+    assert.equal(
+      redact('Getestet bei Ahornweg 12, 12345 Beispielheim am Stand.', { surface: 'prose' }),
+      'Getestet bei <redacted-address> Beispielheim am Stand.'
+    );
+    assert.equal(
+      redact('Lieferung an lindenstr. 3a,54321 Musterhausen', { surface: 'prose' }),
+      'Lieferung an <redacted-address> Musterhausen'
+    );
+    // 00000 is nobody's postcode, so an invented address stays as it is.
+    const invented = "address: 'Musterweg 1, 00000 Musterstadt'";
+    assert.equal(redact(invented, { surface: 'prose' }), invented);
   });
 
   it('leaves legitimate text untouched', () => {
