@@ -656,9 +656,18 @@ function showLogoutName() {
   const el = document.getElementById('sb-logout-user');
   if (el) el.textContent = currentUser && currentUser.username ? currentUser.username : '';
 }
+// Einrichten, unten in der Seitenleiste. Am Schreibtisch für jeden, denn dort
+// steht Pilzsorten; wer nicht Admin ist, findet darin nur das (styles.css,
+// body:not(.ist-admin)). Auf dem Telefon nur für Admins, wie früher Admin.
 function showAdminNav() {
   const btn = document.getElementById('n-settings');
-  if (btn && currentUser && currentUser.role === 'admin') btn.style.display = '';
+  document.body.classList.toggle('ist-admin', !!(currentUser && currentUser.role === 'admin'));
+  if (btn && currentUser) btn.style.display = '';
+}
+// Seiten, die am Schreibtisch unter Einrichten stehen: die Seitenleiste zeigt
+// dort die Liste von Einrichten statt der Hauptliste (body.admin-mode).
+function unterEinrichten(page) {
+  return page === 'settings' || (page === 'strains' && !sbIsPhone());
 }
 
 // Produkt-Zuordnung und Kunden gehören zur Direktanbindung eines Shops. Wer
@@ -1869,13 +1878,18 @@ let lastMainPage = { page: 'dash', btnId: 'n-dash' };
 function go(page, btnId) {
   if (!mayLeavePage()) return;
   zurueckMerk(page, null);
-  if (page !== 'settings') lastMainPage = { page, btnId };
-  // Admin borrows the sidebar on a desktop; styles.css reads this flag.
-  document.body.classList.toggle('admin-mode', page === 'settings');
+  const einrichten = unterEinrichten(page);
+  if (!einrichten) lastMainPage = { page, btnId };
+  // Einrichten borrows the sidebar on a desktop; styles.css reads this flag.
+  document.body.classList.toggle('admin-mode', einrichten);
   // The footer button changes job with it. Sighted users read that off the
   // arrow and the green; a screen reader reads only the label, so say it.
   const adminBtn = document.getElementById('n-settings');
-  if (adminBtn) adminBtn.setAttribute('aria-label', t(page === 'settings' ? 'nav.adminBack' : 'nav.admin'));
+  if (adminBtn) adminBtn.setAttribute('aria-label', t(einrichten ? 'nav.adminBack' : 'nav.admin'));
+  // A page in the Einrichten list is marked there; the admin sections mark
+  // themselves when their tab opens (openStab).
+  document.querySelectorAll('.sb-admin-nav .sb-btn[data-page]').forEach((b) => b.classList.toggle('active', b.dataset.page === page));
+  if (page !== 'settings') document.querySelectorAll('.sb-admin-nav .sb-btn[data-sub]').forEach((b) => b.classList.remove('active'));
   document.querySelectorAll('.page').forEach((p) => p.classList.remove('active'));
   document.querySelectorAll('.sb-nav .sb-btn, .sb-footer .sb-btn').forEach((b) => b.classList.remove('active'));
   document.querySelectorAll('.bottom-nav-btn').forEach((b) => b.classList.remove('active'));
@@ -38991,6 +39005,18 @@ function initEventListeners() {
   $('sb-admin-nav').addEventListener('click', (e) => {
     const btn = e.target.closest('.sb-btn');
     if (!btn) return;
+    // Pilzsorten is a page of its own, not a tab of the settings page.
+    if (btn.dataset.page) {
+      go(btn.dataset.page, 'n-' + btn.dataset.page);
+      sbCloseMobile();
+      return;
+    }
+    // A section from Pilzsorten: its tab is on the settings page, so open that
+    // first, or the tab changes on a page nobody sees.
+    if (!document.getElementById('p-settings').classList.contains('active')) {
+      go('settings', 'n-settings');
+      if (!document.getElementById('p-settings').classList.contains('active')) return;
+    }
     const stab = document.getElementById('st-settings-' + btn.dataset.sub);
     if (stab) stab.click();
     sbCloseMobile();
@@ -38999,7 +39025,8 @@ function initEventListeners() {
   // way back, which is where a thumb already is and where the eye last looked.
   $('n-settings').addEventListener('click', () => {
     if (document.body.classList.contains('admin-mode')) go(lastMainPage.page, lastMainPage.btnId);
-    else go('settings', 'n-settings');
+    else if (document.body.classList.contains('ist-admin')) go('settings', 'n-settings');
+    else go('strains', 'n-strains');
   });
   $('sync-dot').addEventListener('click', loadData);
   $('lang-sel').addEventListener('change', function () {

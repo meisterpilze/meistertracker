@@ -2365,7 +2365,28 @@
             <line x1="12" y1="19" x2="20" y2="19" /></svg
           ><span data-i18n="settings.tabMcp">MCP</span>
         </button>
-        <div class="sb-group-label" data-i18n="nav.adminOps">Betrieb</div>
+        <!-- Pilzsorten steht am Schreibtisch hier, unter Einrichten, für jeden: in
+             der Liste oben hielt es eine eigene Überschrift, und die Liste ging auf
+             einem Laptop über den Rand. Wer nicht Admin ist, sieht in dieser Liste
+             nur diesen Eintrag (styles.css, body:not(.ist-admin)). Auf dem Telefon
+             bleibt es eine Kachel im Blatt "Mehr" (#n-strains). -->
+        <div class="sb-group-label fuer-alle" data-i18n="nav.adminOps">Betrieb</div>
+        <button class="sb-btn" id="sn-strains" type="button" data-page="strains">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          >
+            <circle cx="12" cy="12" r="3" />
+            <path d="M12 2C6.48 2 2 6.48 2 12s4.48 10 10 10 10-4.48 10-10S17.52 2 12 2z" />
+            <path d="M12 8v1m0 6v1m-4-4h1m6 0h1" /></svg
+          ><span data-i18n="nav.strains">Pilzsorten</span>
+        </button>
         <button class="sb-btn" id="sn-settings-users" type="button" data-sub="users">
           <svg
             width="18"

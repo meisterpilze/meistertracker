@@ -661,6 +661,25 @@ summary,
   body.admin-mode .sb-admin-nav {
     display: block;
   }
+  /* Einrichten: on a desk Pilzsorten is the first entry of this list, for
+     everyone (sn-strains), and not in the main list, where it needed a heading
+     of its own and the list went past the edge of a 768 px laptop. The phone
+     keeps it as a tile behind "Mehr". */
+  .sb-nav > #n-strains,
+  .sb-nav > .sb-group-label[data-group='einrichten'] {
+    display: none;
+  }
+}
+/* Not an admin: Einrichten holds Pilzsorten and nothing else. On a phone,
+   where Pilzsorten is a tile, the row is not there at all, as Admin was not. */
+body:not(.ist-admin) .sb-admin-nav .sb-btn[data-sub],
+body:not(.ist-admin) .sb-admin-nav .sb-group-label:not(.fuer-alle) {
+  display: none;
+}
+@media (max-width: 768px) {
+  body:not(.ist-admin) #n-settings {
+    display: none;
+  }
 }
 /* The footer button is the door, and one door needs one place: the same spot
    leads in and back out again. Solid green while inside says which side of it
