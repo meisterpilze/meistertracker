@@ -3611,6 +3611,19 @@ const MIGRATIONS = [
       db.exec('PRAGMA secure_delete = OFF');
       if (weg) _walLeeren = true;
     }
+  },
+  {
+    // 131 ist im Zweig für die lateinischen Namen der Pilzsorten vergeben.
+    version: 132,
+    description: 'Chargen: wer sie angelegt (beimpft) hat',
+    fn(db) {
+      // Die Benutzer-ID aus der Sitzung beim Anlegen. Ältere Chargen wissen es
+      // nicht und bleiben NULL; ihr Etikett lässt die Ecke leer.
+      const spalten = db.prepare('PRAGMA table_info(batches)').all();
+      if (!spalten.some((s) => s.name === 'created_by')) {
+        db.exec('ALTER TABLE batches ADD COLUMN created_by INTEGER');
+      }
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -4498,6 +4511,13 @@ function readAll(db, opts = {}) {
   // Mushroom strains
   const mushroomStrains = listMushroomStrains(db);
   const msById = new Map(mushroomStrains.map((ms) => [ms.id, ms]));
+  // Wer eine Charge angelegt hat, als Benutzername (batches.created_by, v132).
+  const userNames = new Map(
+    db
+      .prepare('SELECT id, username FROM users')
+      .all()
+      .map((u) => [u.id, u.username])
+  );
 
   // Batches + bags. Bulk-load bags in ONE query and group by batch_id instead
   // of running bagStmt.all() once per batch (the audit-flagged N+1 — at 200
@@ -4536,6 +4556,7 @@ function readAll(db, opts = {}) {
       strainName: ms ? ms.name : null,
       strainKuerzel: ms ? ms.kuerzel : null,
       strainDescriptor: ms ? ms.description || null : null,
+      createdBy: r.created_by ? userNames.get(r.created_by) || null : null,
       qty: r.qty,
       days: r.days,
       // v67: which mix this Charge was portioned out of, so the substrate tab
@@ -6971,6 +6992,9 @@ function insertBatchNoTxn(db, b, deltas, userId) {
     sub.soyhull || 0
   );
   if (ph != null) db.prepare('UPDATE batches SET ph=? WHERE batch_id=?').run(ph, b.batchId);
+  // v132: wer die Charge angelegt, also beimpft hat — das QR-Etikett druckt die
+  // ersten zwei Buchstaben unten links.
+  if (userId) db.prepare('UPDATE batches SET created_by=? WHERE batch_id=?').run(userId, b.batchId);
   // v67: a Charge portioned out of a mix records which mix and how much,
   // and takes those kilograms out of it here — inside this transaction, so
   // bags and remaining substrate can never disagree.

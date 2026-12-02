@@ -930,12 +930,13 @@ describe('MCP label printing', () => {
       const items = bagLabelItems('FB-2025-001-01', batch, 'sorte', 42, true);
       const qr = items[0];
       const below = items.filter((i) => i.type === 'text' && i.y >= qr.y + qr.size);
-      assert.ok(below.length >= 2);
+      // The bag ID is no longer printed with QR (the scan brings it): species and strain remain.
+      assert.ok(below.length >= 1);
       for (const it of below) {
         assert.equal(it.x, 20, 'text starts at the side margin');
         assert.equal(it.blockW, 416, 'text width must be 456 minus both margins');
       }
-      // Below the code there is room for ID, species and date only; the space
+      // Below the code there is room for species and substrate only; the space
       // to its right was empty.
       const beside = items.filter((i) => i.type === 'text' && i.y < qr.y + qr.size);
       assert.deepEqual(
@@ -1185,7 +1186,7 @@ describe('MCP label printing', () => {
       // Barcode: ^BY{mw},2.0,90^BCN,90,N,N,N^FD100^FS
       const expectedBc = bcParams('100');
       assert.ok(
-        mcpZpl.includes('^FO' + expectedBc.x + ',31^BY' + expectedBc.mw + ',2.0,90^BCN,90,N,N,N^FD100^FS'),
+        mcpZpl.includes('^FO' + expectedBc.x + ',33^BY' + expectedBc.mw + ',2.0,90^BCN,90,N,N,N^FD100^FS'),
         'barcode command must match frontend format'
       );
 

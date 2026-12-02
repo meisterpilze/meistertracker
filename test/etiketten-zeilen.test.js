@@ -35,7 +35,9 @@ const FUNKTIONEN = [
   'labelLayout',
   '_labelBarcode',
   '_labelQr',
-  'labelNotiz'
+  'labelNotiz',
+  'labelBeimpft',
+  'bagLabelSubstrat'
 ];
 const runter = (src) => src.match(/^const LABEL_RUNTER = \d+;$/m)[0];
 // Die Rolle: 57 × 32 mm, und die Ränder, in denen nichts steht.
@@ -67,7 +69,9 @@ function appEtiketten(sprache) {
       runter(APP),
       hebeKonstante('_BADGE', APP),
       ...KONSTANTEN.map((k) => hebeKonstante(k, APP)),
-      ...['bcParams', 'fmtDt', 'labelKg', '_bagTotalBadge', ...FUNKTIONEN].map((f) => hebeFunktion(f, APP)),
+      ...['bcParams', 'fmtDt', 'labelKg', '_bagTotalBadge', '_bagInitialen', ...FUNKTIONEN].map((f) =>
+        hebeFunktion(f, APP)
+      ),
       ...['bagLabelItems', 'labLabelItems', 'zplText', 'itemsToZPL'].map((f) => hebeFunktion(f, APP)),
       'return { bagLabelItems, labLabelItems, itemsToZPL, labelTextW, labelKg };'
     ].join('\n')
@@ -102,11 +106,36 @@ const REISHI = {
 };
 const texte = (items) => items.filter((i) => i.type === 'text');
 
+// Das Beimpfungsdatum steht groß auf jedem Beutel: in jedem Modus, mit QR
+// und mit Strichcode, aus beiden Druckwegen. Vorher stand es nur bei
+// "Vollständig", klein neben der Fälligkeit.
+describe('Das Beimpfungsdatum', () => {
+  for (const [name, d] of Object.entries(DRUCKER)) {
+    for (const qr of [false, true]) {
+      for (const detail of ['minimal', 'sorte', 'full']) {
+        it(name + ', ' + detail + (qr ? ', QR' : ', Strichcode') + ': groß und fett', () => {
+          const datum = texte(d.beutel(BEUTEL, REISHI, detail, qr, 2.5)).find((i) => i.text === '28.09.26');
+          assert.ok(datum, 'kein Beimpfungsdatum');
+          assert.ok(datum.fontH >= 32, 'zu klein: ' + datum.fontH);
+          assert.equal(datum.bold, true);
+        });
+      }
+    }
+  }
+  it('fehlt ohne Datum, statt "NaN" zu drucken', () => {
+    const ohne = Object.assign({}, REISHI, { created: '' });
+    for (const d of Object.values(DRUCKER)) {
+      assert.ok(!texte(d.beutel(BEUTEL, ohne, 'minimal', false, 2.5)).some((i) => /NaN/.test(i.text)));
+    }
+  });
+});
+
 describe('Das Reishi-Etikett', () => {
   it('bricht "multipileum KQ07" in die zweite Zeile um, statt es darüber zu drucken', () => {
     const zeilen = texte(APP_E.bagLabelItems(BEUTEL, REISHI, 'sorte', null, false, 2.5)).map((i) => i.text);
-    // "/4" ist der Zähler unten rechts, er steht zuerst in der Liste.
-    assert.deepEqual(zeilen, ['/4', BEUTEL, 'Reishi - 2,5kg - Ganoderma', 'multipileum KQ07']);
+    // "4 / 4" ist der Zähler unten rechts, er steht zuerst in der Liste.
+    // Darunter das Beimpfungsdatum, groß, dann die Nummer.
+    assert.deepEqual(zeilen, ['4 / 4', '28.09.26', BEUTEL, 'Reishi - 2,5kg - Ganoderma', 'multipileum KQ07']);
   });
 
   it('schickt dem Drucker keine Zeile, die er umbrechen müsste', () => {
@@ -275,14 +304,15 @@ const KULTUREN = {
 function pruefe(items, name, nummern) {
   const code = items.find((i) => i.type === 'barcode' || i.type === 'qr');
   assert.ok(code, name + ': kein Code');
-  const zaehler = items.find((i) => i.type === 'text' && /^\/\d+$/.test(i.text));
+  // Die Ecken unten: rechts der Zähler ("3 / 10"), links, wer beimpft hat.
+  const zaehler = items.find((i) => i.type === 'text' && i.ecke && i.text.includes('/'));
   // Neben einem QR-Code steht der Kommentar; alles andere steht unter dem Code.
-  const istNeben = (i) => code.type === 'qr' && i !== zaehler && i.x >= code.x + code.size;
+  const istNeben = (i) => code.type === 'qr' && !i.ecke && i.x >= code.x + code.size;
   const neben = texte(items)
     .filter(istNeben)
     .sort((a, b) => a.y - b.y);
   const zeilen = texte(items)
-    .filter((i) => i !== zaehler && !istNeben(i))
+    .filter((i) => !i.ecke && !istNeben(i))
     .sort((a, b) => a.y - b.y);
   // Neben dem Code: nicht höher und nicht tiefer als er, und keine Zeile auf
   // der anderen.
@@ -330,7 +360,8 @@ describe('Keine Zeile läuft über, keine überdeckt eine andere', () => {
         const art = datei + ' ' + detail + (qr ? ' QR' : '');
         it(art + ': Beutel', () => {
           for (const [fall, { id, charge }] of Object.entries(CHARGEN)) {
-            pruefe(d.beutel(id, charge, detail, qr, 2.5), art + ' ' + fall, [id]);
+            // Mit QR steht die Kennung nicht auf dem Etikett, sie kommt mit dem Scan.
+            pruefe(d.beutel(id, charge, detail, qr, 2.5), art + ' ' + fall, qr ? [] : [id]);
           }
         });
         it(art + ': Kulturen', () => {
@@ -398,7 +429,7 @@ describe('Der Kommentar steht unten auf dem Etikett', () => {
   const mit = (charge, notes) => Object.assign({}, charge, { notes });
   const unterDemCode = (items) =>
     texte(items)
-      .filter((i) => !/^\/\d+$/.test(i.text))
+      .filter((i) => !i.ecke)
       .sort((a, b) => a.y - b.y);
 
   for (const [datei, d] of Object.entries(DRUCKER)) {
@@ -477,16 +508,15 @@ describe('Der Kommentar steht unten auf dem Etikett', () => {
       const ohne = d.beutel('BO-280926-01-01', mit(CHARGEN.kurz.charge, ''), 'full', true, 2.5);
       const items = d.beutel('BO-280926-01-01', mit(CHARGEN.kurz.charge, LANG), 'full', true, 2.5);
       const qr = items.find((i) => i.type === 'qr');
-      const neben = texte(items).filter((z) => !/^\/\d+$/.test(z.text) && z.x >= qr.x + qr.size);
-      assert.ok(neben.length >= 2 && neben.length <= 5, neben.length + ' Zeilen');
+      // Neben dem Code stehen Datum und Gewicht, darunter der Kommentar (20 hoch).
+      const neben = texte(items).filter((z) => !z.ecke && z.x >= qr.x + qr.size && z.fontH === 20);
+      assert.ok(neben.length >= 1 && neben.length <= 5, neben.length + ' Zeilen');
       assert.ok(neben[0].text.startsWith('Testnotiz'));
-      assert.ok(neben.every((z) => z.fontH === 20 && z.x + z.blockW <= W - RAND.seite));
+      assert.ok(neben.every((z) => z.x + z.blockW <= W - RAND.seite));
       // Unter dem Code steht dasselbe wie ohne Kommentar, an derselben Stelle.
-      assert.deepEqual(
-        items.filter((i) => !neben.includes(i)),
-        ohne
-      );
-      pruefe(items, datei + ' QR Kommentar', ['BO-280926-01-01']);
+      const unten = (liste) => liste.filter((i) => i.y >= qr.y + qr.size);
+      assert.deepEqual(unten(items), unten(ohne));
+      pruefe(items, datei + ' QR Kommentar', []);
     });
 
     it(datei + ': auf dem Etikett einer Kultur ebenso', () => {
