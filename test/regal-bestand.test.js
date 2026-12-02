@@ -289,6 +289,84 @@ describe('Regal und Bestellungen', () => {
     assert.equal(db.getShelfItem(d, a.id).stock, -3);
   });
 
+  // Storniert, aber noch nicht abgeglichen: der Import setzt die Bestellung
+  // sofort auf storniert, ihre Beutel legt erst syncShelfOrders zurück. Bis dahin
+  // fehlen sie in held und sind noch von frei abgezogen. Wer in der Zeit bucht,
+  // zählt oder packt, darf sie nicht für weg halten, sonst legt der Abgleich sie
+  // ein zweites Mal ins Fach.
+  it('legt eine Stornierung nur einmal zurück, auch wenn vor dem Abgleich jemand am Fach war', () => {
+    const rein = db.createShelfItem(d, 'Testbeutel Storno Rein');
+    db.setShelfSku(d, rein.id, 'TEST-STORNO-REIN', 1);
+    const reinItems = [{ channelSku: 'TEST-STORNO-REIN', qty: 3 }];
+    bestellung(reinItems);
+    db.syncShelfOrders(d);
+    assert.deepEqual(stand(rein.id), [-3, 3], 'leeres Fach, 3 verkauft');
+    storno(String(nr), reinItems);
+    db.moveShelfStock(d, rein.id, { delta: 1 }, null);
+    assert.deepEqual(stand(rein.id), [1, 0], 'ein Beutel eingebucht, sonst liegt nichts da');
+    assert.equal(db.syncShelfOrders(d), 0, 'der nächste Abgleich legt nichts mehr hin');
+
+    const zaehlen = db.createShelfItem(d, 'Testbeutel Storno Zaehlen');
+    db.setShelfSku(d, zaehlen.id, 'TEST-STORNO-ZAEHLEN', 1);
+    const zaehlenItems = [{ channelSku: 'TEST-STORNO-ZAEHLEN', qty: 3 }];
+    bestellung(zaehlenItems);
+    db.syncShelfOrders(d);
+    storno(String(nr), zaehlenItems);
+    db.moveShelfStock(d, zaehlen.id, { count: 0 }, null);
+    db.syncShelfOrders(d);
+    assert.deepEqual(stand(zaehlen.id), [0, 0], 'leer gezählt, und leer bleibt es');
+
+    const packen = db.createShelfItem(d, 'Testbeutel Storno Packen');
+    db.setShelfSku(d, packen.id, 'TEST-STORNO-PACKEN', 1);
+    const packenItems = [{ channelSku: 'TEST-STORNO-PACKEN', qty: 3 }];
+    bestellung(packenItems);
+    const storniert = String(nr);
+    const gepackt = bestellung([{ channelSku: 'TEST-STORNO-PACKEN', qty: 2 }]);
+    db.syncShelfOrders(d);
+    assert.deepEqual(stand(packen.id), [-5, 5]);
+    storno(storniert, packenItems);
+    db.setOrderMark(d, gepackt, 'packed', true, 'erika');
+    db.syncShelfOrders(d);
+    assert.deepEqual(stand(packen.id), [0, 0], 'die 2 Gepackten waren nie eingebucht, die 3 Stornierten zählen nicht');
+  });
+
+  // Gepackt zurückgenommen heißt fast immer: vertippt, die Beutel waren nie weg.
+  // Dann hatte auch der Boden, den das Packen gesetzt hat, keinen Grund, und er
+  // geht mit zurück; sonst stünden Beutel im Regal, die es nicht gibt.
+  it('nimmt mit Gepackt auch den Boden zurück, den das Packen gesetzt hat', () => {
+    const a = db.createShelfItem(d, 'Testbeutel Vertippt');
+    db.setShelfSku(d, a.id, 'TEST-VERTIPPT', 1);
+    const vertippt = bestellung([{ channelSku: 'TEST-VERTIPPT', qty: 8 }]);
+    bestellung([{ channelSku: 'TEST-VERTIPPT', qty: 3 }]);
+    db.syncShelfOrders(d);
+    db.setOrderMark(d, vertippt, 'packed', true, 'erika');
+    assert.deepEqual(stand(a.id), [-3, 3]);
+    db.setOrderMark(d, vertippt, 'packed', false, 'erika');
+    assert.deepEqual(stand(a.id), [-11, 11], 'wie vor dem Tippen');
+    const boden = db.listShelfLog(d, a.id, 1)[0];
+    assert.deepEqual([boden.kind, boden.delta, boden.undone], ['floor', 8, true]);
+    // Rückgängig nach einem Etikett-Scan nimmt denselben Weg, in dessen Transaktion.
+    db.setOrderMark(d, vertippt, 'packed', true, 'erika');
+    db.undoShippingLabelScan(d, { packed: [vertippt] }, 'erika');
+    assert.deepEqual(stand(a.id), [-11, 11]);
+    // Fehlte schon vorher etwas, kam das nicht von dieser Bestellung: das bleibt
+    // gehoben, zurück geht nur ihr Teil.
+    d.prepare('UPDATE shelf_items SET stock=-13 WHERE id=?').run(a.id);
+    db.setOrderMark(d, vertippt, 'packed', true, 'erika');
+    assert.deepEqual(stand(a.id), [-3, 3]);
+    db.setOrderMark(d, vertippt, 'packed', false, 'erika');
+    assert.deepEqual(stand(a.id), [-11, 11]);
+    // Eben erst mit dem Etikett gekommen, noch nicht abgeglichen: Gepackt bucht
+    // sie zuerst, sonst höbe der nächste Abgleich das Fach ohne sie, und
+    // Zurücknehmen fände nichts.
+    const neu = bestellung([{ channelSku: 'TEST-VERTIPPT', qty: 2 }]);
+    db.setOrderMark(d, neu, 'packed', true, 'erika');
+    assert.deepEqual(stand(a.id), [-11, 11], 'die 2 waren nie eingebucht');
+    assert.equal(db.syncShelfOrders(d), 0);
+    db.setOrderMark(d, neu, 'packed', false, 'erika');
+    assert.deepEqual(stand(a.id), [-13, 13]);
+  });
+
   // Gepackt, und danach storniert oder erstattet der Shop: die Beutel sind mit
   // dem Paket raus. Kommt es zurück, bucht man sie mit Rein ein.
   it('legt eine Bestellung, die nach dem Packen storniert wird, nicht zurück ins Fach', () => {

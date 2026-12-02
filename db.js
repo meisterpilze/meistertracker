@@ -3996,9 +3996,14 @@ function _shelfEtikett(v) {
 // Koernerbrut beimpft wurde mit Beuteln, die nie eingebucht waren (gemacht,
 // aber kein Add, kein Zaehlen). Die waren also da; das holt sie nach, so dass
 // das Fach bei 0 steht und frei nur noch sagt, was offenen Bestellungen fehlt.
-// Ohne eigene Transaktion: laeuft auch innerhalb einer fremden. itemId engt
-// auf einen Artikel ein. Gibt die Zahl der Korrekturen zurueck.
-function floorShelfStock(db, itemId) {
+// Nur direkt nach syncShelfOrders: der Import setzt eine Bestellung sofort auf
+// storniert, damit faellt sie aus held, ihre Beutel legt aber erst der Abgleich
+// zurueck. Dazwischen hielte der Boden sie fuer weg, und der Abgleich legte sie
+// ein zweites Mal ins Fach. Ohne eigene Transaktion: laeuft auch innerhalb
+// einer fremden. itemId engt auf einen Artikel ein. ref: die Bestellung
+// (orders.id), deren Gepackt das Fach hebt; _unfloorShelfStock nimmt genau
+// diese Zeilen zurueck. Gibt die Zahl der Korrekturen zurueck.
+function floorShelfStock(db, itemId, ref) {
   const one = itemId == null ? null : Number(itemId);
   const rows = db.prepare('SELECT id, stock FROM shelf_items WHERE stock < 0 AND (? IS NULL OR id = ?)').all(one, one);
   if (!rows.length) return 0;
@@ -4010,17 +4015,42 @@ function floorShelfStock(db, itemId) {
     if (r.stock + held >= 0) continue;
     const running = -held;
     db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, r.id);
-    db.prepare("INSERT INTO shelf_log(time, item_id, kind, delta, running, held) VALUES(?,?,'floor',?,?,?)").run(
+    db.prepare("INSERT INTO shelf_log(time, item_id, kind, delta, running, held, ref) VALUES(?,?,'floor',?,?,?,?)").run(
       now,
       r.id,
       running - r.stock,
       running,
-      held
+      held,
+      ref == null ? null : String(ref)
     );
     moves++;
   }
   if (moves) incrementDataVersion(db);
   return moves;
+}
+
+// Gepackt zurueckgenommen, meist weil vertippt: dann waren die Beutel nie weg,
+// und der Boden, den dieses Packen gezogen hat, hatte keinen Grund. Er wird
+// zurueckgebucht wie ein Rueckgaengig (undoShelfMove), sonst stuenden Beutel
+// im Regal, die es nicht gibt. ref wie bei floorShelfStock. Ohne eigene
+// Transaktion. Gibt die Zahl der zurueckgenommenen Zeilen zurueck.
+function _unfloorShelfStock(db, ref) {
+  const rows = db
+    .prepare("SELECT id, item_id, delta FROM shelf_log WHERE kind='floor' AND undone=0 AND ref=? ORDER BY id")
+    .all(String(ref));
+  if (!rows.length) return 0;
+  const now = new Date().toISOString();
+  for (const r of rows) {
+    const cur = db.prepare('SELECT stock FROM shelf_items WHERE id=?').get(r.item_id);
+    const running = cur.stock - r.delta;
+    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, r.item_id);
+    db.prepare('UPDATE shelf_log SET undone=1 WHERE id=?').run(r.id);
+    db.prepare(
+      "INSERT INTO shelf_log(time, item_id, kind, delta, running, ref, undone) VALUES(?,?,'undo',?,?,?,1)"
+    ).run(now, r.item_id, -r.delta, running, String(ref));
+  }
+  incrementDataVersion(db);
+  return rows.length;
 }
 
 function listShelfItems(db) {
@@ -4127,7 +4157,10 @@ function updateShelfItem(db, id, patch) {
 // Raus darf nicht mehr nehmen, als frei ist: dann stimmt die Zahl schon nicht,
 // und das soll gezaehlt werden statt stumm auf 0 zu fallen.
 function moveShelfStock(db, id, change, userId) {
-  // Erst auf "im Regal 0" heben, sonst verschwindet ein Add im alten Loch.
+  // Erst abgleichen: eine Stornierung, die der Abgleich noch nicht zurueckgelegt
+  // hat, zaehlte sonst beim Zaehlen und beim Boden als weg und kaeme danach
+  // doppelt. Dann auf "im Regal 0" heben, sonst verschwindet ein Add im alten Loch.
+  syncShelfOrders(db);
   floorShelfStock(db, id);
   const cur = db.prepare('SELECT * FROM shelf_items WHERE id=?').get(Number(id));
   if (!cur) throw new Error('Den Artikel gibt es nicht mehr. Lade die Seite neu.');
@@ -4311,10 +4344,15 @@ function syncShelfOrders(db) {
     logIns.run(now, itemId, delta, running, ref || null);
     moves++;
   };
-  _blockTx(db, () => {
+  // Ein Savepoint, keine eigene Transaktion: Gepackt gleicht vorher ab, auch
+  // mitten im Etikett-Scan (setOrderMark).
+  withSavepoint(db, 'mt_shelf_orders', () => {
     for (const p of plan.values()) {
-      const ref = p.ref || (refOf.get(p.orderId) || {}).ref;
       const want = p.want || { itemId: p.booked.item_id, qty: 0 };
+      // Schon so gebucht: nichts zu schreiben. Der Abgleich laeuft auch vor jedem
+      // Gepackt und jeder Regalbuchung, und gebucht ist meist alles.
+      if (p.booked && p.booked.item_id === want.itemId && p.booked.qty === want.qty) continue;
+      const ref = p.ref || (refOf.get(p.orderId) || {}).ref;
       if (p.booked && p.booked.item_id !== want.itemId) {
         // Die SKU haengt jetzt an einem anderen Fach: dem alten zurueck, dem neuen ab.
         book(p.booked.item_id, p.booked.qty, ref);
@@ -15886,24 +15924,40 @@ function orderMarksSince(db) {
  */
 function setOrderMark(db, orderId, kind, on, user) {
   if (kind !== 'packed' && kind !== 'made') throw new Error('setOrderMark: invalid kind');
-  const o = db.prepare('SELECT channel, channel_order_id AS coid FROM orders WHERE id = ?').get(orderId);
+  const o = db.prepare('SELECT id, channel, channel_order_id AS coid FROM orders WHERE id = ?').get(orderId);
   if (!o) return false;
-  if (on) {
-    db.prepare(
-      `INSERT INTO order_marks(channel, channel_order_id, kind, marked_by, marked_at) VALUES(?,?,?,?,?)
-       ON CONFLICT(channel, channel_order_id, kind) DO UPDATE SET marked_by = excluded.marked_by, marked_at = excluded.marked_at`
-    ).run(o.channel, o.coid, kind, user || null, new Date().toISOString());
-  } else {
-    db.prepare('DELETE FROM order_marks WHERE channel = ? AND channel_order_id = ? AND kind = ?').run(
-      o.channel,
-      o.coid,
-      kind
-    );
-  }
-  // Gepackt: die Beutel sind aus dem Fach. Waren sie nie eingebucht, faellt das
-  // Fach sonst unter 0.
-  if (kind === 'packed' && on) floorShelfStock(db);
-  incrementDataVersion(db);
+  withSavepoint(db, 'mt_mark', () => {
+    // Gepackt: die Beutel sind aus dem Fach. Waren sie nie eingebucht, faellt das
+    // Fach sonst unter 0, und der Boden hebt es. Vorher abgleichen, so ist die
+    // Bestellung gebucht, auch wenn sie eben erst mit dem Etikett kam. Gehoben
+    // werden nur ihre Faecher, und was dort schon vorher fehlte, vor dem Haken
+    // und ohne ref: die Zeilen mit ihr als ref tragen so genau, was ihr Packen
+    // gehoben hat, und nur das nimmt Zuruecknehmen wieder ab.
+    let shelf = [];
+    if (kind === 'packed' && on) {
+      syncShelfOrders(db);
+      shelf = db
+        .prepare('SELECT DISTINCT item_id AS id FROM shelf_order_booked WHERE order_id = ? AND qty > 0')
+        .all(o.id)
+        .map((r) => r.id);
+      for (const id of shelf) floorShelfStock(db, id);
+    }
+    if (on) {
+      db.prepare(
+        `INSERT INTO order_marks(channel, channel_order_id, kind, marked_by, marked_at) VALUES(?,?,?,?,?)
+         ON CONFLICT(channel, channel_order_id, kind) DO UPDATE SET marked_by = excluded.marked_by, marked_at = excluded.marked_at`
+      ).run(o.channel, o.coid, kind, user || null, new Date().toISOString());
+    } else {
+      db.prepare('DELETE FROM order_marks WHERE channel = ? AND channel_order_id = ? AND kind = ?').run(
+        o.channel,
+        o.coid,
+        kind
+      );
+    }
+    for (const id of shelf) floorShelfStock(db, id, o.id);
+    if (kind === 'packed' && !on) _unfloorShelfStock(db, o.id);
+    incrementDataVersion(db);
+  });
   return true;
 }
 
