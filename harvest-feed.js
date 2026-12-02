@@ -1212,8 +1212,9 @@ function start({ database, env, log, skip, dbApi, deps }) {
 
   timer = setInterval(tick, cfg.intervalMs);
   if (timer.unref) timer.unref();
-  // The URL is logged, the secret never is.
-  log('info', 'Harvest feed started', { url: cfg.url, everyMin: cfg.intervalMs / 60000 });
+  // Where it sends to is logged, as scheme, host and port: a path or a query
+  // can carry a token of the receiver's, and the secret never is.
+  log('info', 'Harvest feed started', { url: new URL(cfg.url).origin, everyMin: cfg.intervalMs / 60000 });
   tick();
   return true;
 }

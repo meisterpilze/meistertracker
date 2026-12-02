@@ -580,6 +580,27 @@ describe('harvest feed lifecycle', () => {
     assert.equal(lines[0][0], 'error');
   });
 
+  it('logs where it sends to, but not the path or query, which can hold a token', async () => {
+    const lines = [];
+    const ok = feed.start({
+      database: null,
+      env: {
+        HARVEST_WEBHOOK_URL: 'https://shop.example.com/hooks/harvest/abc123?token=geheim',
+        HARVEST_WEBHOOK_SECRET: 'k'
+      },
+      log: (level, msg, meta) => lines.push({ level, msg, meta })
+    });
+    feed.stop();
+    assert.equal(ok, true);
+    const started = lines.find((l) => l.msg === 'Harvest feed started');
+    assert.ok(started, 'the start is not logged');
+    assert.equal(started.meta.url, 'https://shop.example.com');
+    // The first push runs at once and fails without a database; whatever it
+    // logs must not carry the path either.
+    await new Promise((r) => setImmediate(r));
+    assert.doesNotMatch(JSON.stringify(lines), /abc123|geheim/);
+  });
+
   it('stays off in worktree mode, so two servers cannot contradict each other', () => {
     const ok = feed.start({
       database: null,
