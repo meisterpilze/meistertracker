@@ -761,6 +761,7 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihren Einstellungen (Option C,
       name: 'Testart Alpha',
       kuerzel: 'TA',
       description: 'Testgenetik',
+      latin: 'Testus alphus',
       recBatchType: 'block',
       recIncDays: 21,
       recFruitDays: 0
@@ -793,14 +794,17 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihren Einstellungen (Option C,
     const a = einst('id:1').html('ch');
     assert.match(
       a,
-      /<dt>strains\.kuerzel<\/dt><dd><span class="sl-id">TA<\/span><\/dd><dt>strains\.descriptor<\/dt><dd>Testgenetik<\/dd><dt>stamm\.manage<\/dt><dd>Teststamm A, Teststamm B<\/dd><dt>sl\.ch\.recipe<\/dt><dd><rezept:block><\/dd>/
+      /<dt>strains\.kuerzel<\/dt><dd><span class="sl-id">TA<\/span><\/dd><dt>strains\.latin<\/dt><dd><i>Testus alphus<\/i><\/dd><dt>strains\.descriptor<\/dt><dd>Testgenetik<\/dd><dt>stamm\.manage<\/dt><dd>Teststamm A, Teststamm B<\/dd><dt>sl\.ch\.recipe<\/dt><dd><rezept:block><\/dd>/
     );
     assert.match(
       a,
       /<dt>batch\.incDays<\/dt><dd>sl\.ch\.daysN\{"n":21\}<\/dd><dt>strains\.recFruitDays<\/dt><dd>—<\/dd>/
     );
     const b = einst('id:2').html('ch');
-    assert.match(b, /<dt>strains\.descriptor<\/dt><dd>—<\/dd><dt>stamm\.manage<\/dt><dd>—<\/dd>/);
+    assert.match(
+      b,
+      /<dt>strains\.latin<\/dt><dd>—<\/dd><dt>strains\.descriptor<\/dt><dd>—<\/dd><dt>stamm\.manage<\/dt><dd>—<\/dd>/
+    );
     assert.doesNotMatch(b, /batch\.incDays/, 'ohne Rezept keine Tage');
   });
 

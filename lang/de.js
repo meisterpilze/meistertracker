@@ -679,6 +679,8 @@ window.LANG['de'] = {
   'strains.kuerzelPlaceholder': 'z. B. SHI',
   'strains.descriptor': 'Genetik',
   'strains.descriptorPlaceholder': 'z. B. Nordlicht, Beispiel-Genetik, …',
+  'strains.latin': 'Lateinischer Name',
+  'strains.latinPlaceholder': 'z. B. Genus species',
   'strains.save': 'Pilzsorte anlegen',
   'strains.cancel': 'Abbrechen',
   'strains.hint': 'Ohne angelegte Pilzsorte können keine Chargen erstellt werden.',

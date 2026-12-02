@@ -6094,6 +6094,12 @@ button.lb-st {
   font-weight: 600;
   overflow-wrap: anywhere;
 }
+.ms-zeile-latein {
+  display: block;
+  color: var(--c-text-sec);
+  font-size: var(--fs-sm);
+  font-weight: 400;
+}
 .ms-zeile-unter {
   grid-column: 1 / -1;
   grid-row: 2;

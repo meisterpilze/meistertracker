@@ -37,7 +37,14 @@ function liste({ sorten, batches = [], cultures = [] }) {
 
 describe('Pilzsorten als Liste', () => {
   const SORTEN = [
-    { id: 1, name: 'Testart Alpha', kuerzel: 'TA', description: 'Testgenetik', recBatchType: 'block' },
+    {
+      id: 1,
+      name: 'Testart Alpha',
+      kuerzel: 'TA',
+      latin: 'Testus alphus',
+      description: 'Testgenetik',
+      recBatchType: 'block'
+    },
     { id: 2, name: 'Testart Beta', kuerzel: 'TB', imProgramm: false }
   ];
 
@@ -45,7 +52,7 @@ describe('Pilzsorten als Liste', () => {
     const h = liste({ sorten: SORTEN, batches: [{ strainId: 1 }, { strainId: 1 }], cultures: [{ strainId: 1 }] });
     assert.match(
       h,
-      /^<button type="button" class="ms-zeile" data-ms-oeffnen="1" data-find="strain:1"><span class="ms-zeile-name">Testart Alpha<\/span><span class="sl-id">TA<\/span><span class="ms-zeile-unter">Testgenetik · <rezept:block> · 2 strains\.batches · 1 strains\.cultures<\/span><svg\/><\/button>/
+      /^<button type="button" class="ms-zeile" data-ms-oeffnen="1" data-find="strain:1"><span class="ms-zeile-name">Testart Alpha<i class="ms-zeile-latein">Testus alphus<\/i><\/span><span class="sl-id">TA<\/span><span class="ms-zeile-unter">Testgenetik · <rezept:block> · 2 strains\.batches · 1 strains\.cultures<\/span><svg\/><\/button>/
     );
   });
 
@@ -132,6 +139,7 @@ describe('Das Formular einer Pilzsorte, im Fenster', () => {
     const fenster = HTML.slice(ms, HTML.indexOf('<!-- Ein Regal-Artikel', ms));
     for (const id of [
       'ms-name',
+      'ms-latin',
       'ms-kuerzel',
       'ms-desc',
       'ms-rec-type',

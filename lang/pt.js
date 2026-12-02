@@ -510,6 +510,8 @@ window.LANG['pt'] = {
   'strains.kuerzelPlaceholder': 'ex. SHI',
   'strains.descriptor': 'Genética',
   'strains.descriptorPlaceholder': 'ex. Nordlicht, Beispiel-Genetik, …',
+  'strains.latin': 'Nome latino',
+  'strains.latinPlaceholder': 'ex. Genus species',
   'strains.save': 'Guardar variedade',
   'strains.cancel': 'Cancelar',
   'strains.hint': 'Sem uma variedade, não é possível criar lotes.',

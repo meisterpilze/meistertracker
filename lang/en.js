@@ -675,6 +675,8 @@ window.LANG['en'] = {
   'strains.kuerzelPlaceholder': 'e.g. SHI',
   'strains.descriptor': 'Genetics',
   'strains.descriptorPlaceholder': 'e.g. Nordlicht, Beispiel-Genetik, …',
+  'strains.latin': 'Latin name',
+  'strains.latinPlaceholder': 'e.g. Genus species',
   'strains.save': 'Save species',
   'strains.cancel': 'Cancel',
   'strains.hint': 'Without a species, no batches can be created.',
