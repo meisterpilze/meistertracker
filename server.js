@@ -3100,7 +3100,10 @@ function startDuckdnsUpdater() {
   // points at the same file — but even with separate DBs the same DuckDNS
   // creds often get copied in. Skip the updater entirely so the worktree
   // never fights prod over the external A record.
-  return duckdns.start({ database, dbApi: db, log, skip: WORKTREE_MODE });
+  //
+  // getDb, not the handle: a restore closes it and opens a new one, and a loop
+  // holding the old one sent nothing until the next restart (duckdns.js).
+  return duckdns.start({ getDb: () => database, dbApi: db, log, skip: WORKTREE_MODE });
 }
 
 // Never let the DNS updater be the reason this process does not come up.
@@ -3131,8 +3134,10 @@ try {
 // Skipped in worktree mode for the same reason as DuckDNS: a second copy of the
 // server usually inherits the same .env, and two of them posting different
 // snapshots to one receiver is worse than one posting none.
+//
+// getDb for the same reason as the DuckDNS updater: a restore swaps the handle.
 function startHarvestFeed() {
-  return harvestFeed.start({ database, env: process.env, log, skip: WORKTREE_MODE, dbApi: db });
+  return harvestFeed.start({ getDb: () => database, env: process.env, log, skip: WORKTREE_MODE, dbApi: db });
 }
 startHarvestFeed();
 
@@ -15886,6 +15891,14 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
           autoSyncAllCaldav(readData());
         } catch (ce) {
           log('error', 'CalDAV post-restore sync failed', { error: ce.message });
+        }
+        // The feed reads its settings once, when it starts; the restored file
+        // has its own. Re-armed, it posts what Settings now shows, and the shop
+        // hears the restored figures at once.
+        try {
+          startHarvestFeed();
+        } catch (fe) {
+          log('error', 'Harvest feed not re-armed after restore', { error: fe.message });
         }
         log('info', 'Backup restored successfully', { actor: req.authUser.username });
         broadcastSSE(res);

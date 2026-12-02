@@ -1067,6 +1067,7 @@ describe('Das Zurueckspielen ueber die Route', () => {
       const requireAdmin = () => false;
       const closeAllMcpSessions = () => {};
       const autoSyncAllCaldav = () => {};
+      const startHarvestFeed = () => {};
       const readData = () => ({});
       const broadcastSSE = () => {};
       const clearCaldavAuthCache = () => {};
