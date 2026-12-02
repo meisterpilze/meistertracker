@@ -1990,6 +1990,9 @@ function go(page, btnId) {
   // same thirteen entries on top of the thirteen behind it.
   sbCloseMobile();
 }
+// Die Laboransichten, über denen "+ Laborarbeit anlegen" steht. 'work' ist das
+// Formular hinter dem Dialog.
+const LAB_WORK_VIEWS = ['stock', 'grain', 'cultures', 'work'];
 function openStab(page, sub) {
   zurueckMerk(page, sub);
   document.querySelectorAll(`#p-${page} .stab`).forEach((b) => b.classList.remove('active'));
@@ -2029,6 +2032,13 @@ function openStab(page, sub) {
   }
   if (page === 'lab' && sub === 'lineage') fillLineageSelect();
   if (page === 'lab' && sub === 'contam') renderContamReports();
+  // "+ Laborarbeit anlegen" steht über den Ansichten, in denen etwas angelegt
+  // wird. In Abstammung und Kontamination wird nichts angelegt; dort stand er
+  // trotzdem, als Hauptknopf über einem Stammbaum und einer Berichtsliste.
+  if (page === 'lab') {
+    const lw = document.getElementById('btn-lab-work');
+    if (lw) lw.hidden = !LAB_WORK_VIEWS.includes(sub);
+  }
   if (page === 'inv' && sub === 'stock') {
     renderInvStock();
     renderSuppliers();
