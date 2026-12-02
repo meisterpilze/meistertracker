@@ -86,6 +86,10 @@ function blatt({ admin = true, liste }) {
     const sp = { strainId: 1, name: 'Testart Alpha', items: [{ key: 'PD', have: 3 }] };
     const _lbSpecies = () => [sp];
     let _lbSheet = { strainId: 1, make: {}, sollOffen: null, wegOffen: 'PD', weg: new Set() };
+    let _lbNeben = null;
+    ${APP.match(/^const _lbVon = .*;$/m)[0]}
+    const lbNebenRender = () => log.push('neben');
+    ${APP.match(/^const _lbNeuZeichnen = .*;$/m)[0]}
     const renderLabLog = () => {};
     const renderLabStock = () => {};
     const renderCultures = () => log.push('kb');

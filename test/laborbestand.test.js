@@ -550,10 +550,12 @@ describe('Laborbestand: ansetzen und das Soll', () => {
   });
 
   it('der Bestand steht nur da; die Zahl mit − und + ist, was man ansetzt, und fängt bei 0 an', () => {
-    assert.match(_hf('lbSheetOpen', APP), /make: \{\}/);
+    assert.match(_hf('lbSheetOpen', APP), /_lbStandNeu\(strainId\)/);
+    assert.match(APP, /const _lbStandNeu = \(strainId\) => \(\{ strainId, make: \{\},/);
     const zeile = _hf('_lbSheetZeile', APP);
     assert.match(zeile, /data-lb-make="-1"/);
-    assert.match(zeile, /_lbSheet\.make\[i\.key\] \|\| 0/);
+    assert.match(zeile, /const st = _lbVon\(ort\);/);
+    assert.match(zeile, /st\.make\[i\.key\] \|\| 0/);
     assert.match(zeile, /data-lb-step="-1"/, 'das Soll hat sein eigenes − und +');
     assert.doesNotMatch(_hf('lbMakeStep', APP), /api(Patch|Put|Post)/, 'ansetzen-Zahl speichert nichts');
   });

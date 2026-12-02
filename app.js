@@ -1925,7 +1925,11 @@ function go(page, btnId) {
     loadLabStock();
     wkPackLaden();
   }
-  if (page === 'batch') renderBatches();
+  // Die Zahlen des Labors für den Teil Labor der offenen Sorte (Option C).
+  if (page === 'batch') {
+    renderBatches();
+    loadLabStock();
+  }
   if (page === 'lab') {
     loadLabStock();
     renderCultures();
@@ -2388,6 +2392,7 @@ function refresh() {
   if (id === 'dash' && dashLogOffen()) renderLog();
   if (id === 'batch') {
     renderBatches();
+    loadLabStock();
   }
   if (id === 'lab') {
     loadLabStock();
@@ -9391,6 +9396,10 @@ async function loadLabStock() {
   }
   renderLabStock();
   if (_lbSheet) lbSheetRender();
+  // Auf Chargen: der Umschalter zum Labor braucht die Zahlen, und beim ersten
+  // Mal kommen sie erst nach der Seite an.
+  if (document.getElementById('p-batch')?.classList.contains('active')) renderBatches();
+  if (_lbNeben) lbNebenRender();
   if (_lfSheet) lfRefresh();
   // Die Tagesliste nimmt ihre Laboraufgaben aus denselben Zahlen
   // (buildLabMinTasks); sie kamen gerade erst an.
@@ -9902,14 +9911,29 @@ function lbAnsetzen(strainId, menge) {
 //
 // Der kg-Vorrat hat keinen Zähler zum Ansetzen: in welche Beutel er geht,
 // weiß die Zahl nicht. Die Beutel, die ein Shop verkauft, haben ihren.
+//
+// Diese Zeilen stehen an zwei Orten, mit demselben Code (Option C, Phase 2):
+// im Blatt einer Sorte über der Seite (#m-lb, Stand `_lbSheet`, `ort` leer)
+// und im Teil Labor der offenen Sorte auf Chargen (Stand `_lbNeben`, `ort`
+// 'ch'). Jeder Ort hat seinen eigenen Stand und seine eigenen ids ('m-lb-…',
+// 'ch-lb-…'): die Seite Chargen bleibt im Hintergrund, wenn das Blatt über
+// Labor aufgeht, und ihre Zahlen sollen dort nicht mitgehen.
 const LB_SORTE_FELD = { MC: 'minMc', LC: 'minLc', PD: 'minPd', GSKG: 'minSpawnKg' };
 let _lbSheet = null;
+let _lbNeben = null;
+const _lbVon = (ort) => (ort === 'ch' ? _lbNeben : _lbSheet);
+const _lbId = (ort) => (ort === 'ch' ? 'ch-lb' : 'm-lb');
+const _lbStandNeu = (strainId) => ({ strainId, make: {}, sollOffen: null, wegOffen: null, weg: new Set() });
 const _lbTimer = {};
 const _lbAnsetzbar = (i) => i.key !== 'GSKG';
-const _lbMengeSumme = () =>
-  _lbSheet ? Object.values(_lbSheet.make).reduce((s, n) => s + n, 0) : 0;
+const _lbMengeSumme = (ort) => {
+  const st = _lbVon(ort);
+  return st ? Object.values(st.make).reduce((s, n) => s + n, 0) : 0;
+};
+// Das Blatt einer Sorte über der Seite. Es geht im Teil Labor auf: geöffnet
+// wird es aus dem Labor, dem Bedarf und den Meldungen über fehlende Ware.
 function lbSheetOpen(strainId) {
-  _lbSheet = { strainId, make: {}, sollOffen: null, wegOffen: null, weg: new Set() };
+  _lbSheet = Object.assign(_lbStandNeu(strainId), { teil: 'labor' });
   lbSheetRender();
   if (_lbSheet) document.getElementById('m-lb').classList.add('open');
 }
@@ -9920,8 +9944,9 @@ function lbSheetClose() {
 }
 // Die Kamera an der Zeile der Slants: die Kulturen-Prüfung für diese Art in
 // diesem Gefäß, wie die Kamera im Blatt eines Fachs (lfAct 'scan').
-function lbScannen(kind) {
-  const sp = _lbSheet && _lbSpecies().find((x) => x.strainId === _lbSheet.strainId);
+function lbScannen(kind, ort) {
+  const st = _lbVon(ort);
+  const sp = st && _lbSpecies().find((x) => x.strainId === st.strainId);
   if (!sp) return;
   lbSheetClose();
   openLabCheck({ strainId: sp.strainId, name: sp.name, kind });
@@ -9942,16 +9967,59 @@ function _lbSub(i) {
   }
   return teile.join(' · ');
 }
+// Über den Zeilen steht, was der Sorte fehlt, und der Umschalter zwischen
+// ihren Chargen und ihrem Labor, beides wie auf Chargen (sorteFaelligHtml,
+// sorteTeileHtml). Der Knopf unten setzt an; er gehört zum Labor.
 function lbSheetRender() {
   const sp = _lbSheet && _lbSpecies().find((x) => x.strainId === _lbSheet.strainId);
   if (!sp) {
     lbSheetClose();
     return;
   }
+  // Nachschub und Kürzel aus derselben Rechnung wie auf Chargen.
+  SL_CHARGEN.vorher();
+  const g = _lbChargenGruppe(sp.strainId);
+  const key = g ? g.key : 'id:' + sp.strainId;
+  const labor = _lbSheet.teil !== 'chargen';
   document.getElementById('m-lb-title').textContent = sp.name;
   document.getElementById('m-lb-prog').textContent = t(sp.imProgramm ? 'lb.programm' : 'lb.progAus');
-  document.getElementById('m-lb-items').innerHTML = sp.items.map((i) => _lbSheetZeile(i, sp)).join('');
+  document.getElementById('m-lb-kopf').innerHTML =
+    sorteFaelligHtml(key, _chNachschub.get(key)) +
+    sorteTeileHtml(_lbSheet.teil, key, g ? _anzahl(g) : 0, _lbFehlt(sp).length > 0);
+  document.getElementById('m-lb-help').hidden = !labor;
+  document.getElementById('m-lb-items').innerHTML = labor ? _lbZeilenHtml(sp) : _lbChargenHtml(g, key);
   lbSheetKnopf(sp);
+}
+const _lbZeilenHtml = (sp, ort) => sp.items.map((i) => _lbSheetZeile(i, sp, ort)).join('');
+// Der Teil Labor der offenen Sorte auf Chargen: dieselben Zeilen.
+// SL_CHARGEN.statt setzt ihn statt der Chargen ein.
+function lbNebenHtml(sp) {
+  return `<div class="sl-lb" id="ch-lb-items">${_lbZeilenHtml(sp, 'ch')}</div>`;
+}
+// Sein Knopf steht rechts im Umschalter, wo bei den Chargen "+ Charge" steht:
+// unter den Zeilen läge er auf einem Laptop unter dem Rand des Fensters.
+function lbNebenKnopfHtml(sp) {
+  const text = _lbKnopfText(sp, 'ch');
+  return (
+    `<button type="button" class="btn btn-p btn-sm" id="ch-lb-make" data-lb-act="make"${text ? '' : ' hidden'}>` +
+    `${esc(text)}</button>`
+  );
+}
+// Nur die Zeilen neu, nach einem Tipp oder neuen Zahlen: die Liste daneben und
+// wohin sie gerollt ist, bleiben stehen. Ist der Teil gerade nicht zu sehen,
+// zeichnet ihn die Liste, wenn er es wieder ist.
+function lbNebenRender() {
+  const el = document.getElementById('ch-lb-items');
+  const sp = _lbNeben && _lbSpecies().find((x) => x.strainId === _lbNeben.strainId);
+  if (!el || !sp) return;
+  el.innerHTML = _lbZeilenHtml(sp, 'ch');
+  lbSheetKnopf(sp, 'ch');
+}
+const _lbNeuZeichnen = (ort) => (ort === 'ch' ? lbNebenRender() : lbSheetRender());
+// Der Laborteil zu einer Sorte der Chargen-Liste, wenn das Labor sie kennt.
+function _lbSorteVon(key) {
+  const ms = _strainByKey(key);
+  return (ms && _lbSpecies().find((x) => x.strainId === ms.id)) || null;
 }
 // "Soll 2 ›", oder "Kein Soll ›": der Knopf, der das Soll aufklappt.
 // Ein berechnetes Soll (Körnerbrut-Plan) sagt es dazu, und aufgeklappt steht
@@ -9964,25 +10032,27 @@ const _lbSollText = (i) => {
 const KAMERA_SVG =
   '<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
   '<rect x="2" y="5" width="20" height="15" rx="2" /><circle cx="12" cy="13" r="4" /><path d="M8 5l1-2h6l1 2" /></svg>';
-function _lbSheetZeile(i, sp) {
+function _lbSheetZeile(i, sp, ort) {
+  const st = _lbVon(ort);
+  const id = _lbId(ort);
   const k = esc(i.key);
-  const offen = _lbSheet.sollOffen === i.key;
+  const offen = st.sollOffen === i.key;
   const stepper =
     `<div class="lb-step lb-step-soll"><button type="button" class="btn btn-sm" data-lb-step="-1" data-lb-key="${k}" aria-label="${esc(t('vb.sollLess'))}">−</button>` +
-    `<b id="m-lb-soll-${k}" aria-live="polite">${esc(_lbZahl(i, i.soll || 0))}${i.key === 'GSKG' ? ' kg' : ''}</b>` +
+    `<b id="${id}-soll-${k}" aria-live="polite">${esc(_lbZahl(i, i.soll || 0))}${i.key === 'GSKG' ? ' kg' : ''}</b>` +
     `<button type="button" class="btn btn-sm" data-lb-step="1" data-lb-key="${k}" aria-label="${esc(t('vb.sollMore'))}">+</button></div>` +
     (i.key === 'GSKG' && i.plan ? `<small class="lb-tap">${esc(t('kbp.manual'))}</small>` : '');
   const soll =
     `<button type="button" class="lb-soll-btn" data-lb-soll="${k}" aria-expanded="${offen}">` +
-    `<span id="m-lb-sollt-${k}">${esc(_lbSollText(i))}</span> <span aria-hidden="true">${offen ? '‹' : '›'}</span></button>` +
+    `<span id="${id}-sollt-${k}">${esc(_lbSollText(i))}</span> <span aria-hidden="true">${offen ? '‹' : '›'}</span></button>` +
     (offen ? (i.auto && i.plan ? _kbPlanHtml(i) : stepper) : '');
-  const n = _lbSheet.make[i.key] || 0;
+  const n = st.make[i.key] || 0;
   const make = _lbAnsetzbar(i)
     ? `<div class="lb-step"><button type="button" class="btn" data-lb-make="-1" data-lb-key="${k}" aria-label="${esc(t('lb.makeLess'))}">−</button>` +
-      `<b id="m-lb-make-${k}" class="${n ? '' : 'lb-null'}" aria-live="polite">${n}</b>` +
+      `<b id="${id}-make-${k}" class="${n ? '' : 'lb-null'}" aria-live="polite">${n}</b>` +
       `<button type="button" class="btn" data-lb-make="1" data-lb-key="${k}" aria-label="${esc(t('lb.makeMore'))}">+</button></div>`
     : '';
-  const wegOffen = _lbSheet.wegOffen === i.key;
+  const wegOffen = st.wegOffen === i.key;
   const weg =
     sp && i.have > 0 && _lbWegTyp(i.key)
       ? `<button type="button" class="lb-soll-btn lb-weg-btn" data-lb-weg="${k}" aria-expanded="${wegOffen}">` +
@@ -9999,7 +10069,7 @@ function _lbSheetZeile(i, sp) {
     `<div class="lb-line${i.urgency === 'now' ? ' lb-now' : i.make > 0 ? ' lb-under' : ''}">` +
     `<div class="lb-line-l"><b>${esc(_lbLang(i))}</b>${i.shop ? ` <small class="lb-shop">${esc(t('lb.shop'))}</small>` : ''}` +
     `<small class="lb-info">${esc(_lbSub(i))}</small>${soll}${weg}${kamera}</div>${make}</div>` +
-    (wegOffen && sp ? _lbWegListe(sp, i.key) : '')
+    (wegOffen && sp ? _lbWegListe(sp, i.key, ort) : '')
   );
 }
 
@@ -10033,12 +10103,13 @@ function _lbDarfWeg(c) {
   if (currentUser && currentUser.role === 'admin') return true;
   return !cultures.some((x) => x.parentId === c.id) && !batches.some((b) => b.sourceId === c.id);
 }
-function _lbWegListe(sp, key) {
-  const n = _lbSheet.weg.size;
+function _lbWegListe(sp, key, ort) {
+  const st = _lbVon(ort);
+  const n = st.weg.size;
   const zeilen = _lbKulturen(sp, key)
     .map((c) => {
       const darf = _lbDarfWeg(c);
-      const an = _lbSheet.weg.has(c.id);
+      const an = st.weg.has(c.id);
       return (
         `<button type="button" class="lb-weg-id${an ? ' on' : ''}" data-lb-wegid="${esc(c.id)}" aria-pressed="${an}"${darf ? '' : ' disabled'}>` +
         `<span>${esc(c.id)}</span><small>${esc(darf ? fmtDt(c.created) : t('lb.deleteAdminOnly'))}</small></button>`
@@ -10050,17 +10121,19 @@ function _lbWegListe(sp, key) {
     `<button type="button" class="btn btn-sm btn-r" data-lb-act="weg"${n ? '' : ' disabled'}>${esc(t('lb.deleteN', { n }))}</button></div>`
   );
 }
-function lbWegZeigen(key) {
-  if (!_lbSheet) return;
-  _lbSheet.wegOffen = _lbSheet.wegOffen === key ? null : key;
-  _lbSheet.weg = new Set();
-  lbSheetRender();
+function lbWegZeigen(key, ort) {
+  const st = _lbVon(ort);
+  if (!st) return;
+  st.wegOffen = st.wegOffen === key ? null : key;
+  st.weg = new Set();
+  _lbNeuZeichnen(ort);
 }
-function lbWegWaehlen(id) {
-  if (!_lbSheet) return;
-  if (_lbSheet.weg.has(id)) _lbSheet.weg.delete(id);
-  else _lbSheet.weg.add(id);
-  lbSheetRender();
+function lbWegWaehlen(id, ort) {
+  const st = _lbVon(ort);
+  if (!st) return;
+  if (st.weg.has(id)) st.weg.delete(id);
+  else st.weg.add(id);
+  _lbNeuZeichnen(ort);
 }
 // Der Bestand im Blatt folgt sofort; die Zahl vom Server kommt nach dem Löschen.
 function _lbHaveAendern(strainId, key, d) {
@@ -10068,14 +10141,15 @@ function _lbHaveAendern(strainId, key, d) {
   const i = sp && sp.items.find((x) => x.key === key);
   if (i) i.have = Math.max(0, i.have + d);
 }
-function lbWegLoeschen() {
-  if (!_lbSheet || !_lbSheet.weg.size) return;
-  const { strainId, wegOffen: key } = _lbSheet;
-  const ids = new Set(_lbSheet.weg);
+function lbWegLoeschen(ort) {
+  const st = _lbVon(ort);
+  if (!st || !st.weg.size) return;
+  const { strainId, wegOffen: key } = st;
+  const ids = new Set(st.weg);
   const weg = cultures.filter((c) => ids.has(c.id));
   _lbHaveAendern(strainId, key, -weg.length);
-  _lbSheet.weg = new Set();
-  _lbSheet.wegOffen = null;
+  st.weg = new Set();
+  st.wegOffen = null;
   kulturenLoeschen(weg, () => _lbHaveAendern(strainId, key, weg.length));
 }
 // Kulturen löschen, mit Rückgängig statt Rückfrage: sie gehen gleich aus jeder
@@ -10089,6 +10163,7 @@ function kulturenLoeschen(weg, zurueck) {
     renderLabStock();
     renderCultures();
     if (_lbSheet) lbSheetRender();
+    if (_lbNeben) lbNebenRender();
   };
   neu();
   const timer = setTimeout(async () => {
@@ -10111,43 +10186,90 @@ function kulturenLoeschen(weg, zurueck) {
 }
 // Unten ein Knopf: "N ansetzen" mit dem, was eingetippt ist; ist nichts
 // eingetippt und fehlt etwas, wie bisher "Alles ansetzen" mit dem, was fehlt.
-function lbSheetKnopf(sp) {
-  const go = document.getElementById('m-lb-make');
-  const summe = _lbMengeSumme();
-  const fehlt = _lbFehlt(sp);
-  go.hidden = !summe && !fehlt.length;
-  go.textContent = summe ? t('lb.goN', { n: summe }) : fehlt.length ? t('np.goAll') : '';
+// Im Blatt über der Seite steht er nur im Teil Labor.
+const _lbKnopfText = (sp, ort) => {
+  const summe = _lbMengeSumme(ort);
+  if (summe) return t('lb.goN', { n: summe });
+  return _lbFehlt(sp).length ? t('np.goAll') : '';
+};
+function lbSheetKnopf(sp, ort) {
+  const go = document.getElementById(_lbId(ort) + '-make');
+  if (!go) return;
+  const st = _lbVon(ort);
+  const text = st && st.teil !== 'chargen' ? _lbKnopfText(sp, ort) : '';
+  go.hidden = !text;
+  go.textContent = text;
 }
-function lbMakeStep(key, d) {
-  const sp = _lbSheet && _lbSpecies().find((x) => x.strainId === _lbSheet.strainId);
+// Ein Tipp in den Laborteil einer Sorte, an welchem Ort er auch steht. Wahr,
+// wenn er ihm galt; sonst sieht der Ort selbst nach.
+function lbKlick(e, ort) {
+  const an = (sel) => e.target.closest(sel);
+  const st = an('[data-lb-step]');
+  const mk = an('[data-lb-make]');
+  const so = an('[data-lb-soll]');
+  const wg = an('[data-lb-weg]');
+  const sc = an('[data-lb-scan]');
+  const wi = an('[data-lb-wegid]');
+  const akt = an('[data-lb-act]');
+  if (st) lbSollStep(st.dataset.lbKey, Number(st.dataset.lbStep), ort);
+  else if (mk) lbMakeStep(mk.dataset.lbKey, Number(mk.dataset.lbMake), ort);
+  else if (so) lbSollZeigen(so.dataset.lbSoll, ort);
+  else if (wg) lbWegZeigen(wg.dataset.lbWeg, ort);
+  else if (sc) lbScannen(sc.dataset.lbScan, ort);
+  else if (wi) lbWegWaehlen(wi.dataset.lbWegid, ort);
+  else if (akt && akt.dataset.lbAct === 'weg') lbWegLoeschen(ort);
+  else if (akt && akt.dataset.lbAct === 'make') lbMengeAnsetzen(ort);
+  else return false;
+  return true;
+}
+// "N ansetzen" oder "Alles ansetzen": was eingetippt ist, geht an Laborarbeit
+// (lbAnsetzen). Auf Chargen fängt die Sorte danach wieder bei 0 an, wie das
+// Blatt über der Seite, das dabei zugeht.
+function lbMengeAnsetzen(ort) {
+  const st = _lbVon(ort);
+  if (!st) return;
+  const menge = _lbMengeSumme(ort) ? st.make : null;
+  if (ort === 'ch') {
+    st.make = {};
+    lbNebenRender();
+  }
+  lbAnsetzen(st.strainId, menge);
+}
+function lbMakeStep(key, d, ort) {
+  const st = _lbVon(ort);
+  const sp = st && _lbSpecies().find((x) => x.strainId === st.strainId);
   if (!sp || !sp.items.some((x) => x.key === key)) return;
-  const neu = Math.max(0, Math.min(500, (_lbSheet.make[key] || 0) + d));
-  if (neu) _lbSheet.make[key] = neu;
-  else delete _lbSheet.make[key];
-  const el = document.getElementById('m-lb-make-' + key);
+  const neu = Math.max(0, Math.min(500, (st.make[key] || 0) + d));
+  if (neu) st.make[key] = neu;
+  else delete st.make[key];
+  const el = document.getElementById(_lbId(ort) + '-make-' + key);
   if (el) {
     el.textContent = String(neu);
     el.classList.toggle('lb-null', !neu);
   }
-  lbSheetKnopf(sp);
+  lbSheetKnopf(sp, ort);
 }
-function lbSollZeigen(key) {
-  if (!_lbSheet) return;
-  _lbSheet.sollOffen = _lbSheet.sollOffen === key ? null : key;
-  lbSheetRender();
+function lbSollZeigen(key, ort) {
+  const st = _lbVon(ort);
+  if (!st) return;
+  st.sollOffen = st.sollOffen === key ? null : key;
+  _lbNeuZeichnen(ort);
 }
-function lbSollStep(key, d) {
-  const sp = _lbSheet && _lbSpecies().find((x) => x.strainId === _lbSheet.strainId);
+function lbSollStep(key, d, ort) {
+  const st = _lbVon(ort);
+  const sp = st && _lbSpecies().find((x) => x.strainId === st.strainId);
   const i = sp && sp.items.find((x) => x.key === key);
   if (!i) return;
   const neu = Math.max(0, Math.min(500, (i.soll || 0) + d));
   i.soll = neu || null;
-  const el = document.getElementById('m-lb-soll-' + key);
+  const el = document.getElementById(_lbId(ort) + '-soll-' + key);
   if (el) el.textContent = _lbZahl(i, neu) + (key === 'GSKG' ? ' kg' : '');
-  const txt = document.getElementById('m-lb-sollt-' + key);
+  const txt = document.getElementById(_lbId(ort) + '-sollt-' + key);
   if (txt) txt.textContent = _lbSollText(i);
-  clearTimeout(_lbTimer[key]);
-  _lbTimer[key] = setTimeout(() => lbSollSave(sp.strainId, i, neu), 500);
+  // Je Sorte und Feld: an zwei Orten kann dasselbe Feld zweier Sorten laufen.
+  const tk = sp.strainId + ':' + key;
+  clearTimeout(_lbTimer[tk]);
+  _lbTimer[tk] = setTimeout(() => lbSollSave(sp.strainId, i, neu), 500);
 }
 async function lbSollSave(strainId, i, soll) {
   const feld = LB_SORTE_FELD[i.key];
@@ -14851,7 +14973,7 @@ const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 // Filtern und einer Suche davor, die am Telefon kaum half.
 //
 // Eine Beschreibung (spec) hat: id (Präfix der Elemente #<id>-list, -count,
-// -archiv), find (Präfix für data-find), alle(), imArchiv(x), sorte(x) →
+// -archiv), find (Präfix für data-find, leer: keins), alle(), imArchiv(x), sorte(x) →
 // { key, name }, gruppe(x, archiv), gruppen(archiv) → [{ key, titel }],
 // ordnung und ordnungArchiv, chips(g), zeile(x, archiv) → { id, rechts },
 // zaehler(), leer(archiv, gefiltert), oeffnen(id); dazu wahlweise filter() und
@@ -14865,9 +14987,12 @@ const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 // unter den Einträgen, einer mit zeigen() nur für die Einträge, für die es
 // passt; seitenfuss(g, archiv), was unter diesen Knöpfen steht; kopfTun
 // { name: (sorteKey) => … }, für Knöpfe in seitenkopf und seitenfuss mit
-// data-sl-kopf-tun="name" und data-sl-key; und daneben: true, dann steht die
-// offene Sorte nicht in der Liste, sondern auf einem breiten Bildschirm daneben
-// und auf einem schmalen als Blatt von unten. Bisher nutzt das nur SL_CHARGEN.
+// data-sl-kopf-tun="name" und data-sl-key; statt(g, archiv), das, wenn es
+// nicht null gibt, an Stelle der Einträge, ihrer Knöpfe und des seitenfuss
+// steht; klick(e), das einen Tipp vor der Liste bekommt und wahr gibt, wenn er
+// ihm galt; und daneben: true, dann steht die offene Sorte nicht in der Liste,
+// sondern auf einem breiten Bildschirm daneben und auf einem schmalen als
+// Blatt von unten. Bisher nutzt das nur SL_CHARGEN.
 //
 // Mit fuss wählt ein Tipp auf einen Eintrag ihn aus, statt sein Fenster zu
 // öffnen, und die Knöpfe darunter gelten dem gewählten: so ist das, was am
@@ -14933,7 +15058,8 @@ function _slEintragHtml(spec, x) {
   // in der Ziffernschrift, das Wort dahinter in der Leseschrift.
   const rechts = z.unten == null ? esc(z.rechts) : esc(z.rechts).replace(/^[\d.,]+/, '<b>$&</b>');
   return (
-    `<button type="button" class="sl-eintrag" data-sl-id="${esc(z.id)}" data-find="${esc(spec.find + ':' + z.id)}"` +
+    `<button type="button" class="sl-eintrag" data-sl-id="${esc(z.id)}"` +
+    (spec.find ? ` data-find="${esc(spec.find + ':' + z.id)}"` : '') +
     (z.spaet ? ' data-spaet="1"' : '') +
     (_slWaehlt(spec) ? ` aria-pressed="${z.id === st.wahl}"` : '') +
     `><span class="sl-id">${esc(z.id)}</span><span class="sl-r">${rechts}</span>` +
@@ -14966,6 +15092,9 @@ function _slSorteHtml(spec, g, offen) {
   const unter = !archiv && spec.unterzeile ? spec.unterzeile(g) : null;
   const strang = !archiv && spec.strang ? spec.strang(g) : '';
   const kennung = spec.kennung ? spec.kennung(g) : '';
+  // Was statt der Einträge in der offenen Sorte steht, wenn die Seite dort
+  // gerade etwas anderes zeigt (SL_CHARGEN: ihr Labor).
+  const statt = offen && spec.statt ? spec.statt(g, archiv) : null;
   return (
     `<div class="sl-sorte${offen ? ' open' : ''}">` +
     `<button type="button" class="sl-kopf" data-sl-sorte="${esc(g.key)}" aria-expanded="${offen}">` +
@@ -14986,20 +15115,22 @@ function _slSorteHtml(spec, g, offen) {
         (spec.daneben
           ? `<button type="button" class="sl-zu" data-sl-zu aria-label="${esc(t('common.close'))}"></button>`
           : '') +
-        '<div class="sl-teile">' +
-        _slTeile(spec, g, archiv)
-          .map((teil) => _slTeilHtml(spec, g, teil))
-          .join('') +
-        '</div>' +
-        (_slWaehlt(spec)
-          ? '<div class="sl-fuss">' +
-            spec.fuss
-              .filter((f) => !f.zeigen || f.zeigen(_slStand(spec).wahl))
-              .map((f) => `<button type="button" class="btn" data-sl-tun="${esc(f.key)}">${esc(f.text())}</button>`)
+        (statt != null
+          ? statt
+          : '<div class="sl-teile">' +
+            _slTeile(spec, g, archiv)
+              .map((teil) => _slTeilHtml(spec, g, teil))
               .join('') +
-            '</div>'
-          : '') +
-        (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '') +
+            '</div>' +
+            (_slWaehlt(spec)
+              ? '<div class="sl-fuss">' +
+                spec.fuss
+                  .filter((f) => !f.zeigen || f.zeigen(_slStand(spec).wahl))
+                  .map((f) => `<button type="button" class="btn" data-sl-tun="${esc(f.key)}">${esc(f.text())}</button>`)
+                  .join('') +
+                '</div>'
+              : '') +
+            (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '')) +
         '</div>'
       : '') +
     '</div>'
@@ -15063,6 +15194,7 @@ function slRender(spec) {
   if (kommt) for (const x of el.querySelectorAll('.sl-inhalt, .sl-grund')) x.classList.add('sl-kommt');
 }
 function slKlick(spec, e) {
+  if (spec.klick && spec.klick(e)) return;
   const st = _slStand(spec);
   const kopf = e.target.closest('[data-sl-sorte]');
   if (kopf) {
@@ -15282,6 +15414,56 @@ function _chStichproben(key) {
     .sort((a, b) => String(b.time).localeCompare(String(a.time)))
     .slice(0, CH_PROBEN);
 }
+// ── Das Blatt einer Sorte (Option C) ──
+// Es steht an zwei Orten mit denselben Teilen: neben der Liste auf Chargen (am
+// Telefon als Blatt von unten) und über jeder anderen Seite (#m-lb), wenn man
+// eine Sorte im Labor, im Bedarf oder aus einer Meldung öffnet.
+//
+// Was der Sorte fehlt, mit dem Knopf, der es angeht: nur "jetzt" und "keine
+// Körnerbrut" melden sich. `s` ist ihr Nachschub aus sorteRollup.
+function sorteFaelligHtml(key, s) {
+  if (s !== 'now' && s !== 'nospawn') return '';
+  return (
+    `<div class="sl-faellig sl-faellig-${s}">` +
+    `<div class="sl-faellig-t"><b>${esc(t('batch.supply.' + s))}</b><span>${esc(t('batch.supply.' + s + 'Why'))}</span></div>` +
+    `<button type="button" class="btn btn-p" data-sl-kopf-tun="korn" data-sl-key="${esc(key)}">${esc(t('todo.makeGrain'))}</button>` +
+    '</div>'
+  );
+}
+// Ihre Chargen und ihr Labor, als Umschalter: an beiden Orten derselbe. Offen
+// ist zuerst, was die Seite meint, die Chargen auf Chargen und das Labor im
+// Blatt über Labor und Bedarf. Die Chargen tragen ihre Zahl, das Labor einen
+// Punkt, wenn ihm etwas fehlt, damit man es auch von den Chargen aus sieht.
+// Rechts steht, was der offene Teil zuerst tut: bei den Chargen "+ Charge",
+// beim Labor, was der Ort dafür mitgibt (`rechts`, auf Chargen "N ansetzen").
+function sorteTeileHtml(teil, key, n, fehlt, rechts) {
+  const knopf = (name, text, dazu) =>
+    `<button type="button" class="sorte-teil" data-sorte-teil="${name}" aria-pressed="${teil === name}">` +
+    `${esc(text)}${dazu}</button>`;
+  return (
+    '<div class="sorte-teile">' +
+    `<div class="sorte-wahl" role="group" aria-label="${esc(t('sl.ch.parts'))}">` +
+    knopf('chargen', t('nav.batches'), ` <span class="sorte-n">${n}</span>`) +
+    knopf(
+      'labor',
+      t('nav.lab'),
+      fehlt
+        ? ` <i class="sorte-fehlt" role="img" aria-label="${esc(t('sl.ch.labShort'))}" title="${esc(t('sl.ch.labShort'))}"></i>`
+        : ''
+    ) +
+    '</div>' +
+    (teil === 'chargen'
+      ? `<button type="button" class="sl-link" data-sl-kopf-tun="charge" data-sl-key="${esc(key)}">${esc(t('strains.addCharge'))}</button>`
+      : rechts || '') +
+    '</div>'
+  );
+}
+// Welcher Teil der offenen Sorte auf Chargen steht. Er bleibt beim Wechsel der
+// Sorte: wer im Labor dreier Sorten nachsieht, will nicht dreimal umschalten.
+let _chTeil = 'chargen';
+// Umgeschaltet wird nur, wo eine Sorte für sich offen ist: nicht im Archiv und
+// nicht mit einem Filter, der alle Sorten zugleich aufklappt.
+const _chTeilt = (archiv) => !archiv && !batchAttentionFilter;
 const SL_CHARGEN = {
   id: 'ch',
   find: 'batch',
@@ -15325,11 +15507,14 @@ const SL_CHARGEN = {
   // im Satz darunter; und "+ Charge" für genau diese Sorte. Name und Kürzel sind
   // der Griff, an dem das Blatt am Telefon nach unten geht; die Knöpfe stehen
   // außerhalb davon, damit ein Tipp auf sie kein Ziehen beginnt.
+  //
+  // Kennt das Labor die Sorte, steht unter dem, was fehlt, der Umschalter zu
+  // ihrem Labor (sorteTeileHtml), mit "+ Charge" darin.
   seitenkopf: (g, archiv) => {
     const kz = (_chRollup.get(g.key) || {}).kuerzel || '';
     const s = archiv ? null : _chNachschub.get(g.key);
-    const fehlt = s === 'now' || s === 'nospawn';
     const key = esc(g.key);
+    const sp = _chTeilt(archiv) ? _lbSorteVon(g.key) : null;
     return (
       '<div class="sl-seite-kopf" data-sl-griff>' +
       `<span class="sl-seite-name">${esc(g.name)}</span>` +
@@ -15337,15 +15522,19 @@ const SL_CHARGEN = {
         ? `<span class="sl-seite-unter">${esc(kz)}${s === 'off' ? ` <span class="sl-aus">${esc(t('lb.progAus'))}</span>` : ''}</span>`
         : '') +
       '</div>' +
-      (fehlt
-        ? `<div class="sl-faellig sl-faellig-${s}">` +
-          `<div class="sl-faellig-t"><b>${esc(t('batch.supply.' + s))}</b><span>${esc(t('batch.supply.' + s + 'Why'))}</span></div>` +
-          `<button type="button" class="btn btn-p" data-sl-kopf-tun="korn" data-sl-key="${key}">${esc(t('todo.makeGrain'))}</button>` +
-          '</div>'
-        : '') +
+      sorteFaelligHtml(g.key, s) +
       (archiv
         ? ''
-        : '<div class="sl-seite-zeile">' +
+        : sp
+          ? sorteTeileHtml(
+              _chTeil,
+              g.key,
+              _anzahl(g),
+              _lbFehlt(sp).length > 0,
+              // statt() lief schon und hat den Stand dieser Sorte angelegt.
+              _chTeil === 'labor' ? lbNebenKnopfHtml(sp) : ''
+            )
+          : '<div class="sl-seite-zeile">' +
           `<span>${esc(t('nav.batches'))}</span>` +
           `<button type="button" class="sl-link" data-sl-kopf-tun="charge" data-sl-key="${key}">${esc(t('strains.addCharge'))}</button>` +
           '</div>')
@@ -15417,6 +15606,26 @@ const SL_CHARGEN = {
       document.getElementById('st-dash-harvest').click();
     }
   },
+  // Mit dem Teil Labor offen steht er statt der Chargen da: dieselben Zeilen
+  // wie im Blatt über der Seite (lbNebenHtml), mit eigenem Stand, der mit der
+  // Sorte neu anfängt.
+  statt: (g, archiv) => {
+    if (_chTeil !== 'labor' || !_chTeilt(archiv)) return null;
+    const sp = _lbSorteVon(g.key);
+    if (!sp) return null;
+    if (!_lbNeben || _lbNeben.strainId !== sp.strainId) _lbNeben = _lbStandNeu(sp.strainId);
+    return lbNebenHtml(sp);
+  },
+  // Der Umschalter und alles im Teil Labor; der Rest geht an slKlick.
+  klick: (e) => {
+    const teil = e.target.closest('[data-sorte-teil]');
+    if (teil) {
+      _chTeil = teil.dataset.sorteTeil;
+      renderBatches();
+      return true;
+    }
+    return lbKlick(e, 'ch');
+  },
   daneben: true,
   unterzeile: (g) => {
     const s = _chNachschub.get(g.key);
@@ -15442,6 +15651,34 @@ const SL_CHARGEN = {
     if (b) openChargeSheet(b);
   }
 };
+// Der Teil Chargen im Blatt über der Seite: die Chargen der Sorte wie auf
+// Chargen, ohne deren Knöpfe. Ein Tipp auf eine führt dorthin, mit ihr gewählt;
+// umgezogen und geerntet wird an einer Stelle. Eigener Stand (id), kein Filter,
+// und keine Kennung zum Finden: gesucht wird auf der Seite, nicht im Blatt.
+const SL_CHARGEN_BLATT = { ...SL_CHARGEN, id: 'm-lb-ch', find: null, fuss: null, filter: null };
+// Die Chargen einer Sorte aus Pilzsorten, unter einem ihrer beiden Schlüssel.
+function _lbChargenGruppe(strainId) {
+  const ms = (mushroomStrains || []).find((x) => x.id === strainId);
+  const keys = ms ? _strainKeys(ms) : ['id:' + strainId];
+  const gruppen = _slGruppen(SL_CHARGEN_BLATT);
+  for (const k of keys) {
+    const g = gruppen.find((x) => x.key === k);
+    if (g) return g;
+  }
+  return null;
+}
+function _lbChargenHtml(g, key) {
+  return (
+    (g
+      ? '<div class="sl-teile">' +
+        _slTeile(SL_CHARGEN_BLATT, g, false)
+          .map((teil) => _slTeilHtml(SL_CHARGEN_BLATT, g, teil))
+          .join('') +
+        '</div>'
+      : `<p class="sl-proben-leer">${esc(t('sl.ch.noneRunning'))}</p>`) +
+    SL_CHARGEN.seitenfuss({ key }, false)
+  );
+}
 function renderBatches() {
   renderBatchAttentionBanner();
   slRender(SL_CHARGEN);
@@ -39382,26 +39619,39 @@ function initEventListeners() {
     const b = e.target.closest('[data-lb-strain]');
     if (b) lbSheetOpen(parseInt(b.dataset.lbStrain, 10));
   });
+  // Das Blatt einer Sorte über der Seite: sein Teil Labor (lbKlick, derselbe
+  // wie auf Chargen), der Umschalter, und im Teil Chargen, was dorthin führt.
   $('m-lb').addEventListener('click', (e) => {
     if (e.target.id === 'm-lb') return lbSheetClose();
-    const st = e.target.closest('[data-lb-step]');
-    if (st) return lbSollStep(st.dataset.lbKey, Number(st.dataset.lbStep));
-    const mk = e.target.closest('[data-lb-make]');
-    if (mk) return lbMakeStep(mk.dataset.lbKey, Number(mk.dataset.lbMake));
-    const so = e.target.closest('[data-lb-soll]');
-    if (so) return lbSollZeigen(so.dataset.lbSoll);
-    const wg = e.target.closest('[data-lb-weg]');
-    if (wg) return lbWegZeigen(wg.dataset.lbWeg);
-    const sc = e.target.closest('[data-lb-scan]');
-    if (sc) return lbScannen(sc.dataset.lbScan);
-    const wi = e.target.closest('[data-lb-wegid]');
-    if (wi) return lbWegWaehlen(wi.dataset.lbWegid);
+    if (lbKlick(e)) return;
+    const teil = e.target.closest('[data-sorte-teil]');
+    if (teil && _lbSheet) {
+      _lbSheet.teil = teil.dataset.sorteTeil;
+      return lbSheetRender();
+    }
+    // Was fehlt, + Charge, Alle Ernten: dieselben Knöpfe wie auf Chargen. Jeder
+    // öffnet etwas Eigenes, und das Blatt geht vorher zu.
+    const kt = e.target.closest('[data-sl-kopf-tun]');
+    if (kt) {
+      const f = SL_CHARGEN.kopfTun[kt.dataset.slKopfTun];
+      lbSheetClose();
+      return f && f(kt.dataset.slKey);
+    }
+    const mehr = e.target.closest('[data-sl-mehr]');
+    if (mehr) {
+      _slStand(SL_CHARGEN_BLATT).mehr[mehr.dataset.slMehr] = true;
+      return lbSheetRender();
+    }
+    const ch = e.target.closest('[data-sl-id]');
+    if (ch) {
+      lbSheetClose();
+      _chTeil = 'chargen';
+      return goToBatch(ch.dataset.slId);
+    }
     const b = e.target.closest('[data-lb-act]');
     if (!b) return;
-    if (b.dataset.lbAct === 'weg') lbWegLoeschen();
-    else if (b.dataset.lbAct === 'close') lbSheetClose();
+    if (b.dataset.lbAct === 'close') lbSheetClose();
     else if (b.dataset.lbAct === 'programm') lbProgrammAendern();
-    else if (b.dataset.lbAct === 'make' && _lbSheet) lbAnsetzen(_lbSheet.strainId, _lbMengeSumme() ? _lbSheet.make : null);
   });
   // Welche Sorten im Programm sind: die Knöpfe oben auf der Seite Pilzsorten
   // (renderSortenSchalter), der eine Schalter dafür.
