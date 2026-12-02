@@ -47,9 +47,10 @@ const _EU_ISO2 = new Set([
   'SE'
 ]);
 
-// Common country names (DE/EN) → ISO-3166 alpha-2, so a channel that sends a full
-// name (notably Wix) still resolves. Non-EU names are listed too, only so the
-// EU-only guard can reject them with a clear message instead of "unknown country".
+// Common country names (DE/EN) → ISO-3166 alpha-2, so an order stored with a full
+// name (the removed Wix connection wrote them, /api/orders/import takes any) still
+// resolves. Non-EU names are listed too, only so the EU-only guard can reject them
+// with a clear message instead of "unknown country".
 const _COUNTRY_ISO2 = {
   germany: 'DE',
   deutschland: 'DE',

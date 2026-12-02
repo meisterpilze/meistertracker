@@ -3586,6 +3586,24 @@ const MIGRATIONS = [
         'CREATE UNIQUE INDEX IF NOT EXISTS idx_batch_checks_open ON batch_checks(batch_id) WHERE checked_at IS NULL'
       );
     }
+  },
+  {
+    version: 130,
+    description: 'Wix: die Zugangsdaten gehen, seit es den Kanal nicht mehr gibt',
+    fn(db) {
+      // Mit dem Wix-Kanal ist auch seine Karte in den Einstellungen weg, und mit
+      // ihr der einzige Weg, den API-Key wieder zu leeren. Die Zeile hielte ihn
+      // sonst fuer immer, ohne dass ihn noch etwas liest. Nur diese eine Zeile:
+      // Bestellungen mit channel 'wix', ihre Positionen und Markierungen sind
+      // Geschichte und bleiben, wie sie sind.
+      //
+      // secure_delete wie in v92, damit der Key nicht in den freien Seiten der
+      // Datei liegen bleibt; openDb leert danach das WAL.
+      db.exec('PRAGMA secure_delete = ON');
+      const weg = db.prepare("DELETE FROM sales_channel_config WHERE channel = 'wix'").run().changes;
+      db.exec('PRAGMA secure_delete = OFF');
+      if (weg) _walLeeren = true;
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -15522,34 +15540,6 @@ function _insertOrderItems(db, orderId, channel, items) {
   }
 }
 
-/**
- * Which orders have already been filed into Billbee.
- *
- * One `meta` row per pushed order rather than a high-water mark, because the two
- * fail differently and only one of them fails safely. A mark says "Billbee has
- * this sale"; anything unmarked is simply pushed on the next run. So a push that
- * fails — a key not yet approved, a 429, the server restarting mid-run — is
- * retried by itself, and one that never happened is not skipped because a later
- * order moved a watermark past it. A duplicated sale in the merchant's books is
- * much worse than a repeated attempt.
- *
- * Even thousands of such rows are nothing for SQLite.
- */
-const BILLBEE_PUSH_PREFIX = 'billbee_push:';
-function _billbeePushKey(channel, channelOrderId) {
-  return BILLBEE_PUSH_PREFIX + channel + ':' + String(channelOrderId);
-}
-function billbeePushedAt(db, channel, channelOrderId) {
-  if (!channel || channelOrderId == null) return null;
-  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(_billbeePushKey(channel, channelOrderId));
-  return (row && row.value) || null;
-}
-function markBillbeePushed(db, channel, channelOrderId, at) {
-  db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(
-    _billbeePushKey(channel, channelOrderId),
-    at || new Date().toISOString()
-  );
-}
 function upsertOrder(db, o) {
   if (!o || !o.channel || o.channelOrderId == null) throw new Error('upsertOrder: channel + channelOrderId required');
   const now = new Date().toISOString();
@@ -15948,9 +15938,12 @@ function undoShippingLabelScan(db, undo, user) {
   return true;
 }
 
-// -- Sales channel config (live order sync: Wix / Etsy / eBay) --
+// -- Sales channel config (live order sync: Etsy / eBay / Billbee) --
 // Reuses the sales_channel_config table (v42). Rows are created lazily.
-const SALES_CHANNELS = ['wix', 'etsy', 'ebay', 'billbee'];
+// Orders keep the channel they came in under after it leaves this list: those
+// imported from Wix, until its connection was removed (v130), still list,
+// filter and count as 'wix'. Only the connection is gone.
+const SALES_CHANNELS = ['etsy', 'ebay', 'billbee'];
 // The two Billbee stands in for. Billbee is not a shop but the merchant's own
 // order hub: it already holds the orders of every channel they sell on, so a shop
 // that is in Billbee *and* connected here directly delivers the same sale twice —
@@ -15958,19 +15951,6 @@ const SALES_CHANNELS = ['wix', 'etsy', 'ebay', 'billbee'];
 // order keyed on the marketplace's own id. Those two keys have nothing to do with
 // each other, so upsertOrder cannot merge them: it files both, and the production
 // planning makes the order twice.
-//
-// **Wix is deliberately not on this list, and must not be added back.** Billbee
-// has no Wix API to read. Its Wix connector parses the order mail Wix sends the
-// merchant, and Wix's current template carries no order data at all — no address,
-// no positions, just a "Bestellung ansehen" link into the dashboard — so Billbee
-// answers it with "Wix Email konnte nicht als Bestell Email erkannt werden".
-// A Wix channel in Billbee therefore never fetches an order, however long it
-// is left running.
-//
-// So Billbee cannot cover Wix, and standing the direct Wix connection down for it
-// would drop those orders out of *both* systems rather than move them between
-// them. The direct connection stays on and feeds Billbee instead — see
-// billbee.pushOrder in channels.js.
 const BILLBEE_SUPERSEDES = ['etsy', 'ebay'];
 function _ensureChannelRow(db, channel) {
   db.prepare('INSERT OR IGNORE INTO sales_channel_config(channel, created) VALUES(?, ?)').run(
@@ -16046,15 +16026,9 @@ function listChannelConfigs(db) {
       hasApiKey: !!cfg.apiKey,
       hasClientSecret: !!cfg.clientSecret,
       hasWebhookSecret: !!cfg.webhookSecret,
-      // Each channel is "connected" once it holds what its own auth needs: Wix an
-      // API key + site, Billbee a key plus the login it belongs to, the two OAuth
-      // channels a token.
-      connected:
-        c === 'wix'
-          ? !!cfg.apiKey && !!cfg.siteId
-          : c === 'billbee'
-            ? !!cfg.apiKey && !!cfg.clientId && !!cfg.clientSecret
-            : !!cfg.accessToken,
+      // Each channel is "connected" once it holds what its own auth needs: Billbee
+      // a key plus the login it belongs to, the two OAuth channels a token.
+      connected: c === 'billbee' ? !!cfg.apiKey && !!cfg.clientId && !!cfg.clientSecret : !!cfg.accessToken,
       tokenExpires: cfg.tokenExpires,
       lastSync: cfg.lastSync,
       lastError: cfg.lastError
@@ -17801,8 +17775,6 @@ module.exports = {
   listUnmappedItems,
   listChannelMappings,
   upsertOrder,
-  billbeePushedAt,
-  markBillbeePushed,
   listOrders,
   listBoardOrders,
   orderMarksSince,

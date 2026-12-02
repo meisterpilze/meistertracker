@@ -2544,6 +2544,7 @@ function _obWhoWhen(m) {
 }
 // The shop an order came from. Billbee orders name it; the direct connections
 // are their own shop. The pill colour follows the shop, the text is its name.
+// 'wix' stays among them: the connection is gone, the orders it brought in are not.
 function _obShop(o) {
   const name = o.shop || _ohChannelLabel(o.channel);
   const n = String(name).toLowerCase();
@@ -16337,30 +16338,6 @@ async function loadChannelsSettings() {
   try {
     const r = await authFetch('/api/channels');
     const d = await r.json();
-    const wix = (d.channels || []).find((c) => c.channel === 'wix') || {};
-    const en = document.getElementById('wix-enabled');
-    if (en) en.checked = !!wix.enabled;
-    const sid = document.getElementById('wix-siteid');
-    if (sid) sid.value = wix.siteId || '';
-    const aid = document.getElementById('wix-accountid');
-    if (aid) aid.value = wix.clientId || '';
-    const ak = document.getElementById('wix-apikey');
-    if (ak) {
-      ak.value = '';
-      ak.placeholder = wix.hasApiKey ? t('channels.keySet') : 'API-Key';
-    }
-    const st = document.getElementById('wix-status');
-    // Also shown when it has never synced but Billbee is standing in for it:
-    // "why is nothing arriving from Wix" is asked at this line, and a blank one
-    // answers nothing.
-    if (st && (wix.lastSync || wix.supersededBy)) {
-      st.style.display = 'block';
-      st.textContent = wix.supersededBy
-        ? t('channels.supersededByBillbee')
-        : wix.lastError
-          ? '⚠ ' + wix.lastError
-          : '✓ ' + t('channels.lastSync', { time: fmtDt(wix.lastSync) });
-    }
     // eBay + Etsy (OAuth): client_id / secret / RuName + connection status.
     const fillOauth = (prefix, ch) => {
       const en = document.getElementById(prefix + '-enabled');
@@ -16562,14 +16539,7 @@ async function pushSyringeStockNow() {
 }
 async function saveChannel(channel) {
   let body;
-  if (channel === 'wix') {
-    body = {
-      enabled: document.getElementById('wix-enabled').checked,
-      apiKey: (document.getElementById('wix-apikey').value || '').trim(),
-      siteId: (document.getElementById('wix-siteid').value || '').trim(),
-      clientId: (document.getElementById('wix-accountid').value || '').trim()
-    };
-  } else if (channel === 'ebay') {
+  if (channel === 'ebay') {
     body = {
       enabled: document.getElementById('ebay-enabled').checked,
       clientId: (document.getElementById('ebay-clientid').value || '').trim(), // App-ID
@@ -39527,9 +39497,6 @@ function initEventListeners() {
   $('billbee-sync-btn').addEventListener('click', () => syncChannel('billbee'));
   $('syr-enabled').addEventListener('change', (e) => setSyringeSyncEnabled(e.target.checked));
   $('syr-push-btn').addEventListener('click', pushSyringeStockNow);
-  $('wix-save-btn').addEventListener('click', () => saveChannel('wix'));
-  $('wix-test-btn').addEventListener('click', () => testChannel('wix'));
-  $('wix-sync-btn').addEventListener('click', () => syncChannel('wix'));
   $('ebay-save-btn').addEventListener('click', () => saveChannel('ebay'));
   $('ebay-connect-btn').addEventListener('click', () => connectChannel('ebay'));
   $('ebay-test-btn').addEventListener('click', () => testChannel('ebay'));

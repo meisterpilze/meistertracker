@@ -850,11 +850,8 @@ window.LANG['de'] = {
   'versand.pushFailed': 'Tracking-Übermittlung fehlgeschlagen',
   // Kanäle (live sync)
   'settings.tabChannels': 'Kanäle',
-  'channels.wixTitle': 'Wix',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.wixDesc':
-    'Bestellungen automatisch aus Wix holen. API-Key: Wix-Dashboard → Einstellungen → API-Keys (mit Stores/Orders-Leserecht). Site-ID steht in der Dashboard-URL.',
   'channels.ebayDesc':
     'Direkte eBay-Anbindung (Sell Fulfillment). App-ID, Cert-ID und RuName aus dem eBay-Developer-Portal eintragen, speichern, dann „Verbinden". Der Login schließt nur auf der öffentlichen Instanz (meistertracker.com) ab.',
   'channels.etsyDesc':
@@ -871,8 +868,6 @@ window.LANG['de'] = {
   'channels.notLinked': 'Nicht verbunden',
   'channels.enable': 'Aktivieren',
   'channels.apiKey': 'API-Key',
-  'channels.siteId': 'Site-ID',
-  'channels.accountId': 'Account-ID (falls erforderlich)',
   'channels.secretPlaceholder': '(leer lassen = unverändert)',
   'channels.keySet': '•••••••• (gespeichert)',
   'channels.test': 'Verbindung testen',
@@ -884,7 +879,7 @@ window.LANG['de'] = {
   'channels.lastSync': 'Zuletzt: {time}',
   'channels.billbeeTitle': 'Billbee',
   'channels.billbeeDesc':
-    'Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal, damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur — Bestand, Rechnungen und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Wix, Etsy und eBay von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.',
+    'Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal, damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur — Bestand, Rechnungen und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Etsy und eBay von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.',
   'channels.billbeeUser': 'Billbee-Benutzer (E-Mail)',
   'channels.billbeeApiPassword': 'API-Passwort',
   'channels.billbeeStandsIn': 'Billbee übernimmt: {list} pausiert, damit keine Bestellung doppelt ankommt',

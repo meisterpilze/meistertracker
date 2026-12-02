@@ -845,11 +845,8 @@ window.LANG['en'] = {
   'versand.pushFailed': 'Tracking push failed',
   // Channels (live sync)
   'settings.tabChannels': 'Channels',
-  'channels.wixTitle': 'Wix',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.wixDesc':
-    'Pull orders automatically from Wix. API key: Wix dashboard → Settings → API Keys (with Stores/Orders read access). Site ID is in the dashboard URL.',
   'channels.ebayDesc':
     'Direct eBay integration (Sell Fulfillment). Enter App ID, Cert ID and RuName from the eBay developer portal, save, then "Connect". The login only completes on the public instance (meistertracker.com).',
   'channels.etsyDesc':
@@ -866,8 +863,6 @@ window.LANG['en'] = {
   'channels.notLinked': 'Not connected',
   'channels.enable': 'Enable',
   'channels.apiKey': 'API key',
-  'channels.siteId': 'Site ID',
-  'channels.accountId': 'Account ID (if required)',
   'channels.secretPlaceholder': '(leave blank = unchanged)',
   'channels.keySet': '•••••••• (saved)',
   'channels.test': 'Test connection',
@@ -879,7 +874,7 @@ window.LANG['en'] = {
   'channels.lastSync': 'Last: {time}',
   'channels.billbeeTitle': 'Billbee',
   'channels.billbeeDesc':
-    'Billbee is not a shop but the hub: every channel\'s orders arrive from there at once, so the production planning knows what is needed. Meistertracker only reads — stock, invoices and shipping stay in Billbee. Request an API key from Billbee, switch the API on in the Billbee account and create an API password there. Once Billbee is on, the direct connections to Wix, Etsy and eBay pause by themselves: otherwise every order would arrive twice, once through Billbee and once directly.',
+    'Billbee is not a shop but the hub: every channel\'s orders arrive from there at once, so the production planning knows what is needed. Meistertracker only reads — stock, invoices and shipping stay in Billbee. Request an API key from Billbee, switch the API on in the Billbee account and create an API password there. Once Billbee is on, the direct connections to Etsy and eBay pause by themselves: otherwise every order would arrive twice, once through Billbee and once directly.',
   'channels.billbeeUser': 'Billbee user (email)',
   'channels.billbeeApiPassword': 'API password',
   'channels.billbeeStandsIn': 'Billbee stands in: {list} paused, so no order arrives twice',

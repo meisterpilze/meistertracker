@@ -2328,11 +2328,8 @@ window.LANG['pt'] = {
   'versand.pushedToChannel': 'Número de rastreio enviado para o canal de vendas',
   'versand.pushFailed': 'Falha ao enviar o número de rastreio',
   'settings.tabChannels': 'Canais',
-  'channels.wixTitle': 'Wix',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.wixDesc':
-    'Obter encomendas automaticamente do Wix. Chave API: painel Wix → Configurações → Chaves API (com permissão de leitura de Stores/Orders). O Site ID está no URL do painel.',
   'channels.ebayDesc':
     'Integração direta com o eBay (Sell Fulfillment). Introduza App ID, Cert ID e RuName do portal de programadores do eBay, guarde e depois “Ligar”. O início de sessão só é concluído na instância pública (meistertracker.com).',
   'channels.etsyDesc':
@@ -2349,8 +2346,6 @@ window.LANG['pt'] = {
   'channels.notLinked': 'Não ligado',
   'channels.enable': 'Ativar',
   'channels.apiKey': 'Chave API',
-  'channels.siteId': 'Site ID',
-  'channels.accountId': 'ID de conta (se necessário)',
   'channels.secretPlaceholder': '(deixar vazio = inalterado)',
   'channels.keySet': '•••••••• (guardado)',
   'channels.test': 'Testar ligação',
@@ -2362,7 +2357,7 @@ window.LANG['pt'] = {
   'channels.lastSync': 'Última: {time}',
   'channels.billbeeTitle': 'Billbee',
   'channels.billbeeDesc':
-    'O Billbee não é uma loja, é a central: de lá chegam as encomendas de todos os canais de uma só vez, para que o planeamento da produção saiba o que é preciso. O Meistertracker só lê — stock, faturas e envios ficam no Billbee. Peça uma chave de API ao Billbee, ative a API na conta Billbee e crie aí uma palavra-passe de API. Assim que o Billbee estiver ativo, as ligações diretas ao Wix, Etsy e eBay ficam em pausa sozinhas: caso contrário cada encomenda chegaria duas vezes, uma pelo Billbee e outra diretamente.',
+    'O Billbee não é uma loja, é a central: de lá chegam as encomendas de todos os canais de uma só vez, para que o planeamento da produção saiba o que é preciso. O Meistertracker só lê — stock, faturas e envios ficam no Billbee. Peça uma chave de API ao Billbee, ative a API na conta Billbee e crie aí uma palavra-passe de API. Assim que o Billbee estiver ativo, as ligações diretas ao Etsy e ao eBay ficam em pausa sozinhas: caso contrário cada encomenda chegaria duas vezes, uma pelo Billbee e outra diretamente.',
   'channels.billbeeUser': 'Utilizador Billbee (e-mail)',
   'channels.billbeeApiPassword': 'Palavra-passe da API',
   'channels.billbeeStandsIn': 'O Billbee assume: {list} em pausa, para nenhuma encomenda chegar duas vezes',
