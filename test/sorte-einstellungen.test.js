@@ -1,0 +1,193 @@
+'use strict';
+// Pilzsorten als Liste, das Formular im Fenster (Option C, Phase 4).
+//
+// Die Seite Pilzsorten hatte ein langes Formular neben einer Tabelle, deren
+// Zeilen je fünf Knöpfe trugen: "+ Charge", "+ Labor", "Bearb.", "✕" und den
+// Namen ohne Knopf. Jetzt ist sie eine Liste; ein Tipp öffnet das Blatt der
+// Sorte im Teil Einstellungen, wo sie bearbeitet und gelöscht wird, und "+ Neue
+// Sorte" öffnet dasselbe Formular, im Fenster #m-ms. "Im Programm" bleibt, wo
+// es war: die Knöpfe oben auf der Seite.
+const { describe, it } = require('node:test');
+const assert = require('node:assert/strict');
+const { quelle, hebeFunktion: _hf } = require('./helpers/quelle');
+
+const APP = quelle();
+const HTML = quelle('index.html');
+const CSS = quelle('styles.css');
+
+function liste({ sorten, batches = [], cultures = [] }) {
+  const body = { innerHTML: '' };
+  new Function(
+    'document',
+    'mushroomStrains',
+    'batches',
+    'cultures',
+    `const t = (k, p) => (p ? k + JSON.stringify(p) : k);
+     const esc = (s) => String(s);
+     const renderSortenSchalter = () => {};
+     const renderStaemme = () => {};
+     const _msFillRecCopyOptions = () => {};
+     const msRecipeSummary = (ms) => '<rezept:' + ms.recBatchType + '>';
+     const WK_AN_CHEV = '<svg/>';
+     ${_hf('renderStrains', APP)}
+     renderStrains();`
+  )({ getElementById: (id) => (id === 'strains-body' ? body : null) }, sorten, batches, cultures);
+  return body.innerHTML;
+}
+
+describe('Pilzsorten als Liste', () => {
+  const SORTEN = [
+    { id: 1, name: 'Testart Alpha', kuerzel: 'TA', description: 'Testgenetik', recBatchType: 'block' },
+    { id: 2, name: 'Testart Beta', kuerzel: 'TB', imProgramm: false }
+  ];
+
+  it('hat eine Zeile je Sorte, die ihr Blatt öffnet, mit Kürzel und dem, was an ihr hängt', () => {
+    const h = liste({ sorten: SORTEN, batches: [{ strainId: 1 }, { strainId: 1 }], cultures: [{ strainId: 1 }] });
+    assert.match(
+      h,
+      /^<button type="button" class="ms-zeile" data-ms-oeffnen="1" data-find="strain:1"><span class="ms-zeile-name">Testart Alpha<\/span><span class="sl-id">TA<\/span><span class="ms-zeile-unter">Testgenetik · <rezept:block> · 2 strains\.batches · 1 strains\.cultures<\/span><svg\/><\/button>/
+    );
+  });
+
+  it('zeigt am Namen, was nicht im Programm ist, und trägt keine Knöpfe mehr in der Zeile', () => {
+    const h = liste({ sorten: SORTEN });
+    assert.match(
+      h,
+      /class="ms-zeile ms-off" data-ms-oeffnen="2"[^>]*><span class="ms-zeile-name">Testart Beta <small class="lb-paused">lb\.paused<\/small><\/span><span class="sl-id">TB<\/span><svg\/>/
+    );
+    assert.doesNotMatch(h, /onclick=|msQuickCharge|msQuickLabor|editMStrain|deleteMStrain/);
+  });
+
+  it('sagt, wenn es noch keine gibt', () => {
+    assert.equal(liste({ sorten: [] }), '<div class="empty">strains.empty</div>');
+  });
+
+  it('steht auf der Seite mit "+ Neue Sorte", unter den Knöpfen für das Programm, ohne das Formular', () => {
+    const seite = HTML.slice(HTML.indexOf('id="p-strains"'), HTML.indexOf('id="staemme-card"'));
+    assert.match(seite, /<button type="button" class="btn btn-p" id="ms-neu" data-i18n="strains\.new">/);
+    assert.match(seite, /<div class="ms-liste" id="strains-body"><\/div>/);
+    assert.ok(seite.indexOf('id="ms-schalter"') < seite.indexOf('id="strains-body"'));
+    assert.doesNotMatch(seite, /id="ms-name"|<table/);
+  });
+
+  it('öffnet mit einer Zeile das Blatt im Teil Einstellungen, mit "+ Neue Sorte" das leere Formular', () => {
+    assert.match(
+      APP,
+      /\$\('strains-body'\)\.addEventListener\('click', \(e\) => \{\s*const z = e\.target\.closest\('\[data-ms-oeffnen\]'\);\s*if \(z\) sorteOeffnen\(Number\(z\.dataset\.msOeffnen\), 'einstellungen'\);/
+    );
+    assert.match(APP, /\$\('ms-neu'\)\.addEventListener\('click', \(\) => msFormOeffnen\(null\)\);/);
+  });
+
+  it('ist eine Zeile, die ein Finger trifft', () => {
+    assert.match(CSS, /\.ms-zeile \{[^}]*min-height: var\(--tap\);/);
+  });
+});
+
+describe('Das Formular einer Pilzsorte, im Fenster', () => {
+  function fenster() {
+    const log = [];
+    const klassen = new Set();
+    const els = {
+      'm-ms': { classList: { add: (k) => klassen.add(k), remove: (k) => klassen.delete(k) } },
+      'm-ms-title': { textContent: '' },
+      'ms-name': { focus: () => log.push('fokus') }
+    };
+    const api = new Function(
+      'document',
+      'log',
+      `const t = (k) => k;
+       const cancelMStrain = () => log.push('leer');
+       const editMStrain = (id) => log.push('fuellen:' + id);
+       ${_hf('msFormOeffnen', APP)}
+       ${_hf('msFormZu', APP)}
+       return { msFormOeffnen, msFormZu };`
+    )({ getElementById: (id) => els[id] }, log);
+    return { ...api, log, offen: () => klassen.has('open'), titel: () => els['m-ms-title'].textContent };
+  }
+
+  it('geht leer auf für eine neue Sorte, gefüllt für eine, die man bearbeitet', () => {
+    const neu = fenster();
+    neu.msFormOeffnen(null);
+    assert.deepEqual(neu.log, ['leer', 'fokus']);
+    assert.equal(neu.titel(), 'strains.newTitle');
+    assert.ok(neu.offen());
+    const alt = fenster();
+    alt.msFormOeffnen(3);
+    assert.deepEqual(alt.log, ['leer', 'fuellen:3', 'fokus']);
+    assert.equal(alt.titel(), 'strains.editTitle');
+  });
+
+  it('geht zu und vergisst, was darin stand', () => {
+    const f = fenster();
+    f.msFormOeffnen(3);
+    f.msFormZu();
+    assert.equal(f.offen(), false);
+    assert.equal(f.log.at(-1), 'leer');
+  });
+
+  it('steht nach dem Blatt, mit denselben Feldern wie vorher, und Abbrechen ist immer da', () => {
+    const lb = HTML.indexOf('id="m-lb"');
+    const ms = HTML.indexOf('id="m-ms"');
+    assert.ok(lb > 0 && ms > lb, 'nach #m-lb, damit es über dem Blatt aufgeht');
+    const fenster = HTML.slice(ms, HTML.indexOf('<!-- Ein Regal-Artikel', ms));
+    for (const id of [
+      'ms-name',
+      'ms-kuerzel',
+      'ms-desc',
+      'ms-rec-type',
+      'ms-min-mc',
+      'ms-inc-max',
+      'ms-week-blocks',
+      'ms-edit-id'
+    ])
+      assert.match(fenster, new RegExp('id="' + id + '"'), id);
+    assert.match(
+      fenster,
+      /<div class="modal-btns">\s*<button type="button" class="btn" id="ms-cancel-btn" data-i18n="strains\.cancel">Abbrechen<\/button>\s*<button type="button" class="btn btn-p" id="ms-save-btn"/
+    );
+    assert.doesNotMatch(_hf('editMStrain', APP) + _hf('cancelMStrain', APP), /ms-cancel-btn/);
+  });
+
+  it('geht mit Abbrechen, einem Tipp daneben und Escape zu', () => {
+    assert.match(APP, /\$\('ms-cancel-btn'\)\.addEventListener\('click', msFormZu\);/);
+    assert.match(
+      APP,
+      /\$\('m-ms'\)\.addEventListener\('click', \(e\) => \{\s*if \(e\.target\.id === 'm-ms'\) msFormZu\(\);/
+    );
+    assert.match(APP, /'m-ms': \(\) => msFormZu\(\),/);
+    // Escape: erst das Formular, dann das Blatt darunter, je mit ihrem Schließen.
+    assert.match(APP, /'m-worklist',[\s\S]{0,400}'m-ms',\s*'m-lb'\s*\];/);
+    assert.match(APP, /else if \(id === 'm-ms'\) msFormZu\(\);\s*else if \(id === 'm-lb'\) lbSheetClose\(\);/);
+  });
+
+  it('schließt nach dem Speichern und zeigt das Neue im Blatt; gelöscht geht auch das Blatt zu', () => {
+    const speichern = _hf('saveMStrain', APP);
+    assert.match(
+      speichern,
+      /renderStrains\(\);\s*msFormZu\(\);[\s\S]*if \(_lbSheet\) lbSheetRender\(\);\s*renderBatches\(\);\s*loadLabStock\(\);/
+    );
+    // Was der Teil Einstellungen zeigt, steht gleich nach dem Speichern an der Sorte.
+    for (const k of ['recFruitDays', 'minMc', 'minPd', 'minLc', 'minSpawnKg', 'recSpawnPct'])
+      assert.match(speichern, new RegExp(k + ': num\\(rec\\.' + k));
+    assert.match(
+      _hf('deleteMStrain', APP),
+      /if \(_lbSheet && _lbSheet\.strainId === id\) lbSheetClose\(\);\s*renderBatches\(\);/
+    );
+  });
+
+  it('ist breiter als ein Fenster sonst, und am Telefon so groß wie der Schirm', () => {
+    assert.match(CSS, /#m-ms \.modal \{\s*max-width: 640px;/);
+    assert.match(CSS, /@media \(max-width: 768px\) \{\s*#m-ms \.modal,\s*#m-lb \.modal \{\s*width: 100%;/);
+    assert.match(CSS, /#m-ms \.modal-btns \{\s*position: sticky;\s*bottom: 0;/);
+  });
+});
+
+describe('Der Teil Einstellungen im Blatt über der Seite', () => {
+  it('steht dort wie auf Chargen, ohne Hilfe zum Labor und ohne den Knopf zum Ansetzen', () => {
+    const r = _hf('lbSheetRender', APP);
+    assert.match(r, /const labor = teil === 'labor';/);
+    assert.match(r, /teil === 'einstellungen'\s*\?\s*ms\s*\?\s*sorteEinstHtml\(ms\)/);
+    assert.match(_hf('lbSheetKnopf', APP), /\(st\.teil \|\| 'labor'\) === 'labor'/);
+    assert.match(APP, /if \(lbKlick\(e\) \|\| sorteEinstKlick\(e\)\) return;/);
+  });
+});

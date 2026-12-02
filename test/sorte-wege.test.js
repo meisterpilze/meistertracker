@@ -181,7 +181,7 @@ describe('Das Blatt als Ort einer Sorte', () => {
   });
 
   it('füllt am Telefon den Schirm', () => {
-    const i = CSS.indexOf('@media (max-width: 768px) {\n  #m-lb .modal {');
+    const i = CSS.indexOf('@media (max-width: 768px) {\n  #m-ms .modal,\n  #m-lb .modal {');
     assert.ok(i > 0, 'keine Regel für das Blatt am Telefon');
     const block = CSS.slice(i, CSS.indexOf('\n}\n', i));
     assert.match(block, /width: 100%;\s*max-width: none;\s*height: 100dvh;\s*max-height: none;\s*border-radius: 0;/);

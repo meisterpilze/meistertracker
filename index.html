@@ -153,6 +153,295 @@
       </div>
     </div>
 
+    <!-- Eine Pilzsorte anlegen oder bearbeiten (Option C, Phase 4): "+ Neue
+         Sorte" auf Pilzsorten und "Bearbeiten" im Teil Einstellungen ihres
+         Blatts. Dasselbe Formular, das auf der Seite stand, mit denselben ids
+         (saveMStrain, editMStrain, cancelMStrain); es liegt nach #m-lb, damit
+         es über dem Blatt aufgeht. -->
+    <div class="modal-bg" id="m-ms" role="dialog" aria-modal="true" aria-labelledby="m-ms-title" hidden>
+      <div class="modal modal-ms">
+        <h3 id="m-ms-title" data-i18n="strains.newTitle">Neue Pilzsorte</h3>
+        <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 8px">
+          <div class="g2">
+            <div>
+              <label data-i18n="strains.name">Name</label
+              ><input
+                type="text"
+                id="ms-name"
+                data-i18n-placeholder="strains.namePlaceholder"
+                placeholder="z. B. Shiitake"
+              />
+            </div>
+            <div>
+              <label data-i18n="strains.kuerzel">Kürzel (2-4 Zeichen)</label
+              ><input
+                type="text"
+                id="ms-kuerzel"
+                data-i18n-placeholder="strains.kuerzelPlaceholder"
+                placeholder="z.B. LIMA"
+                minlength="2"
+                maxlength="4"
+                style="text-transform: uppercase; width: 80px"
+              />
+            </div>
+          </div>
+          <div>
+            <label data-i18n="strains.descriptor">Genetik-Bezeichnung (z.B. Nordlicht)</label
+            ><input
+              type="text"
+              id="ms-desc"
+              data-i18n-placeholder="strains.descriptorPlaceholder"
+              placeholder="z. B. Nordlicht, Beispiel-Genetik, …"
+            />
+          </div>
+          <div style="border-top: 1px solid var(--c-border); padding-top: 10px; margin-top: 4px">
+            <div
+              style="font-size: 13px; font-weight: 600; color: var(--c-text-sec)"
+              data-i18n="strains.recHeader"
+            >
+              Standard-Anbau (optional)
+            </div>
+            <div class="fs-xs"
+              style="color: var(--c-text-muted); margin: 2px 0 8px"
+              data-i18n="strains.recHint"
+            >
+              Vorlage, die neue Chargen automatisch vorausfüllt. Kann leer bleiben — nur nötig, damit „+ Charge"
+              diese Sorte anbietet.
+            </div>
+            <select id="ms-rec-copy" onchange="msRecCopyFrom()" style="width: 100%; margin-bottom: 8px">
+              <option value="" data-i18n="strains.recCopyNone">— Rezept von anderer Sorte übernehmen —</option>
+            </select>
+            <label class="fs-meta" style="color: var(--c-text-muted)">
+              <span data-i18n="strains.recType">Anbau-Art</span>
+              <select id="ms-rec-type" onchange="msRecTypeChange()">
+                <option value="" data-i18n="strains.recNone">Kein Rezept</option>
+                <option value="block" data-i18n="strains.recBlock">Substrat-Block</option>
+                <option value="allinone" data-i18n="strains.recAllinone">All-in-One (Grain + Substrat)</option>
+                <option value="grain" data-i18n="strains.recGrain">Körnerbrut (Grain)</option>
+              </select>
+            </label>
+            <div id="ms-rec-subgroup" style="display: none; margin-top: 8px">
+              <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px">
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.substrate">Substrat-Art</span>
+                  <select id="ms-rec-substrate" onchange="msRecTypeChange()">
+                    <option value="holzkleie" data-i18n="orders.sub.holzkleie">Holz + Weizenkleie</option>
+                    <option value="cvg" data-i18n="orders.sub.cvg">Kokos / CVG</option>
+                  </select>
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.bagKg">Beutel kg (nass)</span>
+                  <input id="ms-rec-bagkg" type="number" min="0" step="0.1" value="0" oninput="msRecNeed()" />
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.rh">Hydration %</span>
+                  <input
+                    id="ms-rec-rh"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="0"
+                    oninput="msRecNeed()"
+                  />
+                </label>
+              </div>
+              <div
+                id="ms-rec-holzgroup"
+                style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px"
+              >
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.hw">Hartholz %</span>
+                  <input
+                    id="ms-rec-hw"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="75"
+                    oninput="msRecNeed()"
+                  />
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.wb">Weizenkleie %</span>
+                  <input
+                    id="ms-rec-wb"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="25"
+                    oninput="msRecNeed()"
+                  />
+                </label>
+                <!-- Only a few recipes use this, but it has to be enterable
+                     or such a recipe cannot be expressed at all. -->
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.recCornPct">Maismehl %</span>
+                  <input
+                    id="ms-rec-corn"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="0"
+                    oninput="msRecNeed()"
+                  />
+                </label>
+              </div>
+              <div
+                id="ms-rec-coirgroup"
+                style="display: none; grid-template-columns: 1fr; gap: 8px; margin-top: 8px"
+              >
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.coir">Kokos %</span>
+                  <input
+                    id="ms-rec-coir"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="100"
+                    oninput="msRecNeed()"
+                  />
+                </label>
+              </div>
+              <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 8px">
+                <input type="checkbox" id="ms-rec-gyp" style="width: auto" oninput="msRecNeed()" />
+                <span data-i18n="orders.p.gypsum">Gips (~1%)</span>
+              </label>
+              <!-- The two figures a bulk mix needs and a single bag does not:
+                   how much gypsum goes in per dry kilo, and how much spawn the
+                   finished substrate is inoculated at. -->
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px">
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.recGypsumPct">Gips % vom Trockenmix</span>
+                  <input id="ms-rec-gyppct" type="number" min="0" max="20" step="0.5" value="0" oninput="msRecNeed()" />
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.recSpawnPct">Körnerbrut % vom Substrat</span>
+                  <input id="ms-rec-spawn" type="number" min="0" max="20" step="0.5" value="0" oninput="msRecNeed()" />
+                </label>
+              </div>
+              <div class="fs-xs" id="ms-rec-ref" style="color: var(--c-text-muted); margin-top: 6px"></div>
+              <!-- What the lab should never be without while this Sorte is
+                   being grown. Per Sorte because shiitake needs two months of
+                   notice and an oyster needs a fortnight. -->
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px">
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.minSpawn">Mindestbestand Körnerbrut (kg)</span>
+                  <input id="ms-min-spawn" type="number" min="0" step="1" value="0" />
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.minLc">Mindestbestand Flüssigkultur (Gläser)</span>
+                  <input id="ms-min-lc" type="number" min="0" step="1" value="0" />
+                </label>
+                <!-- A slant is the long-term backup, a plate is what you
+                     work from, a jar of LC is what goes into grain. Three
+                     reasons to keep something, stocked in three different
+                     numbers — so three figures, not one shared with LC. -->
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.minMc">Mindestbestand Slants (Stück)</span>
+                  <input id="ms-min-mc" type="number" min="0" step="1" value="0" />
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="strains.minPd">Mindestbestand Petrischalen (Stück)</span>
+                  <input id="ms-min-pd" type="number" min="0" step="1" value="0" />
+                </label>
+              </div>
+            </div>
+            <div id="ms-rec-graingroup" style="display: none; margin-top: 8px">
+              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.grainKg">Grain kg (nass)</span>
+                  <input id="ms-rec-grainkg" type="number" min="0" step="0.01" value="0" oninput="msRecNeed()" />
+                </label>
+                <label class="fs-meta" style="color: var(--c-text-muted)">
+                  <span data-i18n="orders.p.grainRh">Grain Hydration %</span>
+                  <input
+                    id="ms-rec-grainrh"
+                    type="number"
+                    min="0"
+                    max="100"
+                    step="1"
+                    value="52"
+                    oninput="msRecNeed()"
+                  />
+                </label>
+              </div>
+            </div>
+            <div id="ms-rec-daysrow" class="g2" style="display: none; margin-top: 8px">
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="batch.incDays">Inkubationstage</span>
+                <input id="ms-rec-days" type="number" min="1" step="1" value="14" />
+              </label>
+              <!-- Distinct from incubation: rec_inc_days ends at colonisation,
+                   this is how long the bags then sit in the fruiting tent. -->
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.recFruitDays">Erntetage</span>
+                <input id="ms-rec-fruitdays" type="number" min="0" step="1" value="0" />
+              </label>
+            </div>
+            <div id="ms-rec-need" class="muted fs-meta" style="margin-top: 6px"></div>
+          </div>
+          <!-- Regale und Zelt (v122): wie lange ein Block oder Körnerbeutel
+               dieser Sorte höchstens steht, und wie viele das Zelt haben
+               soll. Leer heißt: keine Prüfung bei dieser Sorte. -->
+          <div class="ms-grenzen">
+            <div class="fs-meta ms-grenzen-t" data-i18n="strains.limitsTitle">Regale und Fruchtzelt</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.incMaxDays">Höchstens in der Inkubation (Tage)</span>
+                <input id="ms-inc-max" type="number" min="0" step="1" inputmode="numeric" />
+              </label>
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.grainMaxDays">Körnerbrut höchstens (Tage)</span>
+                <input id="ms-grain-max" type="number" min="0" step="1" inputmode="numeric" />
+              </label>
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.tentMaxDays">Höchstens im Fruchtzelt (Tage)</span>
+                <input id="ms-tent-days" type="number" min="0" step="1" inputmode="numeric" />
+              </label>
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.tentMin">Im Fruchtzelt mindestens (Blöcke)</span>
+                <input id="ms-tent-min" type="number" min="0" step="1" inputmode="numeric" />
+              </label>
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.tentMax">Im Fruchtzelt höchstens (Blöcke)</span>
+                <input id="ms-tent-max" type="number" min="0" step="1" inputmode="numeric" />
+              </label>
+            </div>
+            <p class="fs-meta muted" data-i18n="strains.limitsHelp">
+              Leer lassen heißt: keine Prüfung. Danach fragt die App „Noch da?“ und bucht nach einer Woche ohne
+              Antwort aus; im Fruchtzelt bucht sie gleich aus und zeigt es.
+            </p>
+          </div>
+          <!-- Körnerbrut-Plan (v123): wie viele Blöcke dieser Sorte pro Woche
+               entstehen sollen. Leer heißt: die App nimmt die letzten acht
+               Wochen. Daraus rechnet db.grainPlan den Körnerbrut-Bedarf. -->
+          <div class="ms-grenzen">
+            <div class="fs-meta ms-grenzen-t" data-i18n="strains.planTitle">Körnerbrut-Plan</div>
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
+              <label class="fs-meta" style="color: var(--c-text-muted)">
+                <span data-i18n="strains.weekBlocks">Blöcke pro Woche (Plan)</span>
+                <input id="ms-week-blocks" type="number" min="0" step="1" inputmode="numeric" />
+              </label>
+            </div>
+            <p class="fs-meta muted" data-i18n="strains.planHelp">
+              Leer heißt: die letzten 8 Wochen. Daraus, aus „Körnerbrut % vom Substrat“ und dem Online-Verkauf
+              rechnet die App, wie viel Körnerbrut die Sorte pro Woche braucht. Das ersetzt den Mindestbestand
+              Körnerbrut, sobald es etwas zu rechnen gibt.
+            </p>
+          </div>
+          <div class="modal-btns">
+            <button type="button" class="btn" id="ms-cancel-btn" data-i18n="strains.cancel">Abbrechen</button>
+            <button type="button" class="btn btn-p" id="ms-save-btn" data-i18n="strains.save">Pilzsorte anlegen</button>
+          </div>
+          <input type="hidden" id="ms-edit-id" value="" />
+        </div>
+      </div>
+    </div>
+
     <!-- Ein Regal-Artikel: Bestand, Rein / Raus / Zählen, Etikett (shelfSheetRender) -->
     <div class="modal-bg" id="m-shelf" role="dialog" aria-modal="true" aria-labelledby="m-shelf-title" hidden>
       <div class="modal">
@@ -3943,318 +4232,25 @@
             <div class="ms-schalter" id="ms-schalter" role="group" aria-labelledby="ms-schalter-t"></div>
             <p class="fs-meta muted" id="ms-schalter-n"></p>
           </div>
-          <div class="g2" style="align-items: start">
-            <div class="card">
-              <div class="sec" data-i18n="strains.manage">Pilzsorten verwalten</div>
-              <div style="display: flex; flex-direction: column; gap: 10px; margin-top: 8px">
-                <div class="g2">
-                  <div>
-                    <label data-i18n="strains.name">Name</label
-                    ><input
-                      type="text"
-                      id="ms-name"
-                      data-i18n-placeholder="strains.namePlaceholder"
-                      placeholder="z. B. Shiitake"
-                    />
-                  </div>
-                  <div>
-                    <label data-i18n="strains.kuerzel">Kürzel (2-4 Zeichen)</label
-                    ><input
-                      type="text"
-                      id="ms-kuerzel"
-                      data-i18n-placeholder="strains.kuerzelPlaceholder"
-                      placeholder="z.B. LIMA"
-                      minlength="2"
-                      maxlength="4"
-                      style="text-transform: uppercase; width: 80px"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label data-i18n="strains.descriptor">Genetik-Bezeichnung (z.B. Nordlicht)</label
-                  ><input
-                    type="text"
-                    id="ms-desc"
-                    data-i18n-placeholder="strains.descriptorPlaceholder"
-                    placeholder="z. B. Nordlicht, Beispiel-Genetik, …"
-                  />
-                </div>
-                <div style="border-top: 1px solid var(--c-border); padding-top: 10px; margin-top: 4px">
-                  <div
-                    style="font-size: 13px; font-weight: 600; color: var(--c-text-sec)"
-                    data-i18n="strains.recHeader"
-                  >
-                    Standard-Anbau (optional)
-                  </div>
-                  <div class="fs-xs"
-                    style="color: var(--c-text-muted); margin: 2px 0 8px"
-                    data-i18n="strains.recHint"
-                  >
-                    Vorlage, die neue Chargen automatisch vorausfüllt. Kann leer bleiben — nur nötig, damit „+ Charge"
-                    diese Sorte anbietet.
-                  </div>
-                  <select id="ms-rec-copy" onchange="msRecCopyFrom()" style="width: 100%; margin-bottom: 8px">
-                    <option value="" data-i18n="strains.recCopyNone">— Rezept von anderer Sorte übernehmen —</option>
-                  </select>
-                  <label class="fs-meta" style="color: var(--c-text-muted)">
-                    <span data-i18n="strains.recType">Anbau-Art</span>
-                    <select id="ms-rec-type" onchange="msRecTypeChange()">
-                      <option value="" data-i18n="strains.recNone">Kein Rezept</option>
-                      <option value="block" data-i18n="strains.recBlock">Substrat-Block</option>
-                      <option value="allinone" data-i18n="strains.recAllinone">All-in-One (Grain + Substrat)</option>
-                      <option value="grain" data-i18n="strains.recGrain">Körnerbrut (Grain)</option>
-                    </select>
-                  </label>
-                  <div id="ms-rec-subgroup" style="display: none; margin-top: 8px">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px">
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.substrate">Substrat-Art</span>
-                        <select id="ms-rec-substrate" onchange="msRecTypeChange()">
-                          <option value="holzkleie" data-i18n="orders.sub.holzkleie">Holz + Weizenkleie</option>
-                          <option value="cvg" data-i18n="orders.sub.cvg">Kokos / CVG</option>
-                        </select>
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.bagKg">Beutel kg (nass)</span>
-                        <input id="ms-rec-bagkg" type="number" min="0" step="0.1" value="0" oninput="msRecNeed()" />
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.rh">Hydration %</span>
-                        <input
-                          id="ms-rec-rh"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value="0"
-                          oninput="msRecNeed()"
-                        />
-                      </label>
-                    </div>
-                    <div
-                      id="ms-rec-holzgroup"
-                      style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; margin-top: 8px"
-                    >
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.hw">Hartholz %</span>
-                        <input
-                          id="ms-rec-hw"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value="75"
-                          oninput="msRecNeed()"
-                        />
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.wb">Weizenkleie %</span>
-                        <input
-                          id="ms-rec-wb"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value="25"
-                          oninput="msRecNeed()"
-                        />
-                      </label>
-                      <!-- Only a few recipes use this, but it has to be enterable
-                           or such a recipe cannot be expressed at all. -->
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.recCornPct">Maismehl %</span>
-                        <input
-                          id="ms-rec-corn"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value="0"
-                          oninput="msRecNeed()"
-                        />
-                      </label>
-                    </div>
-                    <div
-                      id="ms-rec-coirgroup"
-                      style="display: none; grid-template-columns: 1fr; gap: 8px; margin-top: 8px"
-                    >
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.coir">Kokos %</span>
-                        <input
-                          id="ms-rec-coir"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value="100"
-                          oninput="msRecNeed()"
-                        />
-                      </label>
-                    </div>
-                    <label style="display: flex; align-items: center; gap: 6px; font-size: 13px; margin-top: 8px">
-                      <input type="checkbox" id="ms-rec-gyp" style="width: auto" oninput="msRecNeed()" />
-                      <span data-i18n="orders.p.gypsum">Gips (~1%)</span>
-                    </label>
-                    <!-- The two figures a bulk mix needs and a single bag does not:
-                         how much gypsum goes in per dry kilo, and how much spawn the
-                         finished substrate is inoculated at. -->
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 8px">
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.recGypsumPct">Gips % vom Trockenmix</span>
-                        <input id="ms-rec-gyppct" type="number" min="0" max="20" step="0.5" value="0" oninput="msRecNeed()" />
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.recSpawnPct">Körnerbrut % vom Substrat</span>
-                        <input id="ms-rec-spawn" type="number" min="0" max="20" step="0.5" value="0" oninput="msRecNeed()" />
-                      </label>
-                    </div>
-                    <div class="fs-xs" id="ms-rec-ref" style="color: var(--c-text-muted); margin-top: 6px"></div>
-                    <!-- What the lab should never be without while this Sorte is
-                         being grown. Per Sorte because shiitake needs two months of
-                         notice and an oyster needs a fortnight. -->
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px">
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.minSpawn">Mindestbestand Körnerbrut (kg)</span>
-                        <input id="ms-min-spawn" type="number" min="0" step="1" value="0" />
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.minLc">Mindestbestand Flüssigkultur (Gläser)</span>
-                        <input id="ms-min-lc" type="number" min="0" step="1" value="0" />
-                      </label>
-                      <!-- A slant is the long-term backup, a plate is what you
-                           work from, a jar of LC is what goes into grain. Three
-                           reasons to keep something, stocked in three different
-                           numbers — so three figures, not one shared with LC. -->
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.minMc">Mindestbestand Slants (Stück)</span>
-                        <input id="ms-min-mc" type="number" min="0" step="1" value="0" />
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="strains.minPd">Mindestbestand Petrischalen (Stück)</span>
-                        <input id="ms-min-pd" type="number" min="0" step="1" value="0" />
-                      </label>
-                    </div>
-                  </div>
-                  <div id="ms-rec-graingroup" style="display: none; margin-top: 8px">
-                    <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.grainKg">Grain kg (nass)</span>
-                        <input id="ms-rec-grainkg" type="number" min="0" step="0.01" value="0" oninput="msRecNeed()" />
-                      </label>
-                      <label class="fs-meta" style="color: var(--c-text-muted)">
-                        <span data-i18n="orders.p.grainRh">Grain Hydration %</span>
-                        <input
-                          id="ms-rec-grainrh"
-                          type="number"
-                          min="0"
-                          max="100"
-                          step="1"
-                          value="52"
-                          oninput="msRecNeed()"
-                        />
-                      </label>
-                    </div>
-                  </div>
-                  <div id="ms-rec-daysrow" class="g2" style="display: none; margin-top: 8px">
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="batch.incDays">Inkubationstage</span>
-                      <input id="ms-rec-days" type="number" min="1" step="1" value="14" />
-                    </label>
-                    <!-- Distinct from incubation: rec_inc_days ends at colonisation,
-                         this is how long the bags then sit in the fruiting tent. -->
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.recFruitDays">Erntetage</span>
-                      <input id="ms-rec-fruitdays" type="number" min="0" step="1" value="0" />
-                    </label>
-                  </div>
-                  <div id="ms-rec-need" class="muted fs-meta" style="margin-top: 6px"></div>
-                </div>
-                <!-- Regale und Zelt (v122): wie lange ein Block oder Körnerbeutel
-                     dieser Sorte höchstens steht, und wie viele das Zelt haben
-                     soll. Leer heißt: keine Prüfung bei dieser Sorte. -->
-                <div class="ms-grenzen">
-                  <div class="fs-meta ms-grenzen-t" data-i18n="strains.limitsTitle">Regale und Fruchtzelt</div>
-                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.incMaxDays">Höchstens in der Inkubation (Tage)</span>
-                      <input id="ms-inc-max" type="number" min="0" step="1" inputmode="numeric" />
-                    </label>
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.grainMaxDays">Körnerbrut höchstens (Tage)</span>
-                      <input id="ms-grain-max" type="number" min="0" step="1" inputmode="numeric" />
-                    </label>
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.tentMaxDays">Höchstens im Fruchtzelt (Tage)</span>
-                      <input id="ms-tent-days" type="number" min="0" step="1" inputmode="numeric" />
-                    </label>
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.tentMin">Im Fruchtzelt mindestens (Blöcke)</span>
-                      <input id="ms-tent-min" type="number" min="0" step="1" inputmode="numeric" />
-                    </label>
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.tentMax">Im Fruchtzelt höchstens (Blöcke)</span>
-                      <input id="ms-tent-max" type="number" min="0" step="1" inputmode="numeric" />
-                    </label>
-                  </div>
-                  <p class="fs-meta muted" data-i18n="strains.limitsHelp">
-                    Leer lassen heißt: keine Prüfung. Danach fragt die App „Noch da?“ und bucht nach einer Woche ohne
-                    Antwort aus; im Fruchtzelt bucht sie gleich aus und zeigt es.
-                  </p>
-                </div>
-                <!-- Körnerbrut-Plan (v123): wie viele Blöcke dieser Sorte pro Woche
-                     entstehen sollen. Leer heißt: die App nimmt die letzten acht
-                     Wochen. Daraus rechnet db.grainPlan den Körnerbrut-Bedarf. -->
-                <div class="ms-grenzen">
-                  <div class="fs-meta ms-grenzen-t" data-i18n="strains.planTitle">Körnerbrut-Plan</div>
-                  <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
-                    <label class="fs-meta" style="color: var(--c-text-muted)">
-                      <span data-i18n="strains.weekBlocks">Blöcke pro Woche (Plan)</span>
-                      <input id="ms-week-blocks" type="number" min="0" step="1" inputmode="numeric" />
-                    </label>
-                  </div>
-                  <p class="fs-meta muted" data-i18n="strains.planHelp">
-                    Leer heißt: die letzten 8 Wochen. Daraus, aus „Körnerbrut % vom Substrat“ und dem Online-Verkauf
-                    rechnet die App, wie viel Körnerbrut die Sorte pro Woche braucht. Das ersetzt den Mindestbestand
-                    Körnerbrut, sobald es etwas zu rechnen gibt.
-                  </p>
-                </div>
-                <div style="display: flex; gap: 8px">
-                  <button class="btn btn-p" id="ms-save-btn" data-i18n="strains.save">Pilzsorte anlegen</button>
-                  <button class="btn" id="ms-cancel-btn" style="display: none" data-i18n="strains.cancel">
-                    Abbrechen
-                  </button>
-                </div>
-                <input type="hidden" id="ms-edit-id" value="" />
-              </div>
-            </div>
-            <div class="card">
+          <!-- Die Pilzsorten als Liste (Option C, Phase 4): eine Zeile je Sorte,
+               ein Tipp öffnet ihr Blatt, im Teil Einstellungen. Bearbeitet und
+               gelöscht wird dort, angelegt mit "+ Neue Sorte"; beides im Fenster
+               #m-ms. Hier stand eine Tabelle mit dem Formular daneben und fünf
+               Knöpfen je Zeile, von denen "+ Charge" und "+ Labor" auch im Blatt
+               stehen. -->
+          <div class="card" id="ms-liste-card">
+            <div class="ms-liste-kopf">
               <div class="sec" data-i18n="strains.list">Vorhandene Pilzsorten</div>
-              <div class="fs-meta"
-                id="strains-hint"
-                style="color: var(--c-text-muted); margin-bottom: 8px"
-                data-i18n="strains.hint"
-              >
-                Ohne angelegte Pilzsorte können keine Chargen erstellt werden.
-              </div>
-              <div style="overflow-x: auto">
-                <table>
-                  <thead>
-                    <tr>
-                      <!-- Ob eine Sorte im Programm ist, schalten die Knöpfe oben
-                           (ms-schalter). Hier stand dafür eine eigene Spalte mit
-                           Häkchen; die Zeile zeigt den Stand jetzt am Namen. -->
-                      <th data-i18n="strains.name">Name</th>
-                      <th data-i18n="strains.kuerzel">Kürzel</th>
-                      <th data-i18n="strains.descriptor">Genetik</th>
-                      <th data-i18n="strains.recipe">Rezept</th>
-                      <th data-i18n="strains.inUse">Verwendung</th>
-                      <th></th>
-                    </tr>
-                  </thead>
-                  <tbody id="strains-body"></tbody>
-                </table>
-              </div>
+              <button type="button" class="btn btn-p" id="ms-neu" data-i18n="strains.new">+ Neue Sorte</button>
             </div>
+            <div class="fs-meta"
+              id="strains-hint"
+              style="color: var(--c-text-muted); margin-bottom: 8px"
+              data-i18n="strains.hint"
+            >
+              Ohne angelegte Pilzsorte können keine Chargen erstellt werden.
+            </div>
+            <div class="ms-liste" id="strains-body"></div>
           </div>
           <!-- Stämme je Pilzsorte (v87). Eine eigene Karte statt einer Spalte in der
                Sortentabelle: die scrollt am Telefon seitwärts, und diese Liste soll

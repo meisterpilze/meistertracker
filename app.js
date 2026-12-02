@@ -10032,14 +10032,22 @@ function lbSheetRender() {
   SL_CHARGEN.vorher();
   const g = _lbChargenGruppe(sp.strainId);
   const key = g ? g.key : 'id:' + sp.strainId;
-  const labor = _lbSheet.teil !== 'chargen';
+  const teil = _lbSheet.teil;
+  const labor = teil === 'labor';
+  const ms = (mushroomStrains || []).find((x) => x.id === sp.strainId);
   document.getElementById('m-lb-title').textContent = sp.name;
   document.getElementById('m-lb-prog').textContent = t(sp.imProgramm ? 'lb.programm' : 'lb.progAus');
   document.getElementById('m-lb-kopf').innerHTML =
     sorteFaelligHtml(key, _chNachschub.get(key)) +
     sorteTeileHtml(_lbSheet.teil, key, g ? _anzahl(g) : 0, _lbFehlt(sp).length > 0);
   document.getElementById('m-lb-help').hidden = !labor;
-  document.getElementById('m-lb-items').innerHTML = labor ? _lbZeilenHtml(sp) : _lbChargenHtml(g, key);
+  document.getElementById('m-lb-items').innerHTML = labor
+    ? _lbZeilenHtml(sp)
+    : teil === 'einstellungen'
+      ? ms
+        ? sorteEinstHtml(ms)
+        : ''
+      : _lbChargenHtml(g, key);
   lbSheetKnopf(sp);
 }
 const _lbZeilenHtml = (sp, ort) => sp.items.map((i) => _lbSheetZeile(i, sp, ort)).join('');
@@ -10248,7 +10256,7 @@ function lbSheetKnopf(sp, ort) {
   const go = document.getElementById(_lbId(ort) + '-make');
   if (!go) return;
   const st = _lbVon(ort);
-  const text = st && st.teil !== 'chargen' ? _lbKnopfText(sp, ort) : '';
+  const text = st && (st.teil || 'labor') === 'labor' ? _lbKnopfText(sp, ort) : '';
   go.hidden = !text;
   go.textContent = text;
 }
@@ -15503,12 +15511,61 @@ function sorteTeileHtml(teil, key, n, fehlt, rechts) {
         ? ` <i class="sorte-fehlt" role="img" aria-label="${esc(t('sl.ch.labShort'))}" title="${esc(t('sl.ch.labShort'))}"></i>`
         : ''
     ) +
+    knopf('einstellungen', t('sl.ch.einst'), '') +
     '</div>' +
     (teil === 'chargen'
       ? `<button type="button" class="sl-link" data-sl-kopf-tun="charge" data-sl-key="${esc(key)}">${esc(t('strains.addCharge'))}</button>`
       : rechts || '') +
     '</div>'
   );
+}
+// Der Teil Einstellungen (Option C, Phase 4): was an der Sorte eingestellt
+// ist, zum Lesen, und "Bearbeiten", das Formular von Pilzsorten im Fenster
+// (msFormOeffnen). Leer Gelassenes sagt, was es heißt: keine Prüfung, der Plan
+// aus den letzten Wochen. Das Soll im Labor steht im Teil Labor, mit seinem −
+// und +, und hier nicht noch einmal. Löschen geht nur, solange nichts an ihr
+// hängt, wie vorher in der Tabelle.
+function sorteEinstHtml(ms) {
+  const zeile = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
+  const tage = (n) => (n ? esc(t('sl.ch.daysN', { n })) : '—');
+  const staemmeHier = staemmeFor(ms.id).map((x) => x.name);
+  const zeilen = [
+    zeile(t('strains.kuerzel'), `<span class="sl-id">${esc(ms.kuerzel)}</span>`),
+    zeile(t('strains.descriptor'), ms.description ? esc(ms.description) : '—'),
+    zeile(t('stamm.manage'), staemmeHier.length ? esc(staemmeHier.join(', ')) : '—'),
+    zeile(t('sl.ch.recipe'), msRecipeSummary(ms))
+  ];
+  if (ms.recBatchType)
+    zeilen.push(zeile(t('batch.incDays'), tage(ms.recIncDays)), zeile(t('strains.recFruitDays'), tage(ms.recFruitDays)));
+  const grenzen = [
+    ['strains.incMaxDays', ms.incMaxDays, tage],
+    ['strains.grainMaxDays', ms.grainMaxDays, tage],
+    ['strains.tentMaxDays', ms.tentMaxDays, tage],
+    ['strains.tentMin', ms.tentMin, String],
+    ['strains.tentMax', ms.tentMax, String]
+  ].filter(([, n]) => n != null && n !== '');
+  if (grenzen.length) for (const [k, n, wie] of grenzen) zeilen.push(zeile(t(k), esc(wie(n))));
+  else zeilen.push(zeile(t('strains.limitsTitle'), esc(t('sl.ch.limitsNone'))));
+  zeilen.push(zeile(t('strains.weekBlocks'), ms.weekBlocks != null ? esc(ms.weekBlocks) : esc(t('sl.ch.planNone'))));
+  const haengt = batches.some((b) => b.strainId === ms.id) || cultures.some((c) => c.strainId === ms.id);
+  return (
+    `<div class="sl-einst"><dl class="sl-einst-liste">${zeilen.join('')}</dl>` +
+    '<div class="sl-einst-knoepfe">' +
+    `<button type="button" class="btn" data-sorte-einst="bearbeiten" data-strain="${ms.id}">${esc(t('sl.ch.edit'))}</button>` +
+    `<button type="button" class="btn btn-r" data-sorte-einst="loeschen" data-strain="${ms.id}"` +
+    (haengt ? ` disabled title="${esc(t('strains.deleteProtected'))}"` : '') +
+    `>${esc(t('strains.delete'))}</button>` +
+    '</div></div>'
+  );
+}
+// Ein Tipp in den Teil Einstellungen, an welchem Ort er auch steht.
+function sorteEinstKlick(e) {
+  const b = e.target.closest('[data-sorte-einst]');
+  if (!b) return false;
+  const id = Number(b.dataset.strain);
+  if (b.dataset.sorteEinst === 'bearbeiten') msFormOeffnen(id);
+  else if (b.dataset.sorteEinst === 'loeschen') deleteMStrain(id);
+  return true;
 }
 // Welcher Teil der offenen Sorte auf Chargen steht. Er bleibt beim Wechsel der
 // Sorte: wer im Labor dreier Sorten nachsieht, will nicht dreimal umschalten.
@@ -15661,14 +15718,20 @@ const SL_CHARGEN = {
   // Mit dem Teil Labor offen steht er statt der Chargen da: dieselben Zeilen
   // wie im Blatt über der Seite (lbNebenHtml), mit eigenem Stand, der mit der
   // Sorte neu anfängt.
+  // Der Teil Einstellungen ebenso (sorteEinstHtml).
   statt: (g, archiv) => {
-    if (_chTeil !== 'labor' || !_chTeilt(archiv)) return null;
+    if (_chTeil === 'chargen' || !_chTeilt(archiv)) return null;
     const sp = _lbSorteVon(g.key);
     if (!sp) return null;
+    if (_chTeil === 'einstellungen') {
+      const ms = _strainByKey(g.key);
+      return ms ? sorteEinstHtml(ms) : null;
+    }
     if (!_lbNeben || _lbNeben.strainId !== sp.strainId) _lbNeben = _lbStandNeu(sp.strainId);
     return lbNebenHtml(sp);
   },
-  // Der Umschalter und alles im Teil Labor; der Rest geht an slKlick.
+  // Der Umschalter und alles in den Teilen Labor und Einstellungen; der Rest
+  // geht an slKlick.
   klick: (e) => {
     const teil = e.target.closest('[data-sorte-teil]');
     if (teil) {
@@ -15676,7 +15739,7 @@ const SL_CHARGEN = {
       renderBatches();
       return true;
     }
-    return lbKlick(e, 'ch');
+    return sorteEinstKlick(e) || lbKlick(e, 'ch');
   },
   daneben: true,
   unterzeile: (g) => {
@@ -26192,41 +26255,36 @@ function renderStrains() {
   renderStaemme();
   _msFillRecCopyOptions(parseInt((document.getElementById('ms-edit-id') || {}).value, 10) || null);
   if (!mushroomStrains.length) {
-    body.innerHTML = '<tr><td colspan="6" class="empty">' + t('strains.empty') + '</td></tr>';
+    body.innerHTML = '<div class="empty">' + esc(t('strains.empty')) + '</div>';
     return;
   }
-  // Count usage
+  // Eine Zeile je Sorte (Option C, Phase 4), ein Tipp öffnet ihr Blatt im Teil
+  // Einstellungen: dort wird sie bearbeitet und gelöscht, und "+ Charge" und
+  // "Alles ansetzen" stehen in ihren Teilen Chargen und Labor. Hier stand eine
+  // Tabelle mit diesen Knöpfen in jeder Zeile. Aus dem Programm steht es am
+  // Namen; geschaltet wird oben (ms-schalter).
   const batchCount = (id) => batches.filter((b) => b.strainId === id).length;
   const cultureCount = (id) => cultures.filter((c) => c.strainId === id).length;
   body.innerHTML = mushroomStrains
     .map((ms) => {
-      const bc = batchCount(ms.id),
-        cc = cultureCount(ms.id);
-      const inUse = bc > 0 || cc > 0;
-      const usageParts = [];
-      if (bc > 0) usageParts.push(bc + ' ' + t('strains.batches'));
-      if (cc > 0) usageParts.push(cc + ' ' + t('strains.cultures'));
-      const usageText = usageParts.join(', ') || '—';
-      // Quick-create straight from this Sorte. "+ Charge" needs a recipe;
-      // "+ Labor" only needs the Sorte (cultures carry no substrate recipe).
-      const chargeBtn = ms.recBatchType
-        ? `<button class="btn btn-sm btn-p" onclick="msQuickCharge(${ms.id})" style="padding:2px 7px" title="${t('strains.addChargeHint')}">${t('strains.addCharge')}</button> `
-        : '';
-      // Der Stand "Im Programm" steht am Namen; geschaltet wird oben
-      // (ms-schalter), wie im Labor.
+      const bc = batchCount(ms.id);
+      const cc = cultureCount(ms.id);
+      const unter = [
+        ms.description ? esc(ms.description) : '',
+        ms.recBatchType ? msRecipeSummary(ms) : '',
+        bc ? esc(bc + ' ' + t('strains.batches')) : '',
+        cc ? esc(cc + ' ' + t('strains.cultures')) : ''
+      ].filter(Boolean);
       const prog = ms.imProgramm !== false;
-      return `<tr data-find="strain:${ms.id}"${prog ? '' : ' class="ms-off"'}>
-      <td style="font-weight:500">${esc(ms.name)}${prog ? '' : ` <small class="lb-paused">${esc(t('lb.paused'))}</small>`}</td>
-      <td><span class="fs-meta" style="font-family:monospace;background:var(--c-bg);padding:2px 7px;border-radius:4px">${esc(ms.kuerzel)}</span></td>
-      <td class="fs-meta" style="color:var(--c-text-sec)">${ms.description ? esc(ms.description) : '<span style="color:var(--c-text-muted)">—</span>'}</td>
-      <td class="fs-meta" style="color:var(--c-text-sec)">${msRecipeSummary(ms)}</td>
-      <td class="fs-meta" style="color:var(--c-text-sec)">${esc(usageText)}</td>
-      <td style="white-space:nowrap">
-        ${chargeBtn}<button class="btn btn-sm" onclick="msQuickLabor(${ms.id})" style="padding:2px 7px" title="${t('strains.addLaborHint')}">${t('strains.addLabor')}</button>
-        <button class="btn btn-sm" onclick="editMStrain(${ms.id})" style="padding:2px 7px">${t('strains.editBtn')}</button>
-        <button class="btn btn-sm btn-r" onclick="deleteMStrain(${ms.id})" ${inUse ? 'disabled title="' + t('strains.deleteProtected') + '"' : ''} style="padding:2px 7px">&#x2715;</button>
-      </td>
-    </tr>`;
+      return (
+        `<button type="button" class="ms-zeile${prog ? '' : ' ms-off'}" data-ms-oeffnen="${ms.id}" data-find="strain:${ms.id}">` +
+        `<span class="ms-zeile-name">${esc(ms.name)}` +
+        (prog ? '' : ` <small class="lb-paused">${esc(t('lb.paused'))}</small>`) +
+        `</span><span class="sl-id">${esc(ms.kuerzel)}</span>` +
+        (unter.length ? `<span class="ms-zeile-unter">${unter.join(' · ')}</span>` : '') +
+        WK_AN_CHEV +
+        '</button>'
+      );
     })
     .join('');
 }
@@ -26265,6 +26323,16 @@ function saveMStrain() {
     recGrainKg: num(rec.recGrainKg, 0),
     recGrainRhPct: num(rec.recGrainRhPct, 52),
     recIncDays: num(rec.recIncDays, 14),
+    // Der Teil Einstellungen im Blatt zeigt diese gleich nach dem Speichern;
+    // ohne sie stand dort bis zum nächsten Abgleich der alte Wert.
+    recFruitDays: num(rec.recFruitDays, 0),
+    recCornPct: num(rec.recCornPct, 0),
+    recGypsumPct: num(rec.recGypsumPct, 0),
+    recSpawnPct: num(rec.recSpawnPct, 0),
+    minSpawnKg: num(rec.minSpawnKg, 0),
+    minLc: num(rec.minLc, 0),
+    minMc: num(rec.minMc, 0),
+    minPd: num(rec.minPd, 0),
     ...grenzen,
     ...plan
   };
@@ -26295,7 +26363,12 @@ function saveMStrain() {
     mushroomStrains.sort((a, b) => a.name.localeCompare(b.name));
     fillStrainSelects();
     renderStrains();
-    cancelMStrain();
+    msFormZu();
+    // Das Blatt, aus dem bearbeitet wurde, zeigt das Neue; das Labor zählt
+    // eine neue Sorte mit und ein geändertes Soll.
+    if (_lbSheet) lbSheetRender();
+    renderBatches();
+    loadLabStock();
   });
 }
 
@@ -26336,8 +26409,6 @@ function editMStrain(id) {
   msRecTypeChange();
   _msFillRecCopyOptions(id);
   document.getElementById('ms-save-btn').textContent = t('strains.saveChanges');
-  document.getElementById('ms-cancel-btn').style.display = '';
-  document.getElementById('ms-name').focus();
 }
 
 function cancelMStrain() {
@@ -26347,7 +26418,6 @@ function cancelMStrain() {
   document.getElementById('ms-edit-id').value = '';
   document.getElementById('ms-save-btn').setAttribute('data-i18n', 'strains.save');
   document.getElementById('ms-save-btn').textContent = t('strains.save');
-  document.getElementById('ms-cancel-btn').style.display = 'none';
   const sv = (eid, val) => {
     const el = document.getElementById(eid);
     if (el) el.value = val;
@@ -26380,6 +26450,22 @@ function cancelMStrain() {
   _msFillRecCopyOptions(null);
 }
 
+// Das Formular einer Pilzsorte im Fenster (Option C, Phase 4): leer für eine
+// neue ("+ Neue Sorte"), gefüllt für eine, die man im Teil Einstellungen ihres
+// Blatts bearbeitet. Es stand neben der Tabelle auf der Seite, und wer eine
+// Sorte bearbeiten wollte, suchte sie dort in der Tabelle.
+function msFormOeffnen(id) {
+  cancelMStrain();
+  if (id) editMStrain(id);
+  document.getElementById('m-ms-title').textContent = t(id ? 'strains.editTitle' : 'strains.newTitle');
+  document.getElementById('m-ms').classList.add('open');
+  document.getElementById('ms-name').focus();
+}
+function msFormZu() {
+  const m = document.getElementById('m-ms');
+  if (m) m.classList.remove('open');
+  cancelMStrain();
+}
 function deleteMStrain(id) {
   const ms = mushroomStrains.find((x) => x.id === id);
   if (!ms) return;
@@ -26392,6 +26478,10 @@ function deleteMStrain(id) {
       mushroomStrains = mushroomStrains.filter((x) => x.id !== id);
       fillStrainSelects();
       renderStrains();
+      // Gelöscht wird aus ihrem Blatt; das hat nun keine Sorte mehr.
+      if (_lbSheet && _lbSheet.strainId === id) lbSheetClose();
+      renderBatches();
+      loadLabStock();
     });
   });
 }
@@ -38023,7 +38113,12 @@ document.addEventListener('keydown', function (e) {
     // (m-move-batch moved up, above m-camscan: it also sits over the two list
     // modals below, so Escape still dismisses it before them.)
     'm-zonecheck',
-    'm-worklist'
+    'm-worklist',
+    // Das Formular einer Pilzsorte liegt über dem Blatt der Sorte, aus dem es
+    // geöffnet wurde (Option C, Phase 4); Escape nimmt erst das Formular, dann
+    // das Blatt. Beide räumen mit ihrem eigenen Schließen auf.
+    'm-ms',
+    'm-lb'
   ];
   for (const id of modals) {
     const el = document.getElementById(id);
@@ -38053,6 +38148,8 @@ document.addEventListener('keydown', function (e) {
       // naechste Aufruf faende einen halben Zustand von vorhin vor.
       else if (id === 'm-dayqty') closeDayQty();
       else if (id === 'm-rhythm') closeRhythmEditor();
+      else if (id === 'm-ms') msFormZu();
+      else if (id === 'm-lb') lbSheetClose();
       else el.classList.remove('open');
       return;
     }
@@ -38176,6 +38273,7 @@ const _Z_SCHLIESSEN = {
   'm-labfach': () => lfClose(),
   'm-kbz': () => kbzClose(),
   'm-lb': () => lbSheetClose(),
+  'm-ms': () => msFormZu(),
   'm-culture-print': () => cprClose(),
   'm-subinfo': () => closeSubstrateInfo(),
   'm-photo-annotate': () => closeAnnotate(),
@@ -39682,7 +39780,7 @@ function initEventListeners() {
   // wie auf Chargen), der Umschalter, und im Teil Chargen, was dorthin führt.
   $('m-lb').addEventListener('click', (e) => {
     if (e.target.id === 'm-lb') return lbSheetClose();
-    if (lbKlick(e)) return;
+    if (lbKlick(e) || sorteEinstKlick(e)) return;
     const teil = e.target.closest('[data-sorte-teil]');
     if (teil && _lbSheet) {
       _lbSheet.teil = teil.dataset.sorteTeil;
@@ -39747,7 +39845,17 @@ function initEventListeners() {
   $('nb-wb').addEventListener('input', nbSubSum);
   $('nb-rh').addEventListener('input', nbPreview);
   $('ms-save-btn').addEventListener('click', saveMStrain);
-  $('ms-cancel-btn').addEventListener('click', cancelMStrain);
+  $('ms-cancel-btn').addEventListener('click', msFormZu);
+  // Pilzsorten als Liste (Option C, Phase 4): "+ Neue Sorte" öffnet das
+  // Formular im Fenster, eine Zeile das Blatt der Sorte im Teil Einstellungen.
+  $('ms-neu').addEventListener('click', () => msFormOeffnen(null));
+  $('m-ms').addEventListener('click', (e) => {
+    if (e.target.id === 'm-ms') msFormZu();
+  });
+  $('strains-body').addEventListener('click', (e) => {
+    const z = e.target.closest('[data-ms-oeffnen]');
+    if (z) sorteOeffnen(Number(z.dataset.msOeffnen), 'einstellungen');
+  });
   $('btn-24').addEventListener('click', createBatch);
   // "Beimpft mit" — one control, two places. The quick dialog hides itself for
   // the camera (msqOpenScan); the manual form just arms and opens.

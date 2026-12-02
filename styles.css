@@ -6003,9 +6003,24 @@ button.lb-st {
   border-top: 1px solid var(--c-border-light);
   background: var(--c-surface);
 }
+/* Phase 4: das Formular einer Pilzsorte im Fenster (#m-ms) ebenso, und breiter
+   als ein Fenster sonst: es hat Zeilen mit drei Feldern nebeneinander. */
+#m-ms .modal {
+  max-width: 640px;
+  padding-bottom: 0;
+}
+#m-ms .modal-btns {
+  position: sticky;
+  bottom: 0;
+  margin-top: 6px;
+  padding: 12px 0 16px;
+  border-top: 1px solid var(--c-border-light);
+  background: var(--c-surface);
+}
 /* Am Telefon füllt es den Schirm, wie eine Seite: es ist der Ort einer Sorte,
    und ein Rand der Seite dahinter half dort nur, daneben zu tippen. */
 @media (max-width: 768px) {
+  #m-ms .modal,
   #m-lb .modal {
     width: 100%;
     max-width: none;
@@ -6014,8 +6029,85 @@ button.lb-st {
     border-radius: 0;
     padding-top: calc(16px + env(safe-area-inset-top, 0px));
   }
+  #m-ms .modal-btns,
   #m-lb .modal-btns {
     padding-bottom: calc(12px + env(safe-area-inset-bottom, 0px));
+  }
+}
+/* Der Teil Einstellungen (sorteEinstHtml): Begriff links, Wert rechts, darunter
+   Bearbeiten und Löschen. */
+.sl-einst {
+  padding: 8px 20px 12px;
+}
+.sl-einst-liste {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr);
+  gap: 8px 14px;
+  margin: 0;
+  font-size: var(--fs-sm);
+}
+.sl-einst-liste dt {
+  color: var(--c-text-sec);
+}
+.sl-einst-liste dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.sl-einst-knoepfe {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 16px;
+}
+#m-lb-items > .sl-einst {
+  padding: 4px 0 8px;
+}
+/* Pilzsorten als Liste (renderStrains): eine Zeile je Sorte, ein Tipp öffnet
+   ihr Blatt. */
+.ms-liste-kopf {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+}
+.ms-liste {
+  display: grid;
+  border-top: 1px solid var(--c-border-light);
+}
+.ms-zeile {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 2px 12px;
+  min-height: var(--tap);
+  padding: 10px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--c-border-light);
+  background: none;
+  color: var(--c-text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ms-zeile-name {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+.ms-zeile-unter {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  color: var(--c-text-sec);
+  font-size: var(--fs-sm);
+}
+.ms-zeile > svg {
+  grid-column: 3;
+  grid-row: 1 / span 2;
+  color: var(--c-text-muted);
+}
+@media (hover: hover) and (pointer: fine) {
+  .ms-zeile:hover {
+    background: var(--c-border-light);
   }
 }
 /* Der Name einer Sorte in der Woche (_dashPlanRowHtml): ein Knopf zu ihrem
@@ -6279,6 +6371,13 @@ button.lb-st {
     overscroll-behavior: contain;
     padding: 12px 16px 8px;
   }
+  .sl-mit-blatt .sl-einst {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 8px 16px 16px;
+  }
   .sl-mit-blatt .sl-lb {
     flex: 1;
     min-height: 0;
@@ -6379,7 +6478,8 @@ button.lb-st {
   .sl-zwei .sorte-teile {
     flex: none;
   }
-  .sl-zwei .sl-lb {
+  .sl-zwei .sl-lb,
+  .sl-zwei .sl-einst {
     flex: 1;
     min-height: 0;
     overflow-y: auto;
@@ -6415,7 +6515,8 @@ button.lb-st {
 }
 
 /* ═══ SORTE IN THE PROGRAMME ═════════════════════════════════════ */
-tr.ms-off td {
+/* Pilzsorten: eine Sorte außer Programm steht leiser in der Liste. */
+.ms-zeile.ms-off {
   opacity: 0.6;
 }
 

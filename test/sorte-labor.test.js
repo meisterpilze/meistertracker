@@ -90,6 +90,7 @@ function welt({ nachschub = {}, gruppe = { key: 'id:1', n: 2 } } = {}) {
      const lbWegLoeschen = (ort) => log.push('weg:' + (ort || 'blatt'));
      const lbProgrammAendern = () => log.push('programm');
      const goToBatch = (id) => log.push('charge:' + id);
+     const sorteEinstKlick = () => false;
      const _slStand = () => STAND;
      const STAND = { mehr: {} };
      const SL_CHARGEN_BLATT = {};
@@ -343,7 +344,7 @@ describe('Chargen und die Zahlen des Labors', () => {
 
 describe('Wie der Teil Labor auf Chargen steht', () => {
   it('rollt für sich, neben der Liste wie als Blatt, und der Umschalter ist groß genug für einen Finger', () => {
-    assert.match(CSS, /\.sl-zwei \.sl-lb \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
+    assert.match(CSS, /\.sl-zwei \.sl-lb,\s*\.sl-zwei \.sl-einst \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
     assert.match(CSS, /\.sl-mit-blatt \.sl-lb \{\s*flex: 1;\s*min-height: 0;\s*overflow-y: auto;/);
     assert.match(CSS, /\.sl-zwei \.sl-seite-zeile,\s*\.sl-zwei \.sorte-teile \{\s*flex: none;/);
     assert.match(CSS, /#ch-lb-make\[hidden\] \{\s*display: none;/);
