@@ -94,6 +94,8 @@ function setup(opts = {}) {
     pendingFile: path.join(dir, 'data', 'deploy-pending.json'),
     logFile: path.join(dir, 'data', 'deploy.log'),
     bootFile: opts.watch ? path.join(dir, 'data', 'booted.json') : undefined,
+    lockFile: opts.lock ? path.join(dir, 'data', 'deploy.lock') : undefined,
+    pid: 4242,
     backupDir,
     git: async (args) => {
       seq.push('git ' + args.join(' '));
@@ -440,6 +442,79 @@ describe('one deploy at a time', () => {
     try {
       assert.equal(await t.runner.resumePending(), 'none');
       assert.deepEqual(t.seq, []);
+    } finally {
+      t.cleanup();
+    }
+  });
+});
+
+// data/deploy.lock, shared with update_server.sh and START.bat
+// (test/deploy-lock.test.js). The runner had only its in-memory flag, so a
+// manual update during a webhook deploy reset the checkout under the chain.
+describe('the lock shared with update_server.sh and START.bat', () => {
+  const tick = () => new Promise((r) => setImmediate(r));
+  const lockFile = (t) => path.join(t.dir, 'data', 'deploy.lock');
+  const holder = (t) => {
+    try {
+      return JSON.parse(fs.readFileSync(lockFile(t), 'utf8'));
+    } catch {
+      return null;
+    }
+  };
+
+  it('waits, without touching anything, while another update holds it, and goes once it is free', async () => {
+    const t = setup({ lock: true });
+    try {
+      fs.mkdirSync(path.join(t.dir, 'data'), { recursive: true });
+      // This test process stands in for update_server.sh: it is alive.
+      const theirs = { pid: process.pid, owner: 'update_server.sh', at: new Date().toISOString() };
+      fs.writeFileSync(lockFile(t), JSON.stringify(theirs));
+      assert.equal(await t.runner.deliver({ sha: 'aaaaaaa' }), 'queued');
+      assert.deepEqual(t.seq, [], 'the deploy fetched or snapshotted under another update');
+      assert.ok(t.logs.some((l) => /queued behind update_server\.sh \(pid/.test(l.msg)));
+      assert.equal(t.timers.length, 1, 'it never looks again');
+
+      t.timers.shift()();
+      await tick();
+      assert.equal(t.spawned.length, 0, 'it went while the lock was still held');
+      fs.rmSync(lockFile(t));
+      t.timers.shift()();
+      await tick();
+      await tick();
+      assert.equal(t.spawned.length, 1);
+      assert.equal(holder(t).pid, 4242, 'the deploy runs without holding the lock');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('gives it back when the deploy ends here, and leaves it to the watcher after a hand-over', async () => {
+    const t = setup({ lock: true, watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(holder(t).owner, 'webhook-deploy');
+      const job = JSON.parse(fs.readFileSync(path.join(t.dir, 'data', 'deploy-watch.json'), 'utf8'));
+      assert.equal(job.lockFile, lockFile(t));
+      assert.equal(job.lockPid, 4242);
+      t.setState({ status: 'restarting', sha: TARGET, started: NOON().toISOString(), snapshot: NOON_SNAPSHOT });
+      t.spawned[0].child.emit('exit', 0, null);
+      assert.equal(holder(t).pid, 4242, 'released before the watcher could take it over');
+
+      const u = setup({ lock: true });
+      await u.runner.deliver({ sha: 'aaaaaaa' });
+      u.spawned[0].child.emit('exit', 1, null);
+      assert.equal(holder(u), null, 'a failed deploy kept the lock');
+      u.cleanup();
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('gives it back when the deploy stops before the chain', async () => {
+    const t = setup({ lock: true, git: async () => Promise.reject(new Error('offline')) });
+    try {
+      assert.equal(await t.runner.deliver({ sha: 'aaaaaaa' }), 'stopped');
+      assert.equal(holder(t), null);
     } finally {
       t.cleanup();
     }

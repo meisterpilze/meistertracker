@@ -61,6 +61,9 @@ function readJob(file) {
   if (job.rollback != null && !SHA.test(String(job.rollback))) throw new Error('rollback is not a full commit id');
   if (!PM2_NAME.test(String(job.pm2Name))) throw new Error('pm2Name has characters outside [A-Za-z0-9_-]');
   if (job.delivery != null && !DELIVERY_ID.test(String(job.delivery))) throw new Error('delivery is not a delivery id');
+  if (job.lockFile != null && (typeof job.lockFile !== 'string' || !Number.isInteger(job.lockPid))) {
+    throw new Error('lockFile needs the pid that holds it');
+  }
   for (const k of ['dir', 'stateFile', 'bootFile', 'started', 'snapshot']) {
     if (typeof job[k] !== 'string' || !job[k]) throw new Error(k + ' is required');
   }
@@ -201,15 +204,47 @@ function handOver(jobFile) {
   child.unref();
 }
 
+// The deploy lock (scripts/deploy-lock.js, whose file format this repeats so
+// as to need nothing but Node). The server held it until now, and the restart
+// is about to end the server, so this copy takes it over, and gives it back
+// when the record is written. Left alone when somebody else holds it.
+function takeOverLock(job, pid, now) {
+  if (!job.lockFile) return false;
+  let held = null;
+  try {
+    held = JSON.parse(fs.readFileSync(job.lockFile, 'utf8'));
+  } catch {
+    held = null;
+  }
+  if (held && held.pid !== job.lockPid) return false;
+  const tmp = job.lockFile + '.tmp.' + pid;
+  fs.writeFileSync(tmp, JSON.stringify({ pid, owner: 'webhook-deploy', at: new Date(now).toISOString() }));
+  fs.renameSync(tmp, job.lockFile);
+  return true;
+}
+
+function releaseLock(job, pid) {
+  try {
+    if (JSON.parse(fs.readFileSync(job.lockFile, 'utf8')).pid === pid) fs.rmSync(job.lockFile, { force: true });
+  } catch {
+    /* gone already */
+  }
+}
+
 // Second copy: wait until the first is gone, then restart and watch.
 async function second(jobFile, firstPid) {
   const job = readJob(jobFile);
   const d = realDeps(job);
   for (let i = 0; i < 100 && alive(firstPid); i++) await d.sleep(100);
-  await watch(job, d);
+  const locked = takeOverLock(job, process.pid, Date.now());
+  try {
+    await watch(job, d);
+  } finally {
+    if (locked) releaseLock(job, process.pid);
+  }
 }
 
-module.exports = { watch, readJob, WAIT_MS };
+module.exports = { watch, readJob, takeOverLock, releaseLock, WAIT_MS };
 
 if (require.main === module) {
   const [flag, jobFile, firstPid] = process.argv.slice(2);

@@ -15,7 +15,7 @@ const { spawn } = require('child_process');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { watch, readJob } = require('../scripts/deploy-watch.js');
+const { watch, readJob, takeOverLock, releaseLock } = require('../scripts/deploy-watch.js');
 const deployChain = require('../scripts/deploy-chain.js');
 
 const SHA = 'deadbeefdeadbeefdeadbeefdeadbeefdeadbeef';
@@ -151,6 +151,33 @@ describe('deploy-watch: the restart and the wait', () => {
   });
 });
 
+describe('deploy-watch: the deploy lock', () => {
+  const file = () => path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mt-watch-lock-')), 'deploy.lock');
+
+  it('takes it over from the server that held it, and gives back only its own', () => {
+    const lockFile = file();
+    fs.writeFileSync(lockFile, JSON.stringify({ pid: 4242, owner: 'webhook-deploy', at: 'x' }));
+    assert.equal(takeOverLock({ lockFile, lockPid: 4242 }, 777, Date.parse(STARTED)), true);
+    assert.deepEqual(JSON.parse(fs.readFileSync(lockFile, 'utf8')), {
+      pid: 777,
+      owner: 'webhook-deploy',
+      at: STARTED
+    });
+    releaseLock({ lockFile }, 778);
+    assert.ok(fs.existsSync(lockFile));
+    releaseLock({ lockFile }, 777);
+    assert.equal(fs.existsSync(lockFile), false);
+  });
+
+  it('leaves alone a lock somebody else holds', () => {
+    const lockFile = file();
+    const theirs = JSON.stringify({ pid: 999, owner: 'update_server.sh', at: STARTED });
+    fs.writeFileSync(lockFile, theirs);
+    assert.equal(takeOverLock({ lockFile, lockPid: 4242 }, 777, Date.parse(STARTED)), false);
+    assert.equal(fs.readFileSync(lockFile, 'utf8'), theirs);
+  });
+});
+
 describe('deploy-watch: the job', () => {
   const write = (job) => {
     const file = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'mt-watch-job-')), 'job.json');
@@ -215,7 +242,13 @@ describe('deploy-watch: handed over by the chain', () => {
     return { dir, bin, log, boot, state: path.join(dir, 'data', 'deploy-state.json') };
   }
 
-  async function deploy(co, crash) {
+  async function deploy(co, crash, { lockedBy } = {}) {
+    const lockFile = path.join(co.dir, 'data', 'deploy.lock');
+    if (lockedBy)
+      fs.writeFileSync(
+        lockFile,
+        JSON.stringify({ pid: lockedBy, owner: 'webhook-deploy', at: new Date().toISOString() })
+      );
     const script = path.join(co.dir, 'data', 'deploy-watch.js');
     fs.copyFileSync(path.join(__dirname, '..', 'scripts', 'deploy-watch.js'), script);
     const job = path.join(co.dir, 'data', 'deploy-watch.json');
@@ -228,7 +261,8 @@ describe('deploy-watch: handed over by the chain', () => {
         bootFile: co.boot,
         logFile: path.join(co.dir, 'data', 'deploy.log'),
         waitMs: 1500,
-        pollMs: 50
+        pollMs: 50,
+        ...(lockedBy ? { lockFile, lockPid: lockedBy } : {})
       })
     );
     const chain = deployChain.buildDeployChain({
@@ -271,7 +305,9 @@ describe('deploy-watch: handed over by the chain', () => {
       .split(/\r?\n/)
       .map((l) => l.trim())
       .filter(Boolean);
-    return { code, handedOver, record, ran };
+    // The lock goes just after the record.
+    while (lockedBy && fs.existsSync(lockFile) && Date.now() < until) await new Promise((r) => setTimeout(r, 50));
+    return { code, handedOver, record, ran, locked: fs.existsSync(lockFile) };
   }
 
   it('exits once it has handed over, and the second copy records the start', async () => {
@@ -282,6 +318,18 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.deepEqual(r.handedOver, { status: 'restarting', ...ATTEMPT });
       assert.deepEqual(r.record, { status: 'success', ...ATTEMPT });
       assert.equal(r.ran.filter((l) => l.startsWith('pm2 restart')).length, 1);
+    } finally {
+      fs.rmSync(co.dir, { recursive: true, force: true });
+    }
+  });
+
+  it('takes the deploy lock over from the server the restart ends, and gives it back', async () => {
+    // This test process stands in for the server that held it.
+    const co = checkout();
+    try {
+      const r = await deploy(co, null, { lockedBy: process.pid });
+      assert.equal(r.record.status, 'success');
+      assert.equal(r.locked, false, 'the lock was neither taken over nor given back');
     } finally {
       fs.rmSync(co.dir, { recursive: true, force: true });
     }

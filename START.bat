@@ -19,6 +19,8 @@ if not "%~1"=="--relaunched" (
     set "IS_WORKTREE=0"
     set "PREV_HEAD="
     set "UPDATE_BROKEN="
+    set "START_PID="
+    set "DEPLOY_BUSY="
     where git >nul 2>&1
     if !errorlevel! equ 0 (
         set "GIT_DIR_VAL="
@@ -62,21 +64,40 @@ if not "%~1"=="--relaunched" (
             REM This whole block was read before it started, so it is safe.
             set "PREV_HEAD="
             for /f "tokens=*" %%H in ('git rev-parse HEAD 2^>nul') do set "PREV_HEAD=%%H"
-            git fetch origin >nul 2>&1
-            if !errorlevel! equ 0 (
-                git reset --hard origin/main <nul 2>&1
-                if !errorlevel! neq 0 (
-                    echo  WARNING: git reset had errors ^(locked files?^).
-                    if defined PREV_HEAD (
-                        echo  -^> Putting back the commit that was running: !PREV_HEAD!
-                        git reset --hard !PREV_HEAD! <nul 2>&1
-                        if !errorlevel! neq 0 set "UPDATE_BROKEN=1"
-                    ) else (
-                        set "UPDATE_BROKEN=1"
-                    )
-                )
+            REM One update of this checkout at a time: the webhook deploy,
+            REM update_server.sh and this script each take data\deploy.lock
+            REM first ^(scripts\deploy-lock.js^). This window holds it, by its
+            REM process id, which node reads as its parent's; Phase 2 inherits
+            REM START_PID and gives the lock back once the server is up, and the
+            REM end of Phase 1 gives it back in any case. node runs directly
+            REM here, not under for /f, whose own cmd.exe would be the parent.
+            if exist "scripts\deploy-lock.js" (
+                set "PID_FILE=%TEMP%\meisterpilze_pid_%RANDOM%.txt"
+                node -p "process.ppid" > "!PID_FILE!" 2>nul
+                set /p START_PID=<"!PID_FILE!"
+                del "!PID_FILE!" >nul 2>&1
+                node "scripts\deploy-lock.js" take START.bat !START_PID!
+                if !errorlevel! equ 1 set "DEPLOY_BUSY=1"
+            )
+            if "!DEPLOY_BUSY!"=="1" (
+                echo  -^> Not touching this folder while that update runs.
             ) else (
-                echo  WARNING: git fetch failed. Continuing with local code.
+                git fetch origin >nul 2>&1
+                if !errorlevel! equ 0 (
+                    git reset --hard origin/main <nul 2>&1
+                    if !errorlevel! neq 0 (
+                        echo  WARNING: git reset had errors ^(locked files?^).
+                        if defined PREV_HEAD (
+                            echo  -^> Putting back the commit that was running: !PREV_HEAD!
+                            git reset --hard !PREV_HEAD! <nul 2>&1
+                            if !errorlevel! neq 0 set "UPDATE_BROKEN=1"
+                        ) else (
+                            set "UPDATE_BROKEN=1"
+                        )
+                    )
+                ) else (
+                    echo  WARNING: git fetch failed. Continuing with local code.
+                )
             )
         ) else (
             echo  WARNING: No .git directory found ^(ZIP download?^). Auto-update disabled.
@@ -85,9 +106,16 @@ if not "%~1"=="--relaunched" (
     ) else (
         echo  WARNING: Git not found, skipping code update.
     )
+    REM Another update is running: starting the server here would restart it
+    REM under that update, half-way.
     REM A failed update that could not be put back either leaves a tree that
     REM is neither version. Starting that would run code nobody wrote.
-    if "!UPDATE_BROKEN!"=="1" (
+    if "!DEPLOY_BUSY!"=="1" (
+        echo.
+        echo  ERROR: another update of this folder is running ^(see above^). Not
+        echo  starting anything while it runs. Run START.bat again once it is done.
+        set "RC=1"
+    ) else if "!UPDATE_BROKEN!"=="1" (
         echo.
         echo  ERROR: the update stopped halfway and the previous commit could not
         echo  be put back. The files are a mix of two versions; not starting them.
@@ -103,6 +131,7 @@ if not "%~1"=="--relaunched" (
         set "RC=!errorlevel!"
         del "!TMPBAT!" >nul 2>&1
     )
+    if defined START_PID if not "!DEPLOY_BUSY!"=="1" if exist "scripts\deploy-lock.js" node "scripts\deploy-lock.js" release !START_PID!
     if !RC! neq 0 ( pause )
     exit /b !RC!
 )
@@ -592,6 +621,10 @@ if not "%WORKTREE_MODE%"=="1" (
         )
     )
 )
+
+REM The update is done: give back the lock Phase 1 took ^(START_PID^) before
+REM this window waits for a key, which can be for a long time.
+if defined START_PID if exist "scripts\deploy-lock.js" node "scripts\deploy-lock.js" release !START_PID!
 
 echo.
 echo  ========================================

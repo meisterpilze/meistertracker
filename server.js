@@ -2853,8 +2853,9 @@ function deployGit(args) {
 // The GitHub webhook's deploy (scripts/deploy-runner.js). Its snapshot goes
 // through this process's own handle on the database, so it is taken by the
 // code that is running and the deploy chain never opens the live file. One
-// deploy runs at a time; a push that arrives meanwhile, or during a restore,
-// waits, across the restart if need be.
+// deploy runs at a time; a push that arrives meanwhile, during a restore, or
+// while update_server.sh or START.bat updates the checkout, waits, across the
+// restart if need be.
 const deploys = deployRunner.createDeployRunner({
   platform: process.platform,
   dir: DIR,
@@ -2864,6 +2865,9 @@ const deploys = deployRunner.createDeployRunner({
   pendingFile: path.join(DIR, 'data', 'deploy-pending.json'),
   logFile: path.join(DIR, 'data', 'deploy.log'),
   bootFile: BOOT_MARKER_FILE,
+  // Shared with update_server.sh and START.bat: one update of this checkout
+  // at a time (scripts/deploy-lock.js).
+  lockFile: path.join(DIR, 'data', 'deploy.lock'),
   backupDir: BACKUP_DIR,
   git: deployGit,
   snapshot: (dest) => {

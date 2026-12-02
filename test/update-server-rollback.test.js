@@ -240,7 +240,9 @@ describe('update_server.sh: the update, end to end', { skip: process.platform ==
       git(['config', k, v], work);
     }
     fs.mkdirSync(path.join(work, 'scripts'));
-    fs.copyFileSync(path.join(ROOT, 'scripts', 'pm2-state.js'), path.join(work, 'scripts', 'pm2-state.js'));
+    for (const f of ['pm2-state.js', 'deploy-lock.js']) {
+      fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(work, 'scripts', f));
+    }
     fs.writeFileSync(path.join(work, 'package.json'), '{"name":"t","version":"1.0.0","private":true}\n');
     fs.writeFileSync(path.join(work, 'server.js'), '// running\n');
     fs.writeFileSync(path.join(work, 'gen-cert.sh'), 'exit 1\n');
@@ -281,9 +283,15 @@ describe('update_server.sh: the update, end to end', { skip: process.platform ==
   // One update from the running commit, with `failing` commands replaced by
   // ones that exit 1. Returns what it printed, its exit code, where HEAD is,
   // and what was asked of pm2 and npm.
-  function update({ env = {}, failing = [], certs = true } = {}) {
+  function update({ env = {}, failing = [], certs = true, lock = null } = {}) {
     git(['reset', '-q', '--hard', oldHead], work);
     git(['tag', '-d', 'stable'], work);
+    const lockFile = path.join(work, 'data', 'deploy.lock');
+    fs.rmSync(lockFile, { force: true });
+    if (lock) {
+      fs.mkdirSync(path.dirname(lockFile), { recursive: true });
+      fs.writeFileSync(lockFile, lock);
+    }
     fs.rmSync(path.join(work, 'certs'), { recursive: true, force: true });
     if (certs) {
       fs.mkdirSync(path.join(work, 'certs'));
@@ -317,6 +325,7 @@ describe('update_server.sh: the update, end to end', { skip: process.platform ==
     return {
       status: r.status,
       out: r.stdout + r.stderr,
+      lock: fs.existsSync(lockFile) ? fs.readFileSync(lockFile, 'utf8') : null,
       head: git(['rev-parse', 'HEAD'], work).stdout.trim(),
       stable: git(['rev-parse', '-q', '--verify', 'stable'], work).stdout.trim(),
       starts: calls.filter((c) => c.startsWith('pm2 start')).length,
@@ -361,6 +370,31 @@ describe('update_server.sh: the update, end to end', { skip: process.platform ==
     assert.equal(r.head, oldHead, r.out);
     assert.equal(r.starts, 2, 'the previous version was not started again\n' + r.out);
     assert.match(r.out, /Rolled back\. The previous version is running again\./);
+  });
+
+  it('leaves the checkout and pm2 alone while another update holds the lock', () => {
+    // data/deploy.lock (scripts/deploy-lock.js), held by a live process: this
+    // test, standing in for the webhook deploy's server.
+    const theirs = JSON.stringify({ pid: process.pid, owner: 'webhook-deploy', at: new Date().toISOString() });
+    const r = update({ lock: theirs });
+    assert.equal(r.status, 1, r.out);
+    assert.match(r.out, /webhook-deploy \(pid \d+, since [^)]*\) is updating this checkout/);
+    assert.equal(r.head, oldHead, 'it reset the checkout under the other update');
+    assert.deepEqual(
+      r.calls.filter((c) => /^(pm2 (delete|start)|npm)/.test(c)),
+      []
+    );
+    assert.equal(r.lock, theirs, 'it took or removed a lock it does not hold');
+  });
+
+  it('takes over a lock whose holder is gone, and gives the lock back when it ends', () => {
+    const gone = JSON.stringify({ pid: 2147483646, owner: 'START.bat', at: new Date().toISOString() });
+    const r = update({ lock: gone });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.lock, null, 'the lock outlived the update');
+    const failed = update({ failing: ['chmod'] });
+    assert.equal(failed.status, 1);
+    assert.equal(failed.lock, null, 'the lock outlived a failed update');
   });
 
   it('carries on when only pm2 save fails', () => {

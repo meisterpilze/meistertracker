@@ -249,6 +249,25 @@ stayed_up() {
     [ "${now%% *}" = "online" ] && [ "${now##* }" -le "${1##* }" ]
 }
 
+# One update of this checkout at a time. The GitHub webhook deploy, this
+# script and START.bat each take data/deploy.lock first (scripts/deploy-lock.js
+# says how a stale one is told apart). Without it a run during a webhook deploy
+# reset and reinstalled the checkout under the deploy's install or preflight,
+# and one restart killed the other half-way. Held until the script exits.
+take_deploy_lock() {
+    if [ ! -f scripts/deploy-lock.js ]; then return 0; fi
+    local holder rc=0
+    holder="$(node scripts/deploy-lock.js take update_server.sh $$)" || rc=$?
+    if [ "$rc" -eq 1 ]; then
+        echo "Error: $holder is updating this checkout. Try again once it has finished."
+        exit 1
+    elif [ "$rc" -ne 0 ]; then
+        echo "  -> WARNING: the deploy lock could not be taken; carrying on without it."
+        return 0
+    fi
+    trap 'node scripts/deploy-lock.js release $$ >/dev/null 2>&1 || true' EXIT
+}
+
 # The commit that was running before this update, read before the fetch. The
 # one to go back to when the update fails, and the one a crash rolls back to.
 PREV_HEAD=""
@@ -336,6 +355,7 @@ do_update() {
     echo "==== Meisterpilze Server — Update & Restart ===="
     check_node
     ensure_pm2
+    take_deploy_lock
 
     if [ "$IS_WORKTREE" = true ]; then
         echo "[1/6] Skipping git pull (worktree mode)."
@@ -423,6 +443,8 @@ do_start() {
     echo "==== Meisterpilze Server — Start ===="
     check_node
     ensure_pm2
+    # Its restart would end a webhook deploy's chain half-way.
+    take_deploy_lock
 
     # Ensure dependencies are installed
     if [ -f package.json ] && [ ! -d node_modules ]; then
