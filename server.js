@@ -192,6 +192,17 @@ const PRINT_BRIDGE_URL_ENV = (process.env.PRINT_BRIDGE_URL || '').replace(/\/+$/
 const PRINT_BRIDGE_TOKEN_ENV = process.env.PRINT_BRIDGE_TOKEN || '';
 
 const MAX_BODY_SIZE = 5 * 1024 * 1024; // 5 MB max request body
+// What a route that answers without a session reads at most: login, setup and
+// OAuth, whose bodies are a few hundred bytes. They buffer the body before
+// they can check anything, so with MAX_BODY_SIZE forty slow 5 MB logins held
+// 200 MB of memory. See also UNAUTH_BODY_MS.
+const PUBLIC_BODY_SIZE = 16 * 1024;
+// How long a request without a session has to send its body. PORT_LIMITS gives
+// a request a quarter of an hour, so that a 40 MB original or a 50 MB backup
+// makes it over a slow phone; those come with a session. Without one, a body
+// is a login, an OAuth exchange or a webhook, and a connection that dribbles
+// one in is only holding the connection and its buffer. See bodyDeadline.
+const UNAUTH_BODY_MS = 30 * 1000;
 const SESSION_TTL_SECONDS = db.SESSION_TTL_MS / 1000; // keep in sync with db.js
 const TRUST_PROXY = process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1';
 
@@ -751,13 +762,19 @@ function writeData(data, wer) {
 // batch is an array and the SDK answers anything else malformed, and the order
 // import, which also takes a bare array of orders. Every other route uses
 // jsonBody.
-function anyJsonBody(req, res, cb) {
+function anyJsonBody(req, res, cb, limit = MAX_BODY_SIZE) {
+  // A body announced as too large is refused before a byte of it is read.
+  if (Number(req.headers['content-length']) > limit) {
+    jsonErr(res, 413, 'Payload too large');
+    req.destroy();
+    return;
+  }
   const body = [];
   let sz = 0;
   let aborted = false;
   req.on('data', (c) => {
     sz += c.length;
-    if (sz > MAX_BODY_SIZE) {
+    if (sz > limit) {
       aborted = true;
       jsonErr(res, 413, 'Payload too large');
       req.destroy();
@@ -806,22 +823,32 @@ function anyJsonBody(req, res, cb) {
 // read `data.<field>` without checking what `data` is, so null would throw, and
 // a number, a string or an array would pass as a body with no fields: a 200
 // that changed nothing.
-function jsonBody(req, res, cb) {
-  anyJsonBody(req, res, (e, data) => {
-    if (data === null || typeof data !== 'object' || Array.isArray(data)) {
-      jsonErr(res, 400, 'Request body must be a JSON object');
-      return;
-    }
-    cb(null, data);
-  });
+function jsonBody(req, res, cb, limit) {
+  anyJsonBody(
+    req,
+    res,
+    (e, data) => {
+      if (data === null || typeof data !== 'object' || Array.isArray(data)) {
+        jsonErr(res, 400, 'Request body must be a JSON object');
+        return;
+      }
+      cb(null, data);
+    },
+    limit
+  );
 }
-function formBody(req, res, cb) {
+function formBody(req, res, cb, limit = MAX_BODY_SIZE) {
+  if (Number(req.headers['content-length']) > limit) {
+    jsonErr(res, 413, 'Payload too large');
+    req.destroy();
+    return;
+  }
   const body = [];
   let sz = 0;
   let aborted = false;
   req.on('data', (c) => {
     sz += c.length;
-    if (sz > MAX_BODY_SIZE) {
+    if (sz > limit) {
       aborted = true;
       jsonErr(res, 413, 'Payload too large');
       req.destroy();
@@ -843,6 +870,26 @@ function formBody(req, res, cb) {
     }
     cb(null, parsed);
   });
+}
+// Ends a request whose body has not fully arrived within `ms`. Returns a
+// function that lifts the deadline again, for a caller whose credentials turn
+// out to be good (CalDAV, /mcp). A request whose body is in is left alone,
+// however long its answer takes.
+function bodyDeadline(req, ms) {
+  const timer = setTimeout(() => {
+    if (!req.complete) req.destroy();
+  }, ms);
+  timer.unref();
+  const lift = () => clearTimeout(timer);
+  req.once('close', lift);
+  return lift;
+}
+// jsonBody and formBody for the routes anyone may call: PUBLIC_BODY_SIZE.
+function publicJsonBody(req, res, cb) {
+  jsonBody(req, res, cb, PUBLIC_BODY_SIZE);
+}
+function publicFormBody(req, res, cb) {
+  formBody(req, res, cb, PUBLIC_BODY_SIZE);
 }
 
 function verifyPkce(codeVerifier, storedCodeChallenge) {
@@ -5661,6 +5708,7 @@ function caldavLogin(req, res, caldavIP) {
   }
   // Clear attempts on successful auth
   refundLoginKdfToken(caldavIP);
+  if (req.liftBodyDeadline) req.liftBodyDeadline();
   const successKey = caldavUser.username.toLowerCase();
   clearLoginAttempts(successKey + '@' + caldavIP);
   clearLoginAttemptsPerUser(successKey);
@@ -7086,6 +7134,16 @@ function handleRequest(req, res) {
     res.end('{"error":"Too many requests"}');
     return;
   }
+  // Without a session a request has UNAUTH_BODY_MS for its body, not the
+  // quarter of an hour PORT_LIMITS gives an upload. CalDAV and /mcp lift it
+  // once their own credentials check out.
+  let hasSession = false;
+  try {
+    hasSession = !!checkAuth(req);
+  } catch {
+    /* no database to ask: the route below will say so */
+  }
+  req.liftBodyDeadline = hasSession ? null : bodyDeadline(req, UNAUTH_BODY_MS);
 
   // R-18: optional access logging — wires up at request entry so we capture
   // the round-trip even when downstream code throws before res.end().
@@ -7236,7 +7294,7 @@ function handleRequest(req, res) {
         res.end('{"error":"too_many_requests"}');
         return;
       }
-      jsonBody(req, res, (e, data) => {
+      publicJsonBody(req, res, (e, data) => {
         if (e) return;
         try {
           const redirectUris = data.redirect_uris;
@@ -7346,7 +7404,7 @@ function handleRequest(req, res) {
         return;
       }
       const ct = (req.headers['content-type'] || '').split(';')[0].trim();
-      const parser = ct === 'application/json' ? jsonBody : formBody;
+      const parser = ct === 'application/json' ? publicJsonBody : publicFormBody;
       parser(req, res, (e, data) => {
         if (e) return;
         try {
@@ -7740,6 +7798,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       res.end('{"error":"unauthorized"}');
       return;
     }
+    if (req.liftBodyDeadline) req.liftBodyDeadline();
     if (!checkMcpRate(req)) {
       res.writeHead(429, { 'Content-Type': 'application/json', 'Retry-After': '60' });
       res.end('{"error":"rate limit exceeded"}');
@@ -7895,7 +7954,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       jsonErr(res, 403, 'setup must run from localhost or with a valid X-Setup-Token header');
       return;
     }
-    jsonBody(req, res, (e, data) => {
+    publicJsonBody(req, res, (e, data) => {
       if (e) {
         jsonErr(res, 400, e.message);
         return;
@@ -7926,7 +7985,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   }
 
   if (url === '/api/auth/login' && req.method === 'POST') {
-    jsonBody(req, res, (e, data) => {
+    publicJsonBody(req, res, (e, data) => {
       if (e) {
         jsonErr(res, 400, e.message);
         return;
@@ -13743,10 +13802,11 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     // POST — acknowledge unconditionally and fast: eBay retries, and eventually
     // disables, an endpoint that errors or stalls. Read the body directly instead
     // of via jsonBody(), which answers malformed JSON with a 400 of its own.
+    // A notification is under a kilobyte, and anyone can send one.
     let body = '';
     req.on('data', (c) => {
       body += c;
-      if (body.length > MAX_BODY_SIZE) {
+      if (body.length > PUBLIC_BODY_SIZE) {
         log('error', 'eBay deletion notification oversized — dropped');
         req.destroy();
       }
@@ -14448,6 +14508,19 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       jsonErr(res, 500, 'webhook secret not configured');
       return;
     }
+    // Asked before the body is buffered: GitHub always sends both, and nothing
+    // without them is worth holding up to MAX_BODY_SIZE for. That limit stays,
+    // because a push of many commits carries a long list of them.
+    const sig = req.headers['x-hub-signature-256'];
+    if (!sig) {
+      jsonErr(res, 401, 'missing signature');
+      return;
+    }
+    if (Number(req.headers['content-length']) > MAX_BODY_SIZE) {
+      jsonErr(res, 413, 'Payload too large');
+      req.destroy();
+      return;
+    }
     // Buffers, not a string: the HMAC must be computed over the exact bytes
     // GitHub signed. `raw += c` decoded each chunk separately, so a push payload
     // over ~64 KiB containing a non-ASCII commit message got a U+FFFD at the
@@ -14474,11 +14547,6 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       // bubble to `uncaughtException` and terminate the process.
       try {
         const rawBody = Buffer.concat(rawChunks);
-        const sig = req.headers['x-hub-signature-256'];
-        if (!sig) {
-          jsonErr(res, 401, 'missing signature');
-          return;
-        }
         const expected = 'sha256=' + crypto.createHmac('sha256', secret).update(rawBody).digest('hex');
         // Length check first — timingSafeEqual throws RangeError on mismatched
         // byte lengths, and the attacker controls the X-Hub-Signature-256
@@ -16270,6 +16338,7 @@ const PORT_LIMITS = {
   // From the first byte of a request until its last body byte (Node's
   // requestTimeout). The largest bodies, an original photo of 40 MB and a
   // backup of 50 MB to restore, still make it at half a megabit per second.
+  // A request without a session has UNAUTH_BODY_MS instead (handleRequest).
   requestMs: 15 * 60 * 1000,
   // How often Node looks for requests past their deadline.
   checkMs: 5 * 1000,
