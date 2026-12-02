@@ -2505,7 +2505,10 @@ function createMcpServer(database, onWrite, printer) {
         .enum(['minimal', 'sorte', 'full'])
         .optional()
         .describe('Label detail level (default: sorte). minimal=barcode+ID, sorte=+strain/notes, full=+due date'),
-      qr: z.boolean().optional().describe('Use QR code instead of barcode (default: false)'),
+      qr: z
+        .boolean()
+        .optional()
+        .describe('Use QR code instead of barcode (default: true — bag labels print with QR; set false for a barcode)'),
       bagFrom: z.number().optional().describe('Start of bag range (1-based, inclusive)'),
       bagTo: z.number().optional().describe('End of bag range (1-based, inclusive)'),
       preview: z.boolean().optional().describe('If true, return ZPL string without sending to printer (default: false)')
@@ -2525,7 +2528,7 @@ function createMcpServer(database, onWrite, printer) {
 
         const barcodes = db.assignBarcodes(database, 'bag', bags);
         const detail = params.detail || 'sorte';
-        const useQr = params.qr || false;
+        const useQr = params.qr !== false;
 
         // Jeder Beutel traegt sein eigenes Gewicht -- siehe bagLabelKg in app.js.
         const zpl = bags
