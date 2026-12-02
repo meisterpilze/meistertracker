@@ -1977,14 +1977,20 @@ function savePhotoToDisk(reportId, photo, authUser) {
   // baut der Server selbst. Die Pruefung steht hier trotzdem, weil ein Ordner-
   // name aus einem Aufrufer der Weg aus dem Verzeichnis heraus waere.
   if (!/^[A-Za-z0-9_-]+$/.test(String(reportId))) throw new Error('photo: invalid scope');
-  const main = _parseImageDataUrl(photo.data_url);
+  let main = _parseImageDataUrl(photo.data_url);
   if (!main) throw new Error('photo: invalid data_url (must be data:image/jpeg;base64,...)');
   if (!_isJpegMagic(main)) throw new Error('photo: payload is not a JPEG');
   if (main.length > PHOTO_MAX_BYTES) throw new Error('photo: too large (max 5 MB)');
-  const thumb = _parseImageDataUrl(photo.thumb_data_url || photo.data_url);
+  let thumb = _parseImageDataUrl(photo.thumb_data_url || photo.data_url);
   if (!thumb) throw new Error('photo: invalid thumb_data_url');
   if (!_isJpegMagic(thumb)) throw new Error('photo: thumb is not a JPEG');
   if (thumb.length > PHOTO_THUMB_MAX_BYTES) throw new Error('photo: thumb too large (max 200 KB)');
+  // Where the photo was taken does not go to disk. The app sends a picture it
+  // drew on a canvas, which carries no metadata; any other client sends what
+  // it has, a phone photo from the gallery with GPS in its EXIF and the video
+  // of a motion photo behind it. The same scrub as for an original.
+  main = jpegLocation.scrubLocation(main).buf;
+  thumb = jpegLocation.scrubLocation(thumb).buf;
 
   // R-15: enforce the photo-directory size cap before writing. The cached
   // total is refreshed every 5 minutes; we add the about-to-be-written
