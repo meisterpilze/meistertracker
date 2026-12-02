@@ -8202,7 +8202,9 @@ function readTaskById(db, id) {
     caldavSynced: r.caldav_synced,
     private: r.private === 1,
     recurrence: r.recurrence || null,
-    recurrenceUntil: r.recurrence_until || null
+    recurrenceUntil: r.recurrence_until || null,
+    // The pushes write this row, and taskToVTODO writes 0 for a row without it.
+    sequence: r.sequence || 0
   };
 }
 
