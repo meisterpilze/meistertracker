@@ -7563,15 +7563,23 @@ function altesEtikettAufnehmen(db, barcode) {
   return { id: a.entity_id, barcode: neu };
 }
 
-function deleteLastScanEntries(db, n) {
+// The newest n scans of one user, and only theirs. This used to take the newest
+// n rows of the whole log: with several people scanning at once, undoing your
+// own last moves took back a colleague's. The app's undo deletes each entry by
+// its id (locUndo); this is what is left for "my last n". Without a user it
+// takes back nothing. Returns how many rows went.
+function deleteLastScanEntries(db, n, userId) {
   db.exec('BEGIN');
   try {
-    db.prepare('DELETE FROM scan_log WHERE id IN (SELECT id FROM scan_log ORDER BY id DESC LIMIT ?)').run(n);
+    const r = db
+      .prepare('DELETE FROM scan_log WHERE id IN (SELECT id FROM scan_log WHERE user_id = ? ORDER BY id DESC LIMIT ?)')
+      .run(userId ?? null, n);
     // P-06: rows removed — incremental update not possible without re-reading,
     // so invalidate and let the next read rebuild from scratch.
     invalidateBagZoneCache(db);
     incrementDataVersion(db);
     db.exec('COMMIT');
+    return Number(r.changes);
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;

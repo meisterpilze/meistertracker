@@ -10039,9 +10039,10 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   if (req.method === 'DELETE' && scanLastMatch) {
     if (requireAdmin(req, res)) return;
     try {
-      db.deleteLastScanEntries(database, parseInt(scanLastMatch[1]));
+      // The caller's own last N, not the newest N of everyone (db.deleteLastScanEntries).
+      const deleted = db.deleteLastScanEntries(database, parseInt(scanLastMatch[1]), req.authUser.user_id);
       broadcastSSE(res);
-      jsonOk(res);
+      jsonOk(res, { ok: true, deleted });
     } catch (err) {
       safeErr(res, err);
     }
