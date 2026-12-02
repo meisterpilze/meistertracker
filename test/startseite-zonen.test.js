@@ -238,19 +238,38 @@ describe('Startseite — Was ansteht', () => {
     'zoneDisplayName',
     'planKind',
     '_planBtn',
-    `const WK_AN_CHEV = '<svg/>';\n${lift('_wkAnBtn')}\n${lift('_wkAnRowHtml')}\nreturn _wkAnRowHtml;`
+    '_strainByKey',
+    `const WK_AN_CHEV = '<svg/>';\n${lift('_planSorte')}\n${APP.match(/^const _planSorteAttrs = .*;$/m)[0]}\n` +
+      `${lift('_wkAnBtn')}\n${lift('_wkAnRowHtml')}\nreturn _wkAnRowHtml;`
   )(
     (x) => String(x),
     (k) => k,
     (k, n) => n + ' Beutel',
     (z) => 'Zone ' + z,
     (it) => PLAN_KINDS[it.kind] || null,
-    (it) => BTNS[(PLAN_KINDS[it.kind] || { btn: '' }).btn](it)
+    (it) => BTNS[(PLAN_KINDS[it.kind] || { btn: '' }).btn](it),
+    (key) => ({ 'id:1': { id: 1 }, 'id:2': { id: 2 } })[key] || null
   );
 
   it('says the verdict first and the Sorte second for a gap in the supply', () => {
     const now = row({ kind: 'supply', label: 'Testart Alpha', overdue: true, task: { key: 'id:1', supply: 'now' } });
-    assert.match(now, /^<button type="button" class="wk-an-zeile" data-action="supply-make-grain" data-sorte="id:1">/);
+    // Die Zeile öffnet das Blatt der Sorte, im Labor (Option C, Phase 3); der
+    // Knopf zum Ansetzen steht dort zuoberst.
+    assert.match(
+      now,
+      /^<button type="button" class="wk-an-zeile" data-action="sorte-open" data-strain="1" data-teil="labor">/
+    );
+    // Ohne Eintrag in Pilzsorten kein Blatt: dann bleibt es beim Knopf von vorher.
+    const fremd = row({
+      kind: 'supply',
+      label: 'Alte Sorte',
+      overdue: true,
+      task: { key: 'n:alte sorte', supply: 'now' }
+    });
+    assert.match(
+      fremd,
+      /^<button type="button" class="wk-an-zeile" data-action="supply-make-grain" data-sorte="n:alte sorte">/
+    );
     assert.match(now, /class="wk-an-was rot">batch\.supply\.now<span class="wk-an-wer">Testart Alpha<\/span>/);
     const later = row({
       kind: 'supply',

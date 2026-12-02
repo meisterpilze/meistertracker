@@ -180,6 +180,7 @@ function seite({ species, board = null, shelf = [], supply = [], geladen = true,
     '_obDay',
     'shelfItems',
     'buildSupplyTasks',
+    '_strainByKey',
     `let _lbData = ${JSON.stringify(geladen ? { species } : null)};
      let _bdBoard = ${JSON.stringify(board)};
      let _bdHtml = '';
@@ -195,7 +196,9 @@ function seite({ species, board = null, shelf = [], supply = [], geladen = true,
     (n) => String(n),
     (d) => 'am ' + d,
     shelf,
-    () => supply
+    () => supply,
+    // Pilzsorten kennt Testart Gamma (id:9), eine Sorte nur mit Namen nicht.
+    (key) => (key === 'id:9' ? { id: 9 } : null)
   );
   return els['bd-list'].innerHTML;
 }
@@ -272,6 +275,21 @@ describe('Bedarf: what the page shows', () => {
     assert.match(h, /data-bd-supply="id:9" data-bd-korn="0">todo\.makeBatch</);
   });
 
+  it('lets the name of a Sorte with nothing on the way open its panel, like every Sorte on the page', () => {
+    const h = seite({
+      species: [],
+      supply: [
+        { key: 'id:9', name: 'Testart Gamma', supply: 'now', taskAction: 'make-grain' },
+        { key: 'n:alte sorte', name: 'Alte Sorte', supply: 'now', taskAction: 'make-grain' }
+      ]
+    });
+    assert.match(
+      h,
+      /<button type="button" data-bd-art="9" class="np-main bd-open"><span class="np-what">Testart Gamma</
+    );
+    assert.match(h, /<div class="np-main"><span class="np-what">Alte Sorte</, 'no Pilzsorten row, no panel');
+  });
+
   it('folds away the Sorten with enough grain spawn, under the week', () => {
     const species = [art(1, 'Testart Alpha', [feld('GSKG', { make: 0, have: 9, plan: plan() })])];
     const zu = seite({ species });
@@ -294,7 +312,7 @@ describe('Bedarf: what a tap does', () => {
         calls.push([name, ...a]);
     const klick = new Function(
       'lbAnsetzen',
-      'lbSheetOpen',
+      'sorteOeffnen',
       'kbpOeffnen',
       'go',
       'openStab',
