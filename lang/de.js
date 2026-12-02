@@ -2742,6 +2742,7 @@ window.LANG['de'] = {
   'stage.spawn': 'Spawn',
   'stage.incubation': 'Inkubation',
   'stage.fruiting': 'Fruchtung',
+  'stage.new': 'Neu, noch ohne Platz',
   'dash.splitBatches.stale': '> 24 h unbewegt',
   // Scan log
   'log.entries': '{n} Eintr\u00e4ge',

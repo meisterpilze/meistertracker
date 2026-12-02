@@ -4149,7 +4149,9 @@ function isContamLoc(loc) {
   const z = loc ? ZONE_BY_ID[toZone(loc)] : null;
   return !!(z && z.role === 'contaminated');
 }
-function _statusFromCounts(c, hasScans, batchType) {
+// neu: bags of the batch that never had a place (see _buildStatusByBatch). They
+// stand in no zone, so c does not count them.
+function _statusFromCounts(c, hasScans, batchType, neu = 0) {
   let total = 0;
   for (const k in c) total += c[k];
   const byRole = {};
@@ -4169,6 +4171,11 @@ function _statusFromCounts(c, hasScans, batchType) {
   } else if (byRole.spawn > 0) {
     status = 'SPAWN RUN';
     action = t('status.action.monitorSpawn');
+  } else if (neu > 0) {
+    // Printed, and not on any shelf yet: since #887 and #891 that is every new
+    // batch until someone scans its Fach and then its bags. It is running;
+    // EMPTY would put it in the archive, where nobody looks for fresh grain.
+    status = 'NEW';
   } else if (byRole.contaminated > 0) {
     status = 'CONTAM';
     action = t('status.action.discard');
@@ -4176,7 +4183,7 @@ function _statusFromCounts(c, hasScans, batchType) {
     // Scan events exist for this batch but no remaining bags — DONE
     status = 'DONE';
   }
-  return { c, total, status, action };
+  return { c, total, status, action, neu };
 }
 function _buildStatusByBatch() {
   // For each batch, find the last scan-log event per bag. Pre-bucket by
@@ -4184,7 +4191,13 @@ function _buildStatusByBatch() {
   // by server id (see db.js getScanLog ORDER BY s.id), so a simple
   // forward iteration makes the highest-id entry win for each bag.
   const lastByBatchBag = new Map(); // batchId -> Map<bagKey, event>
+  // Bags that ever had a place: an ADD, MOVE or REMOVE, as in
+  // buildLastPlacementByBag, whatever batch the entry names (a contamination
+  // report filed by bag only books the bag out without one).
+  const gestellt = new Set();
   for (const e of scanLog) {
+    if (e.bag && (e.action === 'ADD' || e.action === 'MOVE' || e.action === 'MOVE_BATCH' || e.action === 'REMOVE'))
+      gestellt.add(String(e.bag).toUpperCase());
     if (!e.batch) continue;
     let m = lastByBatchBag.get(e.batch);
     if (!m) {
@@ -4197,7 +4210,13 @@ function _buildStatusByBatch() {
   // batch -> type, so stageOf() can tell grain from a block without a lookup
   // inside the per-zone loop.
   const typeById = new Map();
-  for (const b of batches) typeById.set(b.batchId, b.batchType);
+  // And how many of its bags never had a place.
+  const neuById = new Map();
+  for (const b of batches) {
+    typeById.set(b.batchId, b.batchType);
+    const neu = (b.bags || []).filter((bag) => !gestellt.has(String(bag).toUpperCase())).length;
+    if (neu) neuById.set(b.batchId, neu);
+  }
   const out = new Map();
   for (const [batchId, m] of lastByBatchBag) {
     const c = {};
@@ -4207,7 +4226,12 @@ function _buildStatusByBatch() {
       const tz = toZone(e.to);
       if (tz && c[tz] !== undefined) c[tz]++;
     }
-    out.set(batchId, _statusFromCounts(c, true, typeById.get(batchId)));
+    out.set(batchId, _statusFromCounts(c, true, typeById.get(batchId), neuById.get(batchId) || 0));
+  }
+  // A batch without a single scan whose bags are printed and wait for a place.
+  for (const [batchId, neu] of neuById) {
+    if (out.has(batchId)) continue;
+    out.set(batchId, _statusFromCounts(_emptyStatus().c, false, typeById.get(batchId), neu));
   }
   return out;
 }
@@ -4215,7 +4239,7 @@ function getStatus(id) {
   if (!_statusByBatch) _statusByBatch = _buildStatusByBatch();
   const cached = _statusByBatch.get(id);
   if (cached) return cached;
-  // No scan events for this batch yet — return EMPTY.
+  // No scan events for this batch and no bag waiting for a place — EMPTY.
   return _emptyStatus();
 }
 const getHarvested = (id) => harvests.filter((h) => h.batch === id).reduce((s, h) => s + (h.grams || 0), 0);
@@ -4308,8 +4332,14 @@ function sorteName(b) {
 // the last scan per bag — so the tiles cannot disagree with the row beneath
 // them. stageOf() is what folds grain jars into 'spawn' regardless of the zone
 // they sit in.
+//
+// Bags that never had a place (a new batch since #887 and #891) sit in no zone,
+// so the batch decides their stage, as stageOf() does anywhere that is not a
+// fruiting or contamination room: grain is spawn, a block is incubating. Before
+// #891 the app booked new blocks into their incubation room on its own, and
+// they counted there from the first day.
 function _stageBagsOf(b) {
-  const { c } = getStatus(b.batchId);
+  const { c, neu } = getStatus(b.batchId);
   const out = { spawn: 0, incubation: 0, fruiting: 0, contaminated: 0 };
   for (const z of zones) {
     const n = c[z.id] || 0;
@@ -4317,6 +4347,7 @@ function _stageBagsOf(b) {
     const st = stageOf(z.role, b.batchType);
     if (out[st] !== undefined) out[st] += n;
   }
+  if (neu) out[stageOf(null, b.batchType)] += neu;
   return out;
 }
 
@@ -14757,7 +14788,8 @@ function updateSortIndicators(table, activeState) {
 // Archived = terminal/wrapped-up states. CONTAM lands here once bags are moved
 // to the contam zone (worker has acted; resolution is tracked in Contamination
 // reports). DONE/EMPTY = no active bags left. Pipeline KPIs still count these
-// — only the Batches list view filters them out by default.
+// — only the Batches list view filters them out by default. NEW (printed, no
+// bag placed yet) is not archived: the batch has only just started.
 const ARCHIVED_STATUSES = ['DONE', 'EMPTY', 'CONTAM'];
 const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 
@@ -15119,10 +15151,14 @@ function kbZeige(id) {
 // die fälligste zuerst. Neben dem Namen steht, wenn einer Sorte der Nachschub
 // fehlt (sorteRollup, dieselbe Rechnung wie die Tagesliste). Im Archiv:
 // fertig, kontaminiert, ohne Beutel, die jüngste zuerst.
+//
+// Neue Blöcke, die noch in keinem Fach stehen, zuletzt: vorgewählt wird der
+// erste Eintrag, und Umziehen kann nichts bewegen, das noch keinen Platz hat.
 const CH_PHASEN = [
   ['INCUBATING', 'stage.incubation'],
   ['FRUITING', 'stage.fruiting'],
-  ['SPAWN RUN', 'stage.spawn']
+  ['SPAWN RUN', 'stage.spawn'],
+  ['NEW', 'stage.new']
 ];
 const CH_ARCHIV = [
   ['DONE', 'sl.st.done'],
