@@ -1871,9 +1871,6 @@ window.LANG['de'] = {
   'inv.stock': 'Rohstoffe',
   'inv.usageLog': 'Verbrauchsprotokoll',
   'inv.noUsageHistory': 'Noch keine Verbrauchshistorie.',
-  'inv.alertThresholds': 'Warnschwellen',
-  'inv.alertThresholdsDesc':
-    'Mindestbestand f\u00fcr Warnung festlegen. Auch die Standard-Beutelgr\u00f6\u00dfe f\u00fcr die Sch\u00e4tzung "reicht f\u00fcr X Beutel" einstellen.',
   'inv.logIncoming': 'Eingehende Lieferung erfassen',
   'inv.material': 'Material',
   'inv.currentStock': 'Aktueller Bestand: {n} kg',
@@ -2744,17 +2741,14 @@ window.LANG['de'] = {
   'inv.shortageWarn': 'Nicht genug Bestand f\u00fcr diese Charge:',
   'inv.shortageTitle': 'Bestand reicht nicht',
   'inv.shortageProceed': 'Trotzdem fortfahren? (Bestand wird auf 0 gekappt; die fehlende Menge wird nicht erfasst.)',
-  'inv.alertBelow': 'Alarm unter {n}kg',
   'inv.backToStock': 'Zurück zu Rohstoffe',
   'inv.logDelivery': '+ Lieferung erfassen',
+  'inv.deliveryFor': 'Lieferung erfassen: {mat}',
   'inv.grainBagsEst': '\u2248 {n} Getreidebeutel \u00e0 {kg}kg',
   'inv.blocksEst': '\u2248 {n} \u00d7 {kg}kg Bl\u00f6cke',
   'inv.avgEstimate': '(Durchschnittssch\u00e4tzung)',
   // Inventory thresholds
-  'inv.thMaterial': 'Material',
-  'inv.thInStock': 'Auf Lager',
   'inv.thAlertBelow': 'Alarm unter (kg)',
-  'inv.thEstBags': 'Gesch. Beutel (Durchschn.)',
   'inv.avgCompTitle': 'Durchschnittliche Zusammensetzung f\u00fcr Sch\u00e4tzungen',
   'inv.avgCompDesc':
     'Diese Durchschnittswerte werden f\u00fcr die "\u2248X Beutel"-Anzeige auf den Lagerkarten verwendet. Sie sind nur Sch\u00e4tzungen \u2014 der genaue Verbrauch wird erfasst, wenn eine Charge mit spezifischem Substratrezept erstellt wird.',

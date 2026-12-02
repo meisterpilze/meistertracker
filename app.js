@@ -20410,18 +20410,25 @@ function renderInvStock() {
           ' <span class="fs-micro" style="color:var(--c-text-muted)">' +
           t('inv.avgEstimate') +
           '</span>';
-      return `<div style="background:${MAT_BG[mat]};border:1px solid ${low ? 'var(--c-red)' : MAT_BORDER[mat]};border-radius:10px;padding:14px 16px">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:6px">
+      // Die Karte selbst ist der Weg zur Lieferung, mit diesem Rohstoff schon
+      // gewählt. Ein eigener Knopf je Karte stand siebenmal unter dem einen
+      // oben, und öffnete das Formular ohne zu sagen, wofür.
+      // Die Alarmschwelle steht als Feld auf der Karte, wo man sie liest; die
+      // Tabelle darunter, die dieselbe Zahl ein zweites Mal führte, ist weg.
+      return `<div class="inv-card" style="background:${MAT_BG[mat]};border:1px solid ${low ? 'var(--c-red)' : MAT_BORDER[mat]}">
+      <button type="button" class="inv-card-main" data-del-mat="${mat}" aria-label="${esc(t('inv.deliveryFor', { mat: MAT_LABELS[mat] }))}">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
         <div class="fs-meta" style="font-weight:600;color:${MAT_COLORS[mat]}">${MAT_LABELS[mat]}</div>
-        ${low ? `<span class="fs-micro" style="background:var(--c-red-light);color:var(--c-red-dark);padding:2px 7px;border-radius:99px;font-weight:600">${t('inv.lowStock')}</span>` : ''}
+        <span style="display:flex;align-items:center;gap:6px">${low ? `<span class="fs-micro" style="background:var(--c-red-light);color:var(--c-red-dark);padding:2px 7px;border-radius:99px;font-weight:600">${t('inv.lowStock')}</span>` : ''}<span class="inv-card-go" aria-hidden="true">›</span></span>
       </div>
       <div class="fs-floor" style="--fs-own:1.625rem;font-weight:700;color:var(--c-text);margin-bottom:2px">${stock.toFixed(1)} <span class="fs-floor" style="--fs-own:0.875rem;font-weight:400;color:var(--c-text-muted)">kg</span></div>
       <div style="height:5px;border-radius:3px;background:rgba(0,0,0,.08);overflow:hidden;margin-bottom:8px">
         <div style="height:100%;border-radius:3px;background:${low ? 'var(--c-red)' : MAT_COLORS[mat]};width:${pct}%;transition:width .3s"></div>
       </div>
       <div class="fs-meta" style="color:var(--c-text-sec);line-height:1.6">${estNote}</div>
-      ${thresh.minKg > 0 ? `<div class="fs-xs" style="color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'};margin-top:2px">${t('inv.alertBelow', { n: thresh.minKg })}</div>` : ''}
-      <button class="btn btn-sm fs-xs" onclick="openStab('inv','delivery')" style="margin-top:8px">${t('inv.logDelivery')}</button>
+      </button>
+      <label class="inv-alarm fs-xs" style="color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'}">${t('inv.thAlertBelow')}
+        <input type="text" inputmode="decimal" value="${esc(String(thresh.minKg || 0))}" data-inv-alarm="${mat}" /></label>
       ${(() => {
         const sups = getSuppliersForMat(mat);
         if (!sups.length) return '';
@@ -20441,27 +20448,8 @@ function renderThresholds() {
   if (!el) return;
   const c = getAvgComp();
 
-  // Per-material alert thresholds
-  const threshHtml = `<div style="overflow-x:auto;margin-bottom:16px"><table>
-    <thead><tr><th>${t('inv.thMaterial')}</th><th>${t('inv.thInStock')}</th><th>${t('inv.thAlertBelow')}</th><th>${t('inv.thEstBags')}</th></tr></thead>
-    <tbody>
-    ${Object.keys(MAT_LABELS)
-      .map((mat) => {
-        const stock = inventory.stock[mat] || 0;
-        const t = inventory.thresholds[mat] || { minKg: 0 };
-        const { bags } = estBagsFromMat(mat, stock);
-        return `<tr>
-        <td style="font-weight:500;color:${MAT_COLORS[mat]}">${MAT_LABELS[mat]}</td>
-        <td style="font-weight:600">${stock.toFixed(2)} kg</td>
-        <td><input class="fs-meta" type="text" inputmode="decimal" value="${esc(t.minKg)}" style="width:80px;padding:3px 6px" onchange="updateThreshold('${mat}','minKg',this.value)" /></td>
-        <td class="fs-meta" style="color:var(--c-text-sec)">${bags == null ? '–' : `~${bags} bags <span class="fs-micro" style="color:var(--c-text-muted)">(avg)</span>`}</td>
-      </tr>`;
-      })
-      .join('')}
-    </tbody>
-  </table></div>`;
-
-  // Average composition settings
+  // Die Alarmschwellen stehen auf den Karten (renderInvStock). Hier bleibt die
+  // Zusammensetzung, mit der die Karten "reicht für X Beutel" schätzen.
   const compHtml = `<div style="background:var(--c-bg);border-radius:8px;padding:12px">
     <div class="fs-xs" style="font-weight:600;color:var(--c-text-muted);text-transform:uppercase;letter-spacing:.07em;margin-bottom:10px">
       ${t('inv.avgCompTitle')}
@@ -20508,7 +20496,7 @@ function renderThresholds() {
       )}</div>
     </div>
   </div>`;
-  el.innerHTML = threshHtml + compHtml;
+  el.innerHTML = compHtml;
 }
 
 // Nur noch die Körnerbrut-Tüte: alles andere kommt aus den Rezepten und ließe
@@ -20527,6 +20515,15 @@ function updateThreshold(mat, key, val) {
   inventory.thresholds[mat][key] = parseDecimal(val) || 0;
   saveInvConfig();
   renderInvStock();
+}
+
+// "Lieferung erfassen" für einen Rohstoff: von seiner Karte aus. Ohne Rohstoff
+// (der Leitknopf oben) bleibt die Auswahl, wie sie war.
+function invLieferungFuer(mat) {
+  openStab('inv', 'delivery');
+  const sel = document.getElementById('del-mat');
+  if (sel && [...sel.options].some((o) => o.value === mat)) sel.value = mat;
+  delMatChange();
 }
 
 function delMatChange() {
@@ -39604,6 +39601,15 @@ function initEventListeners() {
   // Knopf zurück. Kein Reiter, denn es legt etwas an.
   $('btn-inv-delivery').addEventListener('click', () => openStab('inv', 'delivery'));
   $('btn-inv-delivery-back').addEventListener('click', () => openStab('inv', 'stock'));
+  // Die Karten werden bei jedem Zeichnen neu geschrieben, darum am Behälter.
+  $('inv-cards').addEventListener('click', (e) => {
+    const karte = e.target.closest('[data-del-mat]');
+    if (karte) invLieferungFuer(karte.dataset.delMat);
+  });
+  $('inv-cards').addEventListener('change', (e) => {
+    const feld = e.target.closest('[data-inv-alarm]');
+    if (feld) updateThreshold(feld.dataset.invAlarm, 'minKg', feld.value);
+  });
   $('st-inv-log').addEventListener('click', () => {
     openStab('inv', 'log');
   });

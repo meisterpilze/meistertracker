@@ -3277,6 +3277,42 @@ button {
 .inv-back {
   margin-bottom: 10px;
 }
+/* Rohstoffe: die Karte ist der Weg zur Lieferung (renderInvStock). Ihr oberer
+   Teil ist ein Knopf; Alarmfeld und Lieferanten darunter sind selbst
+   bedienbar und stehen darum nicht in ihm. */
+.inv-card {
+  border-radius: 10px;
+  padding: 14px 16px;
+}
+.inv-card-main {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.inv-card-go {
+  font-size: 1.25rem;
+  line-height: 1;
+  color: var(--c-text-muted);
+}
+.inv-card-main:hover .inv-card-go {
+  color: var(--c-text);
+}
+.inv-alarm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.inv-alarm input {
+  width: 6.5em;
+  flex: none;
+}
 /* Ein Formular ist so breit wie seine Felder, nicht so breit wie das Fenster.
    Die beiden Karten, die das hier tragen, standen bis vor kurzem nebeneinander
    in einem Zwei-Spalten-Raster und waren für dessen halbe Breite gebaut; als

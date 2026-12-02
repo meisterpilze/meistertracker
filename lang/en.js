@@ -1862,9 +1862,6 @@ window.LANG['en'] = {
   'inv.stock': 'Raw materials',
   'inv.usageLog': 'Usage log',
   'inv.noUsageHistory': 'No usage history yet.',
-  'inv.alertThresholds': 'Alert thresholds',
-  'inv.alertThresholdsDesc':
-    'Set the minimum stock level that triggers a low-stock warning. Also set the standard bag size used to calculate "enough for X bags".',
   'inv.logIncoming': 'Log incoming delivery',
   'inv.material': 'Material',
   'inv.currentStock': 'Current stock: {n} kg',
@@ -2722,17 +2719,14 @@ window.LANG['en'] = {
   'inv.shortageWarn': 'Not enough stock for this batch:',
   'inv.shortageTitle': 'Not enough stock',
   'inv.shortageProceed': 'Continue anyway? (Stock will clamp to zero; the missing amount is not recorded.)',
-  'inv.alertBelow': 'Alert below {n}kg',
   'inv.backToStock': 'Back to raw materials',
   'inv.logDelivery': '+ Log delivery',
+  'inv.deliveryFor': 'Log delivery: {mat}',
   'inv.grainBagsEst': '\u2248 {n} grain bags @ {kg}kg each',
   'inv.blocksEst': '\u2248 {n} \u00d7 {kg}kg blocks',
   'inv.avgEstimate': '(avg estimate)',
   // Inventory thresholds
-  'inv.thMaterial': 'Material',
-  'inv.thInStock': 'In stock',
   'inv.thAlertBelow': 'Alert below (kg)',
-  'inv.thEstBags': 'Est. bags (avg)',
   'inv.avgCompTitle': 'Average composition used for estimates',
   'inv.avgCompDesc':
     'These averages are used to calculate "\u2248X bags" on the stock cards. They are estimates only \u2014 exact usage is tracked when you create a batch with a specific substrate recipe.',

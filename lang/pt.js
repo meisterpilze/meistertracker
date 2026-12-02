@@ -1620,9 +1620,6 @@ window.LANG['pt'] = {
   'inv.stock': 'Matérias-primas',
   'inv.usageLog': 'Hist\u00f3rico de uso',
   'inv.noUsageHistory': 'Ainda n\u00e3o h\u00e1 hist\u00f3rico de uso.',
-  'inv.alertThresholds': 'Limites de alerta',
-  'inv.alertThresholdsDesc':
-    'Defina o n\u00edvel m\u00ednimo de estoque para alerta. Defina tamb\u00e9m o tamanho padr\u00e3o do saco para calcular "suficiente para X sacos".',
   'inv.logIncoming': 'Registrar entrega recebida',
   'inv.material': 'Material',
   'inv.currentStock': 'Estoque atual: {n} kg',
@@ -2737,17 +2734,14 @@ window.LANG['pt'] = {
   'inv.shortageWarn': 'Estoque insuficiente para este lote:',
   'inv.shortageTitle': 'Stock insuficiente',
   'inv.shortageProceed': 'Continuar mesmo assim? (Estoque será limitado a 0; a quantidade em falta não é registrada.)',
-  'inv.alertBelow': 'Alerta abaixo de {n}kg',
   'inv.backToStock': 'Voltar às matérias-primas',
   'inv.logDelivery': '+ Registar entrega',
+  'inv.deliveryFor': 'Registar entrega: {mat}',
   'inv.grainBagsEst': '\u2248 {n} sacos de gr\u00e3os @ {kg}kg cada',
   'inv.blocksEst': '\u2248 {n} \u00d7 {kg}kg blocos',
   'inv.avgEstimate': '(estimativa m\u00e9dia)',
   // Inventory thresholds
-  'inv.thMaterial': 'Material',
-  'inv.thInStock': 'Em estoque',
   'inv.thAlertBelow': 'Alerta abaixo (kg)',
-  'inv.thEstBags': 'Est. sacos (m\u00e9d.)',
   'inv.avgCompTitle': 'Composi\u00e7\u00e3o m\u00e9dia usada para estimativas',
   'inv.avgCompDesc':
     'Estas m\u00e9dias s\u00e3o usadas para calcular "\u2248X sacos" nos cart\u00f5es de estoque. S\u00e3o apenas estimativas \u2014 o uso exato \u00e9 rastreado ao criar um lote com receita espec\u00edfica de substrato.',

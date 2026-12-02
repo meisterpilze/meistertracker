@@ -6859,15 +6859,9 @@
               Log delivery
             </button>
             <div id="inv-cards" class="g3" style="margin-bottom: 10px"></div>
+            <!-- Die Alarmschwellen stehen auf den Karten oben. Hier bleibt, womit die
+                 Karten "reicht für X Beutel" schätzen (renderThresholds). -->
             <div class="card">
-              <div class="sec" data-i18n="inv.alertThresholds">Alert thresholds</div>
-              <p class="fs-meta"
-                style="color: var(--c-text-muted); margin-bottom: 10px"
-                data-i18n="inv.alertThresholdsDesc"
-              >
-                Set the minimum stock level that triggers a low-stock warning. Also set the standard bag size used to
-                calculate "enough for X bags".
-              </p>
               <div id="inv-thresholds"></div>
             </div>
             <!-- Lieferanten je Rohstoff: wo nachbestellt wird. Eine eigene Ansicht
@@ -6905,6 +6899,7 @@
                       <option value="wheatbran" data-i18n="inv.wheatBran">Wheat bran</option>
                       <option value="gypsum" data-i18n="inv.gypsum">Gypsum</option>
                       <option value="calcium" data-i18n="inv.calcium">Calcium carbonate</option>
+                      <option value="corn" data-i18n="inv.corn">Corn meal</option>
                       <option value="grain" data-i18n="inv.grain">Grain</option>
                     </select>
                   </div>
@@ -6957,6 +6952,7 @@
                       <option value="wheatbran" data-i18n="inv.wheatBran">Wheat bran</option>
                       <option value="gypsum" data-i18n="inv.gypsum">Gypsum</option>
                       <option value="calcium" data-i18n="inv.calcium">Calcium carbonate</option>
+                      <option value="corn" data-i18n="inv.corn">Corn meal</option>
                       <option value="grain" data-i18n="inv.grain">Grain</option>
                     </select>
                   </div>
