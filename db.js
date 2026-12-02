@@ -6862,6 +6862,22 @@ function _defaultBagIds(batchId, n) {
 }
 
 function insertBatch(db, b, deltas, userId) {
+  db.exec('BEGIN');
+  try {
+    const r = insertBatchNoTxn(db, b, deltas, userId);
+    incrementDataVersion(db);
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  }
+}
+
+// insertBatch inside a transaction the caller holds (zaehleKoernerbrut). Like
+// appendScanEntriesNoTxn, the caller is responsible for BEGIN/COMMIT and for
+// calling incrementDataVersion().
+function insertBatchNoTxn(db, b, deltas, userId) {
   if (!Number.isFinite(b.qty) || b.qty < 1) throw new Error('qty must be >= 1');
   if (!Number.isFinite(b.days) || b.days < 1) throw new Error('days must be >= 1');
   // Resolve strainId → species + strain text
@@ -6898,88 +6914,80 @@ function insertBatch(db, b, deltas, userId) {
       throw new Error('Substrate composition must total 100% (got ' + summe.toFixed(1) + '%)');
     }
   }
-  // Vor BEGIN geprüft: ein vertippter pH soll nichts anlegen, nicht halb.
+  // Vor dem ersten Schreiben geprüft: ein vertippter pH soll nichts anlegen, nicht halb.
   const ph = _phOf(b.ph);
-  db.exec('BEGIN');
-  try {
-    const sub = b.substrate || {};
-    // grain_rh applies to any batch with a grain portion (pure grain batches and
-    // all-in-one block batches alike); pure block batches simply pass nothing.
-    const grainRh = Number.isFinite(b.grainRh) ? b.grainRh : 0;
-    db.prepare(
-      `INSERT INTO batches(batch_id,species,strain,strain_id,qty,days,sub_hardwood,sub_wheatbran,sub_rh,sub_gypsum,bag_kg,batch_type,source_id,notes,strain_text,created,due,grain_rh,sub_coir,grain_kg,sub_soyhull) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
-    ).run(
-      b.batchId,
-      species,
-      strain,
-      strainId,
-      b.qty,
-      b.days,
-      sub.hardwood || 0,
-      sub.wheatbran || 0,
-      sub.rh || 0,
-      sub.gypsum ? 1 : 0,
-      b.bagKg || 3,
-      b.batchType || 'block',
-      b.sourceId || null,
-      b.notes || '',
-      b.strainText || '',
-      b.created,
-      b.due,
-      grainRh,
-      sub.coir || 0,
-      b.grainKg || 0,
-      sub.soyhull || 0
+  const sub = b.substrate || {};
+  // grain_rh applies to any batch with a grain portion (pure grain batches and
+  // all-in-one block batches alike); pure block batches simply pass nothing.
+  const grainRh = Number.isFinite(b.grainRh) ? b.grainRh : 0;
+  db.prepare(
+    `INSERT INTO batches(batch_id,species,strain,strain_id,qty,days,sub_hardwood,sub_wheatbran,sub_rh,sub_gypsum,bag_kg,batch_type,source_id,notes,strain_text,created,due,grain_rh,sub_coir,grain_kg,sub_soyhull) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+  ).run(
+    b.batchId,
+    species,
+    strain,
+    strainId,
+    b.qty,
+    b.days,
+    sub.hardwood || 0,
+    sub.wheatbran || 0,
+    sub.rh || 0,
+    sub.gypsum ? 1 : 0,
+    b.bagKg || 3,
+    b.batchType || 'block',
+    b.sourceId || null,
+    b.notes || '',
+    b.strainText || '',
+    b.created,
+    b.due,
+    grainRh,
+    sub.coir || 0,
+    b.grainKg || 0,
+    sub.soyhull || 0
+  );
+  if (ph != null) db.prepare('UPDATE batches SET ph=? WHERE batch_id=?').run(ph, b.batchId);
+  // v67: a Charge portioned out of a mix records which mix and how much,
+  // and takes those kilograms out of it here — inside this transaction, so
+  // bags and remaining substrate can never disagree.
+  if (b.substrateBatch) {
+    db.prepare(`UPDATE batches SET substrate_batch_id=?, substrate_kg=?, sub_corn=? WHERE batch_id=?`).run(
+      b.substrateBatch.id,
+      b.substrateBatch.drawKg,
+      (b.substrate && b.substrate.corn) || 0,
+      b.batchId
     );
-    if (ph != null) db.prepare('UPDATE batches SET ph=? WHERE batch_id=?').run(ph, b.batchId);
-    // v67: a Charge portioned out of a mix records which mix and how much,
-    // and takes those kilograms out of it here — inside this transaction, so
-    // bags and remaining substrate can never disagree.
-    if (b.substrateBatch) {
-      db.prepare(`UPDATE batches SET substrate_batch_id=?, substrate_kg=?, sub_corn=? WHERE batch_id=?`).run(
-        b.substrateBatch.id,
-        b.substrateBatch.drawKg,
-        (b.substrate && b.substrate.corn) || 0,
-        b.batchId
-      );
-      // The kilograms are already on the batch row, so the remainder is derived
-      // rather than passed — one authority for it instead of two.
-      _recalcSubstrateRemaining(db, b.substrateBatch.subId);
-    }
-    const ins = db.prepare('INSERT INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
-    for (const item of b.bags || []) {
-      if (typeof item === 'string') {
-        ins.run(item, b.batchId, b.bagKg || 3);
-      } else {
-        ins.run(item.id, b.batchId, item.bagKg || b.bagKg || 3);
-      }
-    }
-    const bagIds = (b.bags || []).map((x) => (typeof x === 'string' ? x : x.id));
-    // Assign numeric barcodes to all new bags
-    const bagBarcodes = assignBarcodes(db, 'bag', bagIds);
-    // Apply inventory deltas inside the same transaction so an under-stock
-    // failure or invalid material rolls the batch back too.
-    // I-22: forward `userId` so each row in `inventory_log` records the actor.
-    if (Array.isArray(deltas)) {
-      for (const d of deltas) {
-        applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, d.type || 'batch', d.ref || b.batchId, userId || null);
-      }
-    }
-    // Koernerbrut, heute angesetzt: die Beutel kommen aus dem Regal
-    // (_bookShelfSpawn). Der Aufrufer sagt es mit shelfDraw, wie er mit deltas
-    // sagt, ob Korn abgeht; Bestand aus der Inventur schickt es nicht.
-    let shelfMoves = [];
-    if (batchType === 'grain' && b.shelfDraw === true) {
-      db.prepare('UPDATE batches SET shelf_draw=? WHERE batch_id=?').run(new Date().toISOString(), b.batchId);
-      shelfMoves = _bookShelfSpawn(db, b.batchId, userId);
-    }
-    incrementDataVersion(db);
-    db.exec('COMMIT');
-    return { bagBarcodes, shelfMoves };
-  } catch (e) {
-    db.exec('ROLLBACK');
-    throw e;
+    // The kilograms are already on the batch row, so the remainder is derived
+    // rather than passed — one authority for it instead of two.
+    _recalcSubstrateRemaining(db, b.substrateBatch.subId);
   }
+  const ins = db.prepare('INSERT INTO bags(bag_id,batch_id,bag_kg) VALUES(?,?,?)');
+  for (const item of b.bags || []) {
+    if (typeof item === 'string') {
+      ins.run(item, b.batchId, b.bagKg || 3);
+    } else {
+      ins.run(item.id, b.batchId, item.bagKg || b.bagKg || 3);
+    }
+  }
+  const bagIds = (b.bags || []).map((x) => (typeof x === 'string' ? x : x.id));
+  // Assign numeric barcodes to all new bags
+  const bagBarcodes = assignBarcodes(db, 'bag', bagIds);
+  // Apply inventory deltas inside the same transaction so an under-stock
+  // failure or invalid material rolls the batch back too.
+  // I-22: forward `userId` so each row in `inventory_log` records the actor.
+  if (Array.isArray(deltas)) {
+    for (const d of deltas) {
+      applyInventoryDeltaNoTxn(db, d.mat, d.deltaKg, d.type || 'batch', d.ref || b.batchId, userId || null);
+    }
+  }
+  // Koernerbrut, heute angesetzt: die Beutel kommen aus dem Regal
+  // (_bookShelfSpawn). Der Aufrufer sagt es mit shelfDraw, wie er mit deltas
+  // sagt, ob Korn abgeht; Bestand aus der Inventur schickt es nicht.
+  let shelfMoves = [];
+  if (batchType === 'grain' && b.shelfDraw === true) {
+    db.prepare('UPDATE batches SET shelf_draw=? WHERE batch_id=?').run(new Date().toISOString(), b.batchId);
+    shelfMoves = _bookShelfSpawn(db, b.batchId, userId);
+  }
+  return { bagBarcodes, shelfMoves };
 }
 
 function updateBatchField(db, batchId, fields) {
@@ -17457,65 +17465,79 @@ function zaehleKoernerbrut(db, changes, userId, now = new Date()) {
     db.prepare("SELECT id FROM zones WHERE role = 'incubation' ORDER BY id LIMIT 1").get();
   const out = { removed: [], added: [], changes: [] };
   const tag = _ddmmyy(now);
-  for (const p of plan) {
-    const vorher = p.da.length;
-    if (p.count < vorher) {
-      const weg = p.da.slice(0, vorher - p.count);
-      const ids = appendScanEntries(
-        db,
-        weg.map((b) => ({
-          time: nowIso,
-          action: 'REMOVE',
-          batch: b.batch_id,
-          bag: b.bag_id,
-          from: b.zone,
-          to: null,
-          species: b.species,
-          strain: b.strain,
-          reason: 'count'
-        })),
-        userId
-      );
-      out.removed.push(...ids.filter(Boolean));
-    } else {
-      if (!zone) throw new Error('Es gibt keine Zone für Körnerbrut. Lege unter Admin → Zonen eine an.');
-      const n = p.count - vorher;
-      const kurz = (p.ms.kuerzel || 'XX').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'XX';
-      let seq = 1;
-      let batchId;
-      do {
-        batchId = 'G-' + kurz + '-ZAEHL-' + tag + '-' + String(seq++).padStart(2, '0');
-      } while (db.prepare('SELECT 1 FROM batches WHERE batch_id = ?').get(batchId));
-      const bags = Array.from({ length: n }, (_, i) => ({
-        id: batchId + '-' + String(i + 1).padStart(2, '0'),
-        bagKg: p.kg
-      }));
-      insertBatch(
-        db,
-        {
-          batchId,
-          strainId: p.ms.id,
-          qty: n,
-          days: 1,
-          substrate: {},
-          bagKg: p.kg,
-          batchType: 'grain',
-          notes: 'Aus der Zählung',
-          created: nowIso,
-          due: nowIso,
-          bags
-        },
-        null,
-        userId
-      );
-      appendScanEntries(
-        db,
-        bags.map((b) => ({ time: nowIso, action: 'ADD', batch: batchId, bag: b.id, from: null, to: zone.id })),
-        userId
-      );
-      out.added.push(batchId);
+  // Alles oder nichts: scheitert ein Teil (etwa ohne Zone fuer die Charge aus
+  // der Zaehlung), bleibt auch das schon Gebuchte ungeschehen. Sonst stuende es
+  // da, und die Rueckgaengig-Taste bekaeme seine Kennungen nie.
+  db.exec('BEGIN');
+  try {
+    for (const p of plan) {
+      const vorher = p.da.length;
+      if (p.count < vorher) {
+        const weg = p.da.slice(0, vorher - p.count);
+        const ids = appendScanEntriesNoTxn(
+          db,
+          weg.map((b) => ({
+            time: nowIso,
+            action: 'REMOVE',
+            batch: b.batch_id,
+            bag: b.bag_id,
+            from: b.zone,
+            to: null,
+            species: b.species,
+            strain: b.strain,
+            reason: 'count'
+          })),
+          userId
+        );
+        out.removed.push(...ids.filter(Boolean));
+      } else {
+        if (!zone) throw new Error('Es gibt keine Zone für Körnerbrut. Lege unter Admin → Zonen eine an.');
+        const n = p.count - vorher;
+        const kurz = (p.ms.kuerzel || 'XX').replace(/[^A-Za-z0-9]/g, '').toUpperCase() || 'XX';
+        let seq = 1;
+        let batchId;
+        do {
+          batchId = 'G-' + kurz + '-ZAEHL-' + tag + '-' + String(seq++).padStart(2, '0');
+        } while (db.prepare('SELECT 1 FROM batches WHERE batch_id = ?').get(batchId));
+        const bags = Array.from({ length: n }, (_, i) => ({
+          id: batchId + '-' + String(i + 1).padStart(2, '0'),
+          bagKg: p.kg
+        }));
+        insertBatchNoTxn(
+          db,
+          {
+            batchId,
+            strainId: p.ms.id,
+            qty: n,
+            days: 1,
+            substrate: {},
+            bagKg: p.kg,
+            batchType: 'grain',
+            notes: 'Aus der Zählung',
+            created: nowIso,
+            due: nowIso,
+            bags
+          },
+          null,
+          userId
+        );
+        appendScanEntriesNoTxn(
+          db,
+          bags.map((b) => ({ time: nowIso, action: 'ADD', batch: batchId, bag: b.id, from: null, to: zone.id })),
+          userId
+        );
+        out.added.push(batchId);
+      }
+      out.changes.push({ strainId: p.ms.id, name: p.ms.name, kg: p.kg, from: vorher, to: p.count });
     }
-    out.changes.push({ strainId: p.ms.id, name: p.ms.name, kg: p.kg, from: vorher, to: p.count });
+    if (plan.length) incrementDataVersion(db);
+    db.exec('COMMIT');
+  } catch (e) {
+    db.exec('ROLLBACK');
+    // appendScanEntriesNoTxn hat den Beutel-Zonen-Speicher schon nachgefuehrt;
+    // das ROLLBACK nimmt nur die Zeilen zurueck.
+    invalidateBagZoneCache(db);
+    throw e;
   }
   return out;
 }
