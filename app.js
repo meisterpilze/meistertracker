@@ -30871,7 +30871,10 @@ function bagLabelItems(bagId, batch, detail, _legacyFallbackIds, qr, bagKg) {
   if ((detail === 'sorte' || detail === 'full') && qr) {
     // Sorte und Stamm in einer Zeile, lieber etwas kleiner als umbrochen.
     absaetze.push({
-      text: [batch.strainName || batch.species || '', (batch.strainText || '').trim()].filter(Boolean).join(' – '),
+      // Englisch, lateinisch, Stamm; was fehlt, fällt weg.
+      text: [batch.strainName || batch.species || '', batch.strainLatin || '', (batch.strainText || '').trim()]
+        .filter(Boolean)
+        .join(' – '),
       fontH: 28,
       minH: 20,
       maxZeilen: 2,
