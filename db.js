@@ -4971,6 +4971,15 @@ function getStockBagZoneMap(db) {
   return out;
 }
 
+/** A bag that never had a place: no ADD, MOVE or REMOVE in the scan log. Since
+ * #887 and #891 that is every bag of a new batch until someone scans it onto a
+ * shelf. It stands in no zone, so getStockBagZoneMap does not know it, but it
+ * is there: a count of stock includes it, as _grainKgOf in app.js does, and a
+ * count per zone or rack has nowhere to put it. An SQL condition on a row of
+ * `bags` named b, answered per bag through idx_scanlog_bag. */
+const SQL_OHNE_PLATZ = `NOT EXISTS (SELECT 1 FROM scan_log s WHERE s.bag = b.bag_id
+   AND s.action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE'))`;
+
 /** Apply a single scan_log entry to the cache (incremental update path).
  * Called from every write site that inserts into scan_log so consumers
  * never have to re-scan the table. */
@@ -16690,18 +16699,20 @@ function unsavedLabels(db, now = new Date(), graceMs = 5 * 60 * 1000) {
 // was noch waechst, ohne die in der Kontamination. Der Vorrat fuer die
 // Bloecke, gegen min_spawn_kg; die
 // Beutel, die ein Shop verkauft, zaehlt _grainSaleStock je Groesse.
+// Beutel ohne Platz (SQL_OHNE_PLATZ) zaehlen mit: seit #887 steht neue
+// Koernerbrut bis nach der Pruefung nirgends.
 function _grainKgOnShelf(db, nowIso) {
   const imRegal = getStockBagZoneMap(db);
   const out = new Map();
   const rows = db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due, ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all();
   for (const r of rows) {
-    if (!imRegal.has(r.bag_id)) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
     const z = out.get(r.strain_id) || { ready: 0, growing: 0, readyAt: null };
     if (!r.due || r.due <= nowIso) z.ready += Number(r.kg);
     else {
@@ -16823,17 +16834,19 @@ function grainPlan(db, now = new Date()) {
     reif.set(r.strain_id, a);
   }
 
-  // Was im Regal steht, je Charge: dieselben Beutel, die der kg-Vorrat zaehlt.
+  // Was im Regal steht, je Charge: dieselben Beutel, die der kg-Vorrat zaehlt,
+  // auch die noch ohne Platz.
   const imRegal = getStockBagZoneMap(db);
   const lose = new Map();
   for (const r of db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.batch_id, ba.created, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.batch_id, ba.created, ba.due,
+              ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all()) {
-    if (!imRegal.has(r.bag_id)) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
     let m = lose.get(r.strain_id);
     if (!m) lose.set(r.strain_id, (m = new Map()));
     const made = Date.parse(r.created);
@@ -17084,7 +17097,9 @@ function labFachText(slot) {
 // Was in jedem Fach ist, als "<Art>:<Slot>" → { have, growing, readyAt }. Gezaehlt
 // wie ueberall: Kulturen aktiv und gelagert; Koernerbrut, was im Regal steht,
 // fertig ab dem Faelligkeitstag der Charge (wie _grainSaleStock, aber jede
-// Beutelgroesse, auch die fuer die eigenen Bloecke).
+// Beutelgroesse, auch die fuer die eigenen Bloecke). Ein Fach ist eine Art und
+// eine Groesse, kein Platz: ein Beutel ohne Platz gehoert in seins, wie in den
+// kg-Vorrat (_grainKgOnShelf).
 function _labFachCounts(db, nowIso) {
   const out = new Map();
   const st = SYRINGE_STOCK_STATUSES.map(() => '?').join(',');
@@ -17104,13 +17119,13 @@ function _labFachCounts(db, nowIso) {
   const imRegal = getStockBagZoneMap(db);
   const beutel = db
     .prepare(
-      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due
+      `SELECT b.bag_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.strain_id, ba.due, ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id IS NOT NULL`
     )
     .all();
   for (const r of beutel) {
-    if (!imRegal.has(r.bag_id)) continue;
+    if (!imRegal.has(r.bag_id) && !r.ohne_platz) continue;
     const key = r.strain_id + ':' + _kbSlot(r.kg);
     const z = out.get(key) || { have: 0, growing: 0, readyAt: null };
     if (!r.due || r.due <= nowIso) z.have++;
@@ -17358,18 +17373,23 @@ function labFachLowAlerts(db, now = new Date()) {
 // Spawn-Zelt. Die nimmt weder Korn vom Lager noch Weizen aus dem Regal.
 // Zurueck kommt das Ergebnis mit dem, was eine Rueckgaengig-Taste braucht.
 
-// Fertige Beutel einer Art und Groesse im Regal, die aeltesten zuerst.
+// Fertige Beutel einer Art und Groesse im Regal, die aeltesten zuerst. Dieselben,
+// die das Fach zaehlt (_labFachCounts), also auch die ohne Platz: die Zaehlung
+// steht mit dessen Zahl vorbelegt da, und wer sie bestaetigt, bucht nichts.
 function _fertigeKoernerBeutel(db, strainId, kg, nowIso) {
   const imRegal = getStockBagZoneMap(db);
   return db
     .prepare(
-      `SELECT b.bag_id, b.batch_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.due, ba.species, ba.strain
+      `SELECT b.bag_id, b.batch_id, COALESCE(b.bag_kg, ba.bag_kg, 3) AS kg, ba.due, ba.species, ba.strain,
+              ${SQL_OHNE_PLATZ} AS ohne_platz
          FROM bags b JOIN batches ba ON ba.batch_id = b.batch_id
         WHERE ba.batch_type = 'grain' AND ba.strain_id = ?`
     )
     .all(Number(strainId))
-    .filter((r) => imRegal.has(r.bag_id) && _kbSlot(r.kg) === _kbSlot(kg) && (!r.due || r.due <= nowIso))
-    .map((r) => ({ ...r, zone: imRegal.get(r.bag_id) }))
+    .filter(
+      (r) => (imRegal.has(r.bag_id) || r.ohne_platz) && _kbSlot(r.kg) === _kbSlot(kg) && (!r.due || r.due <= nowIso)
+    )
+    .map((r) => ({ ...r, zone: imRegal.get(r.bag_id) || null }))
     .sort((a, b) => String(a.due || '').localeCompare(String(b.due || '')) || a.bag_id.localeCompare(b.bag_id));
 }
 
