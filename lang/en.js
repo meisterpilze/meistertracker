@@ -2059,6 +2059,7 @@ window.LANG['en'] = {
   // Users / account settings
   'users.account': 'Account',
   'users.logout': 'Logout',
+  'users.logoutOffline': 'Logging out needs a connection to the server. You are still logged in; as soon as the connection is back, the app logs you out.',
   'users.manage': 'Manage users',
   'users.username': 'Username',
   'users.password': 'Password',

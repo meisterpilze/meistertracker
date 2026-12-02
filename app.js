@@ -34027,11 +34027,66 @@ document.addEventListener('keydown', (e) => {
 });
 
 // ─── USER MANAGEMENT ─────────────────────────────────────────
+// Abmelden, also without a connection.
+//
+// The session cookie is HttpOnly: only the server can end the session. Offline
+// the logout POST never reached it (the service worker answers 503), and the
+// page went to the login page all the same, which found the session still valid
+// and forwarded straight back into the app. On a shared tablet the next person
+// then worked under the previous one's name.
+//
+// So the login page comes only after the server has said yes. Until then the
+// logout is owed: a flag in localStorage that this page and login.js both read.
+// It is sent again when the network comes back, every few seconds while the
+// page is open (navigator.onLine stays true when only the server is out of
+// reach), and first thing when the app or the login page opens.
+const LOGOUT_PENDING_KEY = 'mt-logout-pending';
+const LOGOUT_RETRY_MS = 10000;
+let _logoutRetryTimer = null;
+function logoutPending() {
+  try {
+    return localStorage.getItem(LOGOUT_PENDING_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+// True once the server has ended the session; nothing is owed after that.
+async function sendLogout() {
+  try {
+    const r = await fetch('/api/auth/logout', { method: 'POST' });
+    if (!r.ok) return false;
+  } catch {
+    return false;
+  }
+  try {
+    localStorage.removeItem(LOGOUT_PENDING_KEY);
+  } catch {
+    /* nothing could be stored, so nothing is left behind */
+  }
+  return true;
+}
+// Sends the owed logout. `tell`: say so when it cannot, which a tap and the
+// start of the app do and the quiet retries do not.
+async function finishLogout(tell) {
+  if (await sendLogout()) {
+    clearInterval(_logoutRetryTimer);
+    window.location.href = '/login.html';
+    return true;
+  }
+  if (tell) loadLang(currentLang).catch(() => {}).then(() => toast(t('users.logoutOffline'), 'err'));
+  if (!_logoutRetryTimer) {
+    _logoutRetryTimer = setInterval(() => finishLogout(false), LOGOUT_RETRY_MS);
+    window.addEventListener('online', () => finishLogout(false));
+  }
+  return false;
+}
 async function doLogout() {
   try {
-    await authFetch('/api/auth/logout', { method: 'POST' });
-  } catch {}
-  window.location.href = '/login.html';
+    localStorage.setItem(LOGOUT_PENDING_KEY, '1');
+  } catch {
+    /* no storage: the retries of this page still send it */
+  }
+  await finishLogout(true);
 }
 
 async function loadUsersTab() {
@@ -37914,6 +37969,9 @@ for (const ev of ['click', 'keyup', 'change']) {
 
 initEventListeners();
 sbSyncInert();
+// A logout that could not reach the server is sent before anything else
+// (doLogout); the loads below then end on the login page.
+if (logoutPending()) finishLogout(true);
 loadCurrentUser();
 loadAppUsers();
 loadData();

@@ -2069,6 +2069,7 @@ window.LANG['de'] = {
   // Users / account settings
   'users.account': 'Konto',
   'users.logout': 'Abmelden',
+  'users.logoutOffline': 'Abmelden geht nur mit Verbindung zum Server. Du bist noch angemeldet; sobald die Verbindung wieder da ist, meldet die App dich ab.',
   'users.manage': 'Benutzer verwalten',
   'users.username': 'Benutzername',
   'users.password': 'Passwort',

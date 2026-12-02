@@ -1823,6 +1823,7 @@ window.LANG['pt'] = {
   // Users / account settings
   'users.account': 'Conta',
   'users.logout': 'Sair',
+  'users.logoutOffline': 'Sair precisa de liga\u00e7\u00e3o ao servidor. A sess\u00e3o continua iniciada; assim que a liga\u00e7\u00e3o voltar, a app termina a sess\u00e3o.',
   'users.manage': 'Gerir utilizadores',
   'users.username': 'Utilizador',
   'users.password': 'Palavra-passe',
