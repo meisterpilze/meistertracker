@@ -66,7 +66,8 @@ function strainProblem(s) {
     [s.name, maxLen(200), 'name exceeds max length of 200'],
     [s.kuerzel, maxLen(16), 'kuerzel exceeds max length of 16'],
     [s.kuerzel, (v) => /^[A-Za-z0-9_-]+$/.test(v), 'kuerzel must be alphanumeric with - or _'],
-    [s.description, maxLen(2000), 'description exceeds max length of 2000']
+    [s.description, maxLen(2000), 'description exceeds max length of 2000'],
+    [s.latin, maxLen(200), 'latin exceeds max length of 200']
   ]);
 }
 
@@ -1755,7 +1756,7 @@ function createMcpServer(database, onWrite, printer) {
 
   server.tool(
     'list_mushroom_strains',
-    'List all Pilzsorten (mushroom strains) with id, name, kuerzel, description. READ-ONLY. Use the returned id with create_batch, create_culture, update_batch, update_culture, or log_harvest to link to a strain.',
+    'List all Pilzsorten (mushroom strains) with id, name, kuerzel, latin (scientific name, printed on bag labels), description. READ-ONLY. Use the returned id with create_batch, create_culture, update_batch, update_culture, or log_harvest to link to a strain.',
     {},
     async () => {
       return json(db.listMushroomStrains(database));
@@ -1768,6 +1769,7 @@ function createMcpServer(database, onWrite, printer) {
     {
       name: z.string().describe('Full strain name, e.g. "Pleurotus ostreatus HK35"'),
       kuerzel: z.string().describe('Short code, e.g. "HK35"'),
+      latin: z.string().optional().describe('Scientific (Latin) name of the species; printed on bag labels'),
       description: z.string().optional().describe('Free-text description')
     },
     async (params) => {
@@ -1777,6 +1779,7 @@ function createMcpServer(database, onWrite, printer) {
         const id = db.createMushroomStrain(database, {
           name: params.name,
           kuerzel: params.kuerzel,
+          latin: params.latin || '',
           description: params.description || ''
         });
         notify();
@@ -1794,6 +1797,7 @@ function createMcpServer(database, onWrite, printer) {
       id: z.number().describe('Pilzsorte id'),
       name: z.string().optional().describe('New name'),
       kuerzel: z.string().optional().describe('New kuerzel'),
+      latin: z.string().optional().describe('New scientific (Latin) name; empty string clears it'),
       description: z.string().optional().describe('New description')
     },
     async (params) => {
