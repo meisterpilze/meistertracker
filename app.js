@@ -11288,18 +11288,23 @@ function chargeOrtName(loc) {
   return raum + ' · ' + rackLabel(String(loc).split(':')[0]);
 }
 // Wo die Beutel einer Charge stehen, die noch im Bestand sind: je Platz eine
-// Zahl, die meisten zuerst. Kontaminationszonen zählen nicht.
+// Zahl, die meisten zuerst. Kontaminationszonen zählen nicht. Beutel, die noch
+// nie einen Platz hatten (eine neue Charge seit #887 und #891), stehen als
+// eigene Zeile da; der Server zählt sie mit (db.batchStockBags).
 function chargeOrte(batchId) {
+  const platz = placementByBag();
   const je = new Map();
-  for (const e of placementByBag().values()) {
+  for (const e of platz.values()) {
     if (e.batch !== batchId || e.action === 'REMOVE' || !e.to) continue;
     const zone = ZONE_BY_ID[toZone(e.to)];
     if (zone && zone.role === 'contaminated') continue;
     je.set(e.to, (je.get(e.to) || 0) + 1);
   }
-  return [...je]
-    .map(([loc, n]) => ({ loc, n, name: chargeOrtName(loc) }))
-    .sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
+  const orte = [...je].map(([loc, n]) => ({ loc, n, name: chargeOrtName(loc) }));
+  const ch = batchById(batchId);
+  const ohne = ((ch && ch.bags) || []).filter((bag) => !platz.has(String(bag).toUpperCase())).length;
+  if (ohne) orte.push({ loc: null, n: ohne, name: t('bagInfo.notPlaced') });
+  return orte.sort((a, b) => b.n - a.n || a.name.localeCompare(b.name));
 }
 function renderChargePruefen() {
   const card = document.getElementById('wk-charge');

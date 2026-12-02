@@ -14981,9 +14981,17 @@ function unresolveContaminationReport(db, id) {
 
 // Die Beutel einer Charge, die noch im Bestand stehen. Die Kennungen kommen aus
 // bags und aus dem Scan-Log: aeltere Chargen haben nicht jeden Beutel in bags.
+// Ein Beutel ohne Platz (SQL_OHNE_PLATZ) steht auch da: seit #887 und #891 jeder
+// einer neuen Charge, bis jemand ihn ins Fach scannt.
 function batchStockBags(db, batchId) {
   if (!batchId) return [];
   const imRegal = getStockBagZoneMap(db);
+  const ohnePlatz = new Set(
+    db
+      .prepare(`SELECT b.bag_id FROM bags b WHERE b.batch_id = ? AND ${SQL_OHNE_PLATZ}`)
+      .all(batchId)
+      .map((r) => r.bag_id)
+  );
   const ids = db
     .prepare(
       `SELECT bag_id AS bag FROM bags WHERE batch_id = ?
@@ -14991,7 +14999,7 @@ function batchStockBags(db, batchId) {
     )
     .all(batchId, batchId)
     .map((r) => r.bag);
-  return ids.filter((b) => imRegal.has(b));
+  return ids.filter((b) => imRegal.has(b) || ohnePlatz.has(b));
 }
 
 // Die Charge eines Beutels: aus der Meldung, sonst aus bags, sonst aus dem Log.
