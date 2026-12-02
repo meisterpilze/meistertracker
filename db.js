@@ -18078,6 +18078,7 @@ module.exports = {
   updateTaskById,
   deleteTaskById,
   readTaskById,
+  taskAssignees,
   canUserModifyTask,
   readTaskByCaldavUid,
   readBatchById,

@@ -4931,26 +4931,60 @@ function autoDeleteBatchCaldav(batchId) {
   }
 }
 
+// The calendar files autoPushTaskCaldav writes a task to, as [calendar, file]:
+// the VTODO into the shared calendar unless the task is private and into the
+// personal calendar of each assignee, the due-date VEVENT into 'aufgaben'
+// unless the task is private. None for a task without a uid, which has not
+// been written anywhere under a name that can be found again.
+function taskCalendarFiles(task) {
+  if (!task || !task.caldavUid) return [];
+  const isPrivate = task.private === 1 || task.private === true;
+  const files = db.taskAssignees(task.assignee).map((name) => [db.caldavSlug(name), task.caldavUid + '.ics']);
+  if (!isPrivate) files.push(['meisterpilze', task.caldavUid + '.ics']);
+  if (task.dueDate && !isPrivate) files.push(['aufgaben', task.caldavUid + '-event.ics']);
+  return files;
+}
+
 // Push a task's VTODO + due-date VEVENT to CalDAV
-function autoPushTaskCaldav(task) {
+//
+// `before` is the stored row as it was before the change, where there is one.
+// Whatever the task was written to then and is not written to now is taken out
+// again: the calendar of someone taken off it, the shared calendars once it is
+// private, the due-date event once the date is gone. Writing alone left those
+// copies until the next full sync, at a restart or a settings save, and a task
+// handed on stood in the old assignee's calendar as theirs all that time.
+function autoPushTaskCaldav(task, before) {
   try {
     const cfg = db.readCaldavConfig(database);
     if (!cfg.enabled) return;
+    const hadUid = !!task.caldavUid;
     const isPrivate = task.private === 1 || task.private === true;
     // Shared calendar: all non-private tasks
     if (!isPrivate) {
       writeTaskToCalendar(task, 'meisterpilze');
     }
-    // Per-person calendar: if assigned
-    if (task.assignee) {
-      const slug = db.caldavSlug(task.assignee);
-      writeTaskToCalendar(task, slug);
+    // Per-person calendars: one for each assignee. The column is a list, and
+    // the slug of the whole list ("erika-max") names a calendar nobody has.
+    for (const name of db.taskAssignees(task.assignee)) {
+      writeTaskToCalendar(task, db.caldavSlug(name));
     }
     // Due-date VEVENT → aufgaben calendar: respect privacy
     if (task.dueDate && !isPrivate) {
       const { uid, ics } = taskDueToVEVENT(task);
       writeIcsFile('aufgaben', uid + '.ics', ics);
       deleteIcsFile('meisterpilze', uid + '.ics');
+    }
+    // A uid minted just now is kept. Otherwise the next change mints another,
+    // writes a second set of copies under it, and this set can no longer be
+    // found to be taken out.
+    if (!hadUid && task.caldavUid && task.id != null) {
+      db.updateTaskById(database, task.id, { caldavUid: task.caldavUid });
+    }
+    if (before) {
+      const now = new Set(taskCalendarFiles(task).map((f) => f.join('/')));
+      for (const [cal, file] of taskCalendarFiles(before)) {
+        if (!now.has(cal + '/' + file)) deleteIcsFile(cal, file);
+      }
     }
   } catch (e) {
     log('error', 'autoPushTaskCaldav failed', { error: e.message });
@@ -4966,10 +5000,9 @@ function autoDeleteTaskCaldav(task) {
     if (!task || !task.caldavUid) return;
     // Remove from shared calendar
     deleteTaskFromCalendar(task.caldavUid, 'meisterpilze');
-    // Remove from personal calendar if assigned
-    if (task.assignee) {
-      const slug = db.caldavSlug(task.assignee);
-      deleteTaskFromCalendar(task.caldavUid, slug);
+    // Remove from the personal calendar of each assignee
+    for (const name of db.taskAssignees(task.assignee)) {
+      deleteTaskFromCalendar(task.caldavUid, db.caldavSlug(name));
     }
     // Also remove VEVENT for due date (check aufgaben + legacy meisterpilze)
     for (const cal of ['aufgaben', 'meisterpilze']) deleteIcsFile(cal, task.caldavUid + '-event.ics');
@@ -5218,8 +5251,8 @@ function _doAutoSyncAllCaldav(data) {
         if (!isPriv) {
           writeTaskToCalendar(t, 'meisterpilze');
         }
-        if (t.assignee) {
-          const slug = db.caldavSlug(t.assignee);
+        for (const name of db.taskAssignees(t.assignee)) {
+          const slug = db.caldavSlug(name);
           writeTaskToCalendar(t, slug);
           if (t.caldavUid) {
             if (!personalWrittenUids.has(slug)) personalWrittenUids.set(slug, new Set());
@@ -5345,9 +5378,8 @@ function syncAllTasksLocal(data) {
     try {
       const isPrivate = task.private === 1 || task.private === true;
       if (!isPrivate) writeTaskToCalendar(task, 'meisterpilze');
-      if (task.assignee) {
-        const slug = db.caldavSlug(task.assignee);
-        writeTaskToCalendar(task, slug);
+      for (const name of db.taskAssignees(task.assignee)) {
+        writeTaskToCalendar(task, db.caldavSlug(name));
       }
       results.pushed++;
     } catch (e) {
@@ -6214,7 +6246,7 @@ function handlePut(parts, body, req, res) {
               db.updateTaskById(database, task.id, fields);
               // Re-read and push to all calendars for consistency
               const updated = db.readTaskById(database, task.id);
-              if (updated) autoPushTaskCaldav(updated);
+              if (updated) autoPushTaskCaldav(updated, task);
               broadcastSSE();
             }
           } else {
@@ -6539,8 +6571,8 @@ function handleDelete(parts, req, res) {
             if (calName !== 'meisterpilze') {
               deleteIcsFile('meisterpilze', uid + '.ics');
             }
-            if (task.assignee) {
-              const slug = db.caldavSlug(task.assignee);
+            for (const name of db.taskAssignees(task.assignee)) {
+              const slug = db.caldavSlug(name);
               if (calName !== slug) {
                 deleteIcsFile(slug, uid + '.ics');
               }
@@ -11375,7 +11407,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         const prevAssigneeIds = prevTask ? resolveUsernamesToIds(parseTaskAssigneeCsv(prevTask.assignee)) : [];
         db.updateTaskById(database, id, data);
         const t = db.readTaskById(database, id);
-        if (t) autoPushTaskCaldav(t);
+        if (t) autoPushTaskCaldav(t, prevTask);
         if (Object.prototype.hasOwnProperty.call(data, 'assignee') && t) {
           const newIds = resolveUsernamesToIds(parseTaskAssigneeCsv(t.assignee));
           const prevSet = new Set(prevAssigneeIds);
@@ -15464,10 +15496,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         if (!isPrivate) {
           uid = writeTaskToCalendar(task, 'meisterpilze');
         }
-        // Personal calendar: if assigned
-        if (task.assignee) {
-          const slug = db.caldavSlug(task.assignee);
-          uid = writeTaskToCalendar(task, slug);
+        // Personal calendars: one for each assignee
+        for (const name of db.taskAssignees(task.assignee)) {
+          uid = writeTaskToCalendar(task, db.caldavSlug(name));
         }
         // Private + unassigned: no calendar to write to, just generate a UID
         if (!uid) {
