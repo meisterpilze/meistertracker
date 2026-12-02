@@ -29,11 +29,8 @@ window.LANG['en'] = {
   'nav.orders': 'Orders',
   'nav.sales': 'Sales',
   // Die Gruppen der Liste, nach Sache; nav.sales ist die vierte
-  'nav.gStart': 'Start',
   'nav.gPlan': 'Planning',
   'nav.gProd': 'Production',
-  'nav.gStock': 'Stock',
-  'nav.gNumbers': 'Review',
   'nav.gSetup': 'Setup',
   'nav.pickups': 'Pickups',
   'nav.adminBack': 'Back',
