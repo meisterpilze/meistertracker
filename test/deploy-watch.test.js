@@ -204,9 +204,27 @@ describe('deploy-watch: the job', () => {
 // it is the one in MT_STUB_CRASH) and writes the record.
 describe('deploy-watch: handed over by the chain', () => {
   // The second copy runs in the checkout and ends a moment after it writes the
-  // record. Windows will not remove a folder that is some process's working
-  // directory (EBUSY), so the clean-up tries again for a few seconds.
-  const weg = (dir) => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 20, retryDelay: 100 });
+  // record (and gives the lock back). Windows will not remove a folder that is
+  // some process's working directory: rmdir answers EBUSY until it has gone.
+  //
+  // rmSync's maxRetries does not cover that. Node 22 retries only when the
+  // first rmdir of the folder says it is not empty (_rmdirSync in
+  // lib/internal/fs/rimraf.js); an EBUSY there is thrown at once. The clean-up
+  // stood on that retry, and on a Windows runner it failed in 350 ms. So it
+  // waits itself, until the folder can go, for at most a quarter of a minute.
+  const WEG_WARTEN_MS = 15000;
+  async function weg(dir) {
+    const bis = Date.now() + WEG_WARTEN_MS;
+    for (;;) {
+      try {
+        fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+        return;
+      } catch (e) {
+        if (!['EBUSY', 'EPERM', 'ENOTEMPTY'].includes(e.code) || Date.now() >= bis) throw e;
+        await new Promise((r) => setTimeout(r, 100));
+      }
+    }
+  }
   function checkout() {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'mt watch '));
     const bin = path.join(dir, 'bin');
@@ -314,6 +332,52 @@ describe('deploy-watch: handed over by the chain', () => {
     return { code, handedOver, record, ran, locked: fs.existsSync(lockFile) };
   }
 
+  it('cleans up a folder that is busy for a moment, as Windows reports it while the second copy exits', async () => {
+    // Stands in for Windows, where the folder answers EBUSY for as long as
+    // the second copy is in it. Without the wait the first EBUSY ends the test.
+    const echt = fs.rmSync;
+    const versuche = [];
+    fs.rmSync = (dir) => {
+      versuche.push(dir);
+      if (versuche.length < 3)
+        throw Object.assign(new Error('EBUSY: resource busy or locked, rmdir'), { code: 'EBUSY' });
+    };
+    try {
+      await weg('mt watch busy');
+    } finally {
+      fs.rmSync = echt;
+    }
+    assert.equal(versuche.length, 3);
+  });
+
+  it('gives up on a folder that stays busy, and on any other error at once', async () => {
+    const echt = fs.rmSync;
+    const echtesJetzt = Date.now;
+    let versuche = 0;
+    fs.rmSync = () => {
+      versuche++;
+      throw Object.assign(new Error('EBUSY'), { code: 'EBUSY' });
+    };
+    // The clock jumps past the wait after the first try, so this does not
+    // sit out a quarter of a minute.
+    let jetzt = echtesJetzt();
+    Date.now = () => (jetzt += WEG_WARTEN_MS);
+    try {
+      await assert.rejects(weg('mt watch stuck'), { code: 'EBUSY' });
+      assert.ok(versuche >= 1);
+      versuche = 0;
+      fs.rmSync = () => {
+        versuche++;
+        throw Object.assign(new Error('EACCES'), { code: 'EACCES' });
+      };
+      await assert.rejects(weg('mt watch denied'), { code: 'EACCES' });
+      assert.equal(versuche, 1, 'an error the wait cannot cure is tried again');
+    } finally {
+      fs.rmSync = echt;
+      Date.now = echtesJetzt;
+    }
+  });
+
   it('exits once it has handed over, and the second copy records the start', async () => {
     const co = checkout();
     try {
@@ -323,7 +387,7 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.deepEqual(r.record, { status: 'success', ...ATTEMPT });
       assert.equal(r.ran.filter((l) => l.startsWith('pm2 restart')).length, 1);
     } finally {
-      weg(co.dir);
+      await weg(co.dir);
     }
   });
 
@@ -335,7 +399,7 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.equal(r.record.status, 'success');
       assert.equal(r.locked, false, 'the lock was neither taken over nor given back');
     } finally {
-      weg(co.dir);
+      await weg(co.dir);
     }
   });
 
@@ -349,7 +413,7 @@ describe('deploy-watch: handed over by the chain', () => {
       assert.ok(r.ran.includes('git reset --hard ' + ROLLBACK), r.ran.join('\n'));
       assert.equal(JSON.parse(fs.readFileSync(co.boot, 'utf8')).commit, ROLLBACK);
     } finally {
-      weg(co.dir);
+      await weg(co.dir);
     }
   });
 });
