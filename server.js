@@ -4412,8 +4412,11 @@ function checkCaldavAuth(req) {
   if (!authHeader.startsWith('Basic ')) return false;
   const raw = Buffer.from(authHeader.slice(6), 'base64');
 
-  // Try UTF-8 first (standard), then latin1 (legacy Basic Auth default per RFC 2617)
-  for (const encoding of ['utf8', 'latin1']) {
+  // Try UTF-8 first (standard), then latin1 (legacy Basic Auth default per RFC
+  // 2617). Only a byte from 0x80 up reads differently in the two; for an ASCII
+  // header the second try was the same text, hashed a second time.
+  const encodings = raw.some((b) => b >= 0x80) ? ['utf8', 'latin1'] : ['utf8'];
+  for (const encoding of encodings) {
     const decoded = raw.toString(encoding);
     const idx = decoded.indexOf(':');
     if (idx < 0) continue;
@@ -4450,7 +4453,13 @@ function checkCaldavAuth(req) {
 
     // Try exact username match, then case-insensitive fallback
     const account = db.getUserByUsername(database, user) || db.getUserByUsernameCaseInsensitive(database, user);
-    if (!account) continue;
+    if (!account) {
+      // Hashed all the same, against the dummy, as finishLogin does: skipping
+      // it answered an unknown name in milliseconds and a real one in most of
+      // a second, which told anybody which usernames exist.
+      db.verifyPassword(DUMMY_PASSWORD_HASH, DUMMY_PASSWORD_SALT, pass);
+      continue;
+    }
     if (db.verifyPassword(account.hash, account.salt, pass)) {
       // Insertion order is eviction order — drop the oldest entry at the cap so
       // a client cycling credentials cannot grow this without bound.
@@ -5649,12 +5658,11 @@ function handleCaldav(req, res) {
   }
 
   // S-22: the same budget the login route spends from, because this reaches the
-  // same KDF — checkCaldavAuth runs db.verifyPassword, and it runs the decode
-  // loop twice, so a request here costs *two* hashes. Guarding only
-  // /api/auth/login left the more expensive door open, and CalDAV is on by
-  // default (migration v10). The username is spendable the same way there:
-  // checkCaldavAuth skips hashing for an unknown account, so "admin" is as good
-  // a guess as any and a fresh username buys nothing extra.
+  // same KDF — checkCaldavAuth runs db.verifyPassword, once, or twice for a
+  // header that also has to be tried as Latin-1. Guarding only /api/auth/login
+  // left this door open, and CalDAV is on by default (migration v10). An
+  // unknown username hashes against the dummy like a known one, so a fresh
+  // username buys nothing extra.
   if (!takeLoginKdfToken(caldavIP)) {
     res.writeHead(429, { 'Retry-After': '5' });
     res.end('Too many login attempts. Try again shortly.');
