@@ -578,6 +578,8 @@ Only one deploy runs at a time. A push that arrives while one runs, or while an 
 
 An admin can read the outcome in `/api/health/full` under `deploy`: `status` (`in_progress`, `restarting`, `success` or `failed`), for a failure the `step` it stopped at (`fetch`, `snapshot`, `prepare`, `update`, `install`, `preflight`, `restart` or `start`), the commit, the name of the snapshot that attempt took, whether a failed deploy put the running commit back (`rolledBack`; after a failed `start`, whether the previous version runs again), and the failed step's last lines of output (`detail`) or what went wrong (`error`). The whole output of the latest attempt, the watcher's included, is in `data/deploy.log`.
 
+The webhook deploys each GitHub delivery once; a delivery sent again is answered as a duplicate. A failed deploy names its delivery in that record (`delivery`), and **Redeliver** on that delivery in GitHub's webhook settings then deploys again.
+
 The webhook does not archive `data/photos`. A deploy never touches photo files, and migrations change only the database.
 
 ### Photos

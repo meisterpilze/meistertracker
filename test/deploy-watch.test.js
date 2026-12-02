@@ -135,6 +135,14 @@ describe('deploy-watch: the restart and the wait', () => {
     assert.equal((await watch(JOB, s.d)).status, 'success');
   });
 
+  it('names the GitHub delivery in a failed record, so it can be redelivered', async () => {
+    const s = stage({ boots: [ROLLBACK] });
+    const r = await watch({ ...JOB, delivery: '11111111-aaaa-4bbb-8ccc-000000000009' }, s.d);
+    assert.equal(r.delivery, '11111111-aaaa-4bbb-8ccc-000000000009');
+    const ok = await watch({ ...JOB, delivery: '11111111-aaaa-4bbb-8ccc-000000000009' }, stage().d);
+    assert.equal('delivery' in ok, false, 'a success needs no redelivery');
+  });
+
   it('does not take the marker of another commit for the deployed one', async () => {
     const s = stage();
     s.d.readBoot = () => ({ commit: ROLLBACK });
@@ -159,6 +167,7 @@ describe('deploy-watch: the job', () => {
     assert.throws(() => readJob(write({ ...JOB, rollback: 'HEAD~1' })), /rollback/);
     assert.throws(() => readJob(write({ ...JOB, pm2Name: 'a b' })), /pm2Name/);
     assert.throws(() => readJob(write({ ...JOB, bootFile: '' })), /bootFile/);
+    assert.throws(() => readJob(write({ ...JOB, delivery: '"><script>' })), /delivery/);
   });
 });
 

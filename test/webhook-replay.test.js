@@ -10,7 +10,8 @@
 // GitHub's own "Redeliver" sends the same id, and it is how a deploy is
 // recovered whose first delivery failed. So an id only counts once its deploy
 // started (or queued, or the push was not to main); one that stopped before
-// the deploy started stays redeliverable.
+// the deploy started stays redeliverable, and so does one whose deploy then
+// failed, which the deploy record names.
 //
 // The route and its helpers are cut out of server.js; the deploy runner is a
 // stand-in that says what became of each delivery.
@@ -51,6 +52,7 @@ function laden(DIR, ausgang) {
     'DIR',
     'deploys',
     'setTimeout',
+    'readDeployState',
     `
     const WORKTREE_MODE = false;
     const MAX_BODY_SIZE = 5 * 1024 * 1024;
@@ -63,7 +65,15 @@ function laden(DIR, ausgang) {
       ${route}
       return false;
     };`
-  )(fs, path, crypto, DIR, deploys, (fn) => setImmediate(fn));
+  )(
+    fs,
+    path,
+    crypto,
+    DIR,
+    deploys,
+    (fn) => setImmediate(fn),
+    () => ausgang.zustand || null
+  );
   return { handle, zuge };
 }
 
@@ -152,6 +162,32 @@ describe('GitHub webhook deliveries', () => {
     assert.equal(w.zuge.length, 2);
     // After which it counts.
     await zustellen(w.handle, { id: '11111111-aaaa-4bbb-8ccc-000000000003' });
+    assert.equal(w.zuge.length, 2);
+  });
+
+  it('lets "Redeliver" through once the deploy it started has failed', async () => {
+    // The id was remembered when the chain started. The chain then failed (a
+    // preflight that refused, a server that did not come up), and the deploy
+    // record names the delivery. A redelivery answered "duplicate" here, so the
+    // way the comment above promised to recover a failed deploy did not work.
+    const id = '11111111-aaaa-4bbb-8ccc-000000000006';
+    const ausgang = { naechster: 'started' };
+    const w = laden(DIR, ausgang);
+    await zustellen(w.handle, { id });
+    assert.equal(w.zuge.length, 1);
+    assert.equal(w.zuge[0].delivery, id, 'the runner is not told which delivery it deploys');
+
+    ausgang.zustand = { status: 'failed', step: 'start', delivery: 'another-delivery' };
+    assert.equal((await zustellen(w.handle, { id })).json.msg, 'duplicate delivery', 'another delivery failed');
+
+    ausgang.zustand = { status: 'failed', step: 'preflight', delivery: id };
+    const b = await zustellen(w.handle, { id });
+    assert.notEqual(b.json.msg, 'duplicate delivery');
+    assert.equal(w.zuge.length, 2);
+
+    // Under way again, or deployed: a repeat is a repeat.
+    ausgang.zustand = { status: 'in_progress', delivery: id };
+    assert.equal((await zustellen(w.handle, { id })).json.msg, 'duplicate delivery');
     assert.equal(w.zuge.length, 2);
   });
 

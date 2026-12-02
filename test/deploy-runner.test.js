@@ -446,6 +446,96 @@ describe('one deploy at a time', () => {
   });
 });
 
+// The GitHub delivery a deploy came from goes into its failed record. The
+// webhook remembers a delivery's id once its deploy has started, and answered
+// GitHub's "Redeliver" of a deploy that then failed as a duplicate; it now lets
+// one through whose id the failed record names (test/webhook-replay.test.js).
+describe('the delivery a failed deploy came from', () => {
+  const ID = '11111111-aaaa-4bbb-8ccc-000000000009';
+  const tick = () => new Promise((r) => setImmediate(r));
+
+  it('is in the record the chain left, and in one it did not get to write', async () => {
+    for (const [exit, chainWrote] of [
+      [[1, null], { status: 'failed', step: 'preflight', sha: TARGET, started: NOON().toISOString() }],
+      [[null, 'SIGKILL'], null]
+    ]) {
+      const t = setup();
+      try {
+        await t.runner.deliver({ sha: 'aaaaaaa', delivery: ID });
+        if (chainWrote) t.setState(chainWrote);
+        t.spawned[0].child.emit('exit', ...exit);
+        assert.equal(t.state().status, 'failed');
+        assert.equal(t.state().delivery, ID);
+      } finally {
+        t.cleanup();
+      }
+    }
+  });
+
+  it('is in the record of a queued deploy that stopped before its chain', async () => {
+    // The webhook counted it as handled when it was queued.
+    let offline = false;
+    const t = setup({
+      git: async (args) => {
+        if (offline) throw new Error('offline');
+        if (args[0] !== 'rev-parse') return '';
+        return (args[2] === 'origin/main^{commit}' ? TARGET : RUNNING) + '\n';
+      }
+    });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await t.runner.deliver({ sha: 'bbbbbbb', delivery: ID, onlyIfNew: true }), 'queued');
+      offline = true;
+      t.spawned[0].child.emit('exit', 1, null);
+      await tick();
+      await tick();
+      assert.equal(t.state().step, 'fetch');
+      assert.equal(t.state().delivery, ID);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('travels with a queued delivery, across the restart', async () => {
+    const first = setup();
+    try {
+      await first.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await first.runner.deliver({ sha: 'bbbbbbb', delivery: ID, onlyIfNew: true }), 'queued');
+      assert.equal(JSON.parse(fs.readFileSync(first.pendingFile, 'utf8')).delivery, ID);
+      const next = setup({ root: first.dir, runningCommit: '1234567', now: () => new Date(2026, 9, 2, 12, 5, 0) });
+      assert.equal(await next.runner.resumePending(), 'started');
+      next.spawned[0].child.emit('exit', 1, null);
+      await tick();
+      assert.equal(next.state().delivery, ID);
+    } finally {
+      first.cleanup();
+    }
+  });
+
+  it('goes to the restart watcher, which writes the record after a restart', async () => {
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa', delivery: ID });
+      assert.equal(JSON.parse(fs.readFileSync(path.join(t.dir, 'data', 'deploy-watch.json'), 'utf8')).delivery, ID);
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('is left out without one, or with something that is not an id', async () => {
+    for (const delivery of [undefined, 'not an id; rm -rf']) {
+      const t = setup();
+      try {
+        await t.runner.deliver({ sha: 'manual', delivery });
+        t.spawned[0].child.emit('exit', null, 'SIGKILL');
+        assert.equal('delivery' in t.state(), false);
+      } finally {
+        t.cleanup();
+      }
+    }
+  });
+});
+
 // The restart, handed to scripts/deploy-watch.js (test/deploy-watch.test.js):
 // it waits for the new server and puts the running commit back when it does
 // not start.
@@ -624,7 +714,7 @@ describe('webhook deliveries deploy only what is new', () => {
   const SRC_SERVER = fs.readFileSync(path.join(__dirname, '..', 'server.js'), 'utf8');
 
   it('the webhook asks the runner for onlyIfNew', () => {
-    assert.match(SRC_SERVER, /deploys\.deliver\(\{ sha: targetSha, sender, onlyIfNew: true \}\)/);
+    assert.match(SRC_SERVER, /deploys\.deliver\(\{ sha: targetSha, sender, onlyIfNew: true, delivery: deliveryId \}\)/);
   });
 
   it('a replay of the push that is already running deploys nothing', async () => {

@@ -50,6 +50,7 @@ const { spawn, spawnSync } = require('child_process');
 
 const SHA = /^[a-f0-9]{40}$/;
 const PM2_NAME = /^[A-Za-z0-9_-]{1,64}$/;
+const DELIVERY_ID = /^[A-Za-z0-9-]{1,100}$/;
 // The server takes several seconds to start, more with a migration to run.
 const WAIT_MS = 90 * 1000;
 
@@ -59,6 +60,7 @@ function readJob(file) {
   if (!SHA.test(String(job.sha))) throw new Error('sha is not a full commit id');
   if (job.rollback != null && !SHA.test(String(job.rollback))) throw new Error('rollback is not a full commit id');
   if (!PM2_NAME.test(String(job.pm2Name))) throw new Error('pm2Name has characters outside [A-Za-z0-9_-]');
+  if (job.delivery != null && !DELIVERY_ID.test(String(job.delivery))) throw new Error('delivery is not a delivery id');
   for (const k of ['dir', 'stateFile', 'bootFile', 'started', 'snapshot']) {
     if (typeof job[k] !== 'string' || !job[k]) throw new Error(k + ' is required');
   }
@@ -83,7 +85,13 @@ async function watch(job, d) {
   const waitMs = job.waitMs || WAIT_MS;
   const pollMs = job.pollMs || 1000;
   const attempt = { sha: job.sha, started: job.started, snapshot: job.snapshot };
-  const failed = (rolledBack, error) => ({ status: 'failed', step: 'start', ...attempt, rolledBack, error });
+  // The GitHub delivery goes into a failure, which lets its redelivery through
+  // (webhookDeployFailed in server.js).
+  const failed = (rolledBack, error) =>
+    Object.assign(
+      { status: 'failed', step: 'start', ...attempt, rolledBack, error },
+      job.delivery ? { delivery: job.delivery } : {}
+    );
 
   // Restart, then wait for a server that has started on `commit`. A marker
   // without a commit is one whose git could not say; it still came from a

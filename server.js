@@ -2635,8 +2635,12 @@ function readBackupStatus() {
 // "Redeliver" sends the same id again, and that is how a deploy is recovered
 // whose first delivery failed, typically because the server was restarting and
 // answered 502. A delivery that stopped before its deploy started stays
-// redeliverable. While one is under way its id is held in memory only, so a
-// copy arriving meanwhile is refused as well.
+// redeliverable. So does one whose deploy failed after it started: the runner
+// and the restart watcher write the delivery's id into the failed record
+// (scripts/deploy-runner.js, deploy-watch.js), and a redelivery that finds it
+// there is let through (webhookDeployFailed). Before, the id stayed remembered
+// and the redelivery was answered as a duplicate. While one is under way its
+// id is held in memory only, so a copy arriving meanwhile is refused as well.
 //
 // The id is a header, and GitHub's signature does not cover headers: a captured
 // body sent with a new id passes this check. So the deploy itself is asked
@@ -2671,6 +2675,14 @@ function webhookDeliveryId(req) {
 
 function webhookDeliverySeen(id) {
   return _webhookDeliveriesUnderWay.has(id) || _webhookDeliveryList().includes(id);
+}
+
+// Did the deploy this delivery started fail? Only the latest record counts: a
+// deploy after it is of origin/main as it is by then, so redelivering that one
+// does the same.
+function webhookDeployFailed(id) {
+  const dep = readDeployState();
+  return !!dep && dep.status === 'failed' && dep.delivery === id;
 }
 
 function rememberWebhookDelivery(id) {
@@ -14900,9 +14912,12 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         // after the signature, so an unsigned request learns nothing.
         const deliveryId = webhookDeliveryId(req);
         if (deliveryId && webhookDeliverySeen(deliveryId)) {
-          log('warn', 'GitHub webhook: repeated delivery, not deployed', { delivery: deliveryId });
-          jsonOk(res, { ok: true, msg: 'duplicate delivery' });
-          return;
+          if (_webhookDeliveriesUnderWay.has(deliveryId) || !webhookDeployFailed(deliveryId)) {
+            log('warn', 'GitHub webhook: repeated delivery, not deployed', { delivery: deliveryId });
+            jsonOk(res, { ok: true, msg: 'duplicate delivery' });
+            return;
+          }
+          log('info', 'GitHub webhook: redelivery of a deploy that failed', { delivery: deliveryId });
         }
         const event = req.headers['x-github-event'];
         if (event === 'ping') {
@@ -14936,7 +14951,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         if (deliveryId) _webhookDeliveriesUnderWay.add(deliveryId);
         jsonOk(res, { ok: true, message: 'Restarting...' });
         setTimeout(() => {
-          const delivered = deploys.deliver({ sha: targetSha, sender, onlyIfNew: true });
+          const delivered = deploys.deliver({ sha: targetSha, sender, onlyIfNew: true, delivery: deliveryId });
           delivered
             .then((result) => {
               // 'stopped' is a deploy that failed before it started: that one

@@ -57,6 +57,8 @@ try {
 }
 
 const SHA40 = /^[0-9a-f]{40}$/;
+// A GitHub delivery id (X-GitHub-Delivery), as server.js accepts it.
+const DELIVERY_ID = /^[A-Za-z0-9-]{1,100}$/;
 // How long a delivery waits for an admin's restore before it looks again.
 const RESTORE_RETRY_MS = 30_000;
 
@@ -114,7 +116,9 @@ function readTail(file, bytes = 64 * 1024) {
  * The deploy-state record to write when the chain has exited, or null for none.
  *
  * A step that fails writes its own failed record, naming the step, and exits 1:
- * keep that record and add the exit code. A success record means the chain got
+ * keep that record and add the exit code, and the GitHub delivery it came from
+ * (attempt.delivery): the webhook lets a redelivery of a failed deploy through
+ * by that id. A success record means the chain got
  * as far as `pm2 restart`, which stops this process and, by pm2's default, the
  * children it started, the chain among them; an exit seen after that is the
  * restart, not a failure. Anything else is a chain that died before it could
@@ -129,14 +133,18 @@ function settleExit(prev, attempt, exit) {
   if (exit.code === 0) return null;
   const own = prev && prev.started === attempt.started ? prev : null;
   if (own && own.status === 'success') return null;
-  if (own && own.status === 'failed') return Object.assign({}, own, { exitCode: exit.code });
-  return {
-    status: 'failed',
-    sha: attempt.sha,
-    started: attempt.started,
-    snapshot: attempt.snapshot,
-    exitCode: exit.code
-  };
+  const delivery = attempt.delivery ? { delivery: attempt.delivery } : {};
+  if (own && own.status === 'failed') return Object.assign({}, own, { exitCode: exit.code }, delivery);
+  return Object.assign(
+    {
+      status: 'failed',
+      sha: attempt.sha,
+      started: attempt.started,
+      snapshot: attempt.snapshot,
+      exitCode: exit.code
+    },
+    delivery
+  );
 }
 
 /**
@@ -195,7 +203,7 @@ function createDeployRunner(deps) {
   function queue(info) {
     // onlyIfNew travels with it: a webhook delivery that waited is still only
     // a deploy when main has moved past what runs by the time it gets its turn.
-    queued = { sha: info.sha, sender: info.sender, onlyIfNew: !!info.onlyIfNew };
+    queued = { sha: info.sha, sender: info.sender, onlyIfNew: !!info.onlyIfNew, delivery: info.delivery };
     d.log('info', 'Deploy queued behind ' + (busy ? 'the one running' : 'a restore'), { sha: info.sha });
     try {
       fs.mkdirSync(path.dirname(d.pendingFile), { recursive: true });
@@ -252,18 +260,26 @@ function createDeployRunner(deps) {
     } catch {
       /* resumed once; a leftover would only cause one more check */
     }
-    return deliver({ sha: info.sha, sender: info.sender, onlyIfNew: true });
+    return deliver({ sha: info.sha, sender: info.sender, onlyIfNew: true, delivery: info.delivery });
   }
 
   async function run(info) {
     const started = d.now().toISOString();
     const attempt = { sha: info.sha, started, snapshot: undefined };
+    if (DELIVERY_ID.test(String(info.delivery))) attempt.delivery = info.delivery;
     const inProgress = () => d.writeState({ status: 'in_progress', sha: info.sha, started, sender: info.sender });
     if (!info.onlyIfNew) inProgress();
     const stop = (step, e) => {
       const error = scrub(e && e.message ? e.message : e);
       d.log('error', 'Deploy stopped at ' + step, { error, sha: attempt.sha });
-      d.writeState({ status: 'failed', step, sha: attempt.sha, started, snapshot: attempt.snapshot, error });
+      // With the delivery: one that waited in the queue was already counted
+      // as handled when it was queued.
+      d.writeState(
+        Object.assign(
+          { status: 'failed', step, sha: attempt.sha, started, snapshot: attempt.snapshot, error },
+          attempt.delivery ? { delivery: attempt.delivery } : {}
+        )
+      );
       return 'stopped';
     };
 
@@ -343,7 +359,8 @@ function createDeployRunner(deps) {
             started,
             snapshot: name,
             pm2Name: d.pm2Name,
-            rollback
+            rollback,
+            delivery: attempt.delivery
           })
         );
         watcher = w;
