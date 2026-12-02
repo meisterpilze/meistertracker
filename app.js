@@ -26723,7 +26723,16 @@ function msQuickRender() {
   const subEl = document.getElementById('ms-q-sub');
   const goEl = document.getElementById('ms-q-go');
   const intake = _msQuickCtx.intake || null;
-  if (titleEl) titleEl.textContent = intake ? t('intake.dialogTitle', { id: intake.id }) : t('msq.laborTitle');
+  // Der Dialog heißt wie der Knopf, der ihn öffnet: "Körnerbrut ansetzen" im
+  // Bedarf, in der Tagesliste und auf der Kachel öffnete "Laborarbeit anlegen".
+  // Derselbe Schlüssel wie auf den Knöpfen, damit beide nicht auseinanderlaufen.
+  // Wechselt die Art im Dialog, wechselt der Titel mit (msQuickLabTypeChanged).
+  if (titleEl)
+    titleEl.textContent = intake
+      ? t('intake.dialogTitle', { id: intake.id })
+      : !msqMehrere() && _msqIsGrainspawn()
+        ? t('todo.makeGrain')
+        : t('msq.laborTitle');
   const lt = document.getElementById('ms-q-labtype-wrap');
   if (lt) lt.style.display = mode === 'labor' ? '' : 'none';
   const artEl = document.getElementById('ms-q-labtype');
