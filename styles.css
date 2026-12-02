@@ -5828,6 +5828,92 @@ button.lb-st {
   font-size: var(--fs-sm);
   overflow-wrap: anywhere;
 }
+/* Das Blatt einer Sorte (Option C, Phase 1): was ihr fehlt, mit dem Knopf, der
+   es angeht; "+ Charge" für sie; und unter den Knöpfen die Stichproben. */
+.sl-aus {
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  background: var(--c-border-light);
+  color: var(--c-text-sec);
+  font-size: var(--fs-xs);
+  white-space: nowrap;
+}
+.sl-faellig {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
+  margin: 10px 20px 0;
+  padding: 12px 14px;
+  border: 1px solid var(--c-amber-border);
+  border-radius: var(--radius-sm);
+  background: var(--c-amber-light);
+  color: var(--bernstein);
+}
+.sl-faellig-now {
+  border-color: var(--c-red-border);
+  background: var(--c-red-light);
+  color: var(--rot);
+}
+.sl-faellig-t {
+  display: grid;
+  flex: 1 1 14em;
+  gap: 2px;
+  min-width: 0;
+  font-size: var(--fs-sm);
+}
+.sl-faellig .btn {
+  flex: none;
+}
+.sl-seite-zeile {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 20px 0;
+  color: var(--c-text-sec);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.sl-seite-zeile small {
+  font-weight: 400;
+  text-align: right;
+}
+.sl-link {
+  min-height: var(--tap-sm);
+  padding: 0 4px;
+  border: 0;
+  background: none;
+  color: var(--c-primary);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sl-proben {
+  padding: 0 0 12px;
+  border-top: 1px solid var(--c-border);
+}
+.sl-proben-liste {
+  display: grid;
+  grid-template-columns: auto auto auto minmax(0, 1fr);
+  align-items: baseline;
+  gap: 4px 14px;
+  padding: 8px 20px 0;
+  font-size: var(--fs-sm);
+}
+.sl-proben-liste b {
+  text-align: right;
+  white-space: nowrap;
+}
+.sl-proben-leer {
+  padding: 8px 20px 0;
+  color: var(--c-text-sec);
+  font-size: var(--fs-sm);
+}
+.sl-proben > .sl-link {
+  margin: 4px 16px 0;
+}
 .sl-zu {
   display: none;
 }
@@ -5934,6 +6020,11 @@ button.lb-st {
   gap: 8px;
   padding: 12px 20px 16px;
   border-top: 1px solid var(--c-border);
+}
+/* Vier Knöpfe (mit "Ernte erfassen", solange die Charge im Zelt steht): zwei
+   Reihen zu zwei, nicht drei und einer. */
+.sl-fuss:has(> :nth-child(4)) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
 .sl-fuss .btn {
   justify-content: center;
@@ -6149,7 +6240,10 @@ button.lb-st {
     min-height: 0;
     overflow-y: auto;
   }
-  .sl-zwei .sl-fuss {
+  .sl-zwei .sl-fuss,
+  .sl-zwei .sl-proben,
+  .sl-zwei .sl-faellig,
+  .sl-zwei .sl-seite-zeile {
     flex: none;
   }
 }
