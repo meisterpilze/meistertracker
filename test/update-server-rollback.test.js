@@ -212,3 +212,161 @@ describe('update_server.sh: did the server stay up', { skip: process.platform ==
     assert.equal(check([], { cwd: old, show: '| status | errored |' }), 'CRASHED');
   });
 });
+
+// The whole update, run by bash in a scratch clone whose origin/main is one
+// commit ahead, with stand-ins for pm2, npm and whatever a case makes fail.
+// From the reset on, every way out has to leave the tree on the commit that
+// runs: under `set -e` a failing chmod, gen-cert.sh or pm2 start used to end
+// the script with the new commit checked out under the old server, or with no
+// server at all.
+describe('update_server.sh: the update, end to end', { skip: process.platform === 'win32' && 'needs bash' }, () => {
+  let root;
+  let work;
+  let oldHead;
+  let newHead;
+  const git = (args, cwd) => spawnSync('git', args, { cwd, encoding: 'utf8' });
+
+  before(() => {
+    root = fs.mkdtempSync(path.join(os.tmpdir(), 'mt-update-e2e-'));
+    const origin = path.join(root, 'origin.git');
+    git(['init', '-q', '--bare', origin]);
+    work = path.join(root, 'work');
+    git(['clone', '-q', origin, work]);
+    for (const [k, v] of [
+      ['user.email', 'erika@example.com'],
+      ['user.name', 'Erika Musterfrau'],
+      ['commit.gpgsign', 'false']
+    ]) {
+      git(['config', k, v], work);
+    }
+    fs.mkdirSync(path.join(work, 'scripts'));
+    fs.copyFileSync(path.join(ROOT, 'scripts', 'pm2-state.js'), path.join(work, 'scripts', 'pm2-state.js'));
+    fs.writeFileSync(path.join(work, 'package.json'), '{"name":"t","version":"1.0.0","private":true}\n');
+    fs.writeFileSync(path.join(work, 'server.js'), '// running\n');
+    fs.writeFileSync(path.join(work, 'gen-cert.sh'), 'exit 1\n');
+    git(['add', '-A'], work);
+    git(['commit', '-q', '-m', 'running'], work);
+    git(['push', '-q', 'origin', 'HEAD:main'], work);
+    oldHead = git(['rev-parse', 'HEAD'], work).stdout.trim();
+    fs.writeFileSync(path.join(work, 'server.js'), '// new\n');
+    git(['commit', '-q', '-am', 'new'], work);
+    git(['push', '-q', 'origin', 'HEAD:main'], work);
+    newHead = git(['rev-parse', 'HEAD'], work).stdout.trim();
+  });
+  after(() => fs.rmSync(root, { recursive: true, force: true }));
+
+  // pm2 as the script sees it. PM2_START_FAILS: how many starts fail.
+  // PM2_RESTARTS_<n>: the restart count `pm2 jlist` reports after start n.
+  const PM2 = [
+    '#!/bin/sh',
+    'echo "pm2 $*" >> "$STUB_LOG"',
+    'case "$1" in',
+    '  describe) exit 0 ;;',
+    '  delete) touch "$STUB_DIR/gone" ;;',
+    '  start)',
+    '    n=$(( $(cat "$STUB_DIR/starts" 2>/dev/null || echo 0) + 1 )); echo $n > "$STUB_DIR/starts"',
+    '    [ "$n" -le "${PM2_START_FAILS:-0}" ] && exit 1',
+    '    rm -f "$STUB_DIR/gone" ;;',
+    '  save) [ -n "$PM2_SAVE_FAILS" ] && exit 1 ;;',
+    '  jlist)',
+    '    if [ -f "$STUB_DIR/gone" ]; then echo "[]"; exit 0; fi',
+    '    n=$(cat "$STUB_DIR/starts" 2>/dev/null || echo 0)',
+    '    r=$(eval echo "\\${PM2_RESTARTS_$n:-0}")',
+    '    printf \'[{"name":"%s","pm2_env":{"status":"online","restart_time":%s}}]\\n\' "$PM2_PROCESS_NAME" "$r" ;;',
+    'esac',
+    'exit 0',
+    ''
+  ].join('\n');
+
+  // One update from the running commit, with `failing` commands replaced by
+  // ones that exit 1. Returns what it printed, its exit code, where HEAD is,
+  // and what was asked of pm2 and npm.
+  function update({ env = {}, failing = [], certs = true } = {}) {
+    git(['reset', '-q', '--hard', oldHead], work);
+    git(['tag', '-d', 'stable'], work);
+    fs.rmSync(path.join(work, 'certs'), { recursive: true, force: true });
+    if (certs) {
+      fs.mkdirSync(path.join(work, 'certs'));
+      fs.writeFileSync(path.join(work, 'certs', 'server.key'), '');
+      fs.writeFileSync(path.join(work, 'certs', 'server.crt'), '');
+    }
+    const stub = fs.mkdtempSync(path.join(root, 'stub-'));
+    const bin = path.join(stub, 'bin');
+    fs.mkdirSync(bin);
+    const log = path.join(stub, 'calls');
+    const tool = (name, body) => fs.writeFileSync(path.join(bin, name), body, { mode: 0o755 });
+    tool('pm2', PM2);
+    tool('npm', '#!/bin/sh\necho "npm $*" >> "$STUB_LOG"\nexit 0\n');
+    tool('openssl', '#!/bin/sh\nexit 0\n');
+    for (const name of failing) tool(name, '#!/bin/sh\nexit 1\n');
+    const r = spawnSync('bash', [path.join(ROOT, 'update_server.sh')], {
+      cwd: work,
+      encoding: 'utf8',
+      timeout: 60000,
+      env: {
+        ...process.env,
+        PM2_PROCESS_NAME: 'meisterpilze-test',
+        PM2_STARTUP_WAIT: '0',
+        STUB_LOG: log,
+        STUB_DIR: stub,
+        PATH: [bin, path.dirname(process.execPath), process.env.PATH].join(path.delimiter),
+        ...env
+      }
+    });
+    const calls = fs.existsSync(log) ? fs.readFileSync(log, 'utf8').trim().split('\n') : [];
+    return {
+      status: r.status,
+      out: r.stdout + r.stderr,
+      head: git(['rev-parse', 'HEAD'], work).stdout.trim(),
+      stable: git(['rev-parse', '-q', '--verify', 'stable'], work).stdout.trim(),
+      starts: calls.filter((c) => c.startsWith('pm2 start')).length,
+      calls
+    };
+  }
+
+  it('starts the new commit and tags it stable when it stays up', () => {
+    const r = update();
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.head, newHead);
+    assert.equal(r.stable, newHead);
+  });
+
+  it('rolls back and starts the running commit when the new one keeps restarting', () => {
+    const r = update({ env: { PM2_RESTARTS_1: '3' } });
+    assert.equal(r.status, 1, r.out);
+    assert.equal(r.head, oldHead, r.out);
+    assert.equal(r.starts, 2, r.out);
+    assert.match(r.out, /Rolled back\. The previous version is running again\./);
+    assert.equal(r.stable, '', 'stable moved to a commit that never came up');
+  });
+
+  it('puts the running commit back when the backups folder cannot be made writable', () => {
+    const r = update({ failing: ['chmod'] });
+    assert.equal(r.status, 1, r.out);
+    assert.equal(r.head, oldHead, r.out);
+    assert.equal(r.starts, 0, 'nothing may be started after a failed step');
+    assert.ok(!r.calls.includes('pm2 delete meisterpilze-test'), 'the old server was stopped');
+  });
+
+  it('puts the running commit back when no certificate can be generated', () => {
+    const r = update({ certs: false });
+    assert.equal(r.status, 1, r.out);
+    assert.equal(r.head, oldHead, r.out);
+    assert.equal(r.starts, 0, r.out);
+  });
+
+  it('rolls back and starts the running commit when pm2 cannot start the new one', () => {
+    const r = update({ env: { PM2_START_FAILS: '1' } });
+    assert.equal(r.status, 1, r.out);
+    assert.equal(r.head, oldHead, r.out);
+    assert.equal(r.starts, 2, 'the previous version was not started again\n' + r.out);
+    assert.match(r.out, /Rolled back\. The previous version is running again\./);
+  });
+
+  it('carries on when only pm2 save fails', () => {
+    const r = update({ env: { PM2_SAVE_FAILS: '1' } });
+    assert.equal(r.status, 0, r.out);
+    assert.equal(r.head, newHead);
+    assert.match(r.out, /WARNING: pm2 save failed/);
+  });
+});

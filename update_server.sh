@@ -88,7 +88,12 @@ ensure_certs() {
         return
     fi
     if [ -f gen-cert.sh ]; then
-        bash gen-cert.sh
+        # Returned, not left to `set -e`: during an update the caller has to put
+        # the tree back before it stops.
+        if ! bash gen-cert.sh; then
+            echo "  -> ERROR: gen-cert.sh failed."
+            return 1
+        fi
     else
         echo "  -> WARNING: gen-cert.sh not found — skipping HTTPS setup."
     fi
@@ -96,8 +101,14 @@ ensure_certs() {
 
 backup_data() {
     BACKUP_DIR="backups"
-    mkdir -p "$BACKUP_DIR"
-    chmod u+w "$BACKUP_DIR"
+    # Checked, not left to `set -e`, which ended the update here with the new
+    # commit checked out under the old server.
+    if ! mkdir -p "$BACKUP_DIR" || ! chmod u+w "$BACKUP_DIR"; then
+        echo ""
+        echo "  ABORTED: $BACKUP_DIR/ cannot be created or made writable, so no snapshot"
+        echo "  can be written. The server is still running the previous code."
+        abort_update
+    fi
     local stamp snapshot
     stamp="$(date +%Y%m%d_%H%M%S)"
     if [ -f meistertracker.db ]; then
@@ -353,21 +364,38 @@ do_update() {
     backup_data
 
     echo "[4/6] Ensuring TLS certificates..."
-    ensure_certs
+    if ! ensure_certs; then
+        echo ""
+        echo "  ABORTED: no TLS certificate could be generated (see above)."
+        echo "  The server is still running the previous code."
+        abort_update
+    fi
 
     echo "[5/6] Checking the new version against your data..."
     run_preflight
 
     echo "[6/6] Restarting server..."
+    # From here on every failure is checked rather than left to `set -e`, which
+    # ended the script with the new commit under the old server, or, after the
+    # delete, with no server at all.
     if pm2 describe "$PM2_PROCESS_NAME" > /dev/null 2>&1; then
         echo "  -> Process found, deleting for clean restart..."
-        pm2 delete "$PM2_PROCESS_NAME"
+        if ! pm2 delete "$PM2_PROCESS_NAME"; then
+            echo ""
+            echo "  ABORTED: pm2 could not stop the running server."
+            abort_update
+        fi
     fi
     local before
     before="$(pm2_state)"
     echo "  -> Starting instance..."
-    pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env
-    pm2 save
+    if ! pm2 start server.js --name "$PM2_PROCESS_NAME" --update-env; then
+        echo ""
+        echo "  ERROR: pm2 could not start the server."
+        rollback_to_previous || true
+        exit 1
+    fi
+    pm2 save || echo "  -> WARNING: pm2 save failed; a reboot may start what pm2 saved last."
 
     # Wait for the process to initialize, then verify it stayed up (stayed_up).
     # Match START.bat's "tag stable on success" behavior so we have a marker
