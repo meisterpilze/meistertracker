@@ -421,7 +421,9 @@ self.addEventListener('message', (e) => {
 
 // Remove any queued scan-log entry carrying this client_uuid. Entries are stored
 // as the whole POST body ({entries: [...]}), so an entry may be one of several in
-// a batch — drop just that one, and the record only when it empties.
+// a batch — drop just that one, and the record only when it empties. The rest of
+// the body stays as it was: without queuedBy the remaining scans counted as
+// unstamped and were booked under whoever was logged in at replay.
 async function dropQueuedScan(clientUuid) {
   try {
     const pending = await getPendingScans();
@@ -430,7 +432,8 @@ async function dropQueuedScan(clientUuid) {
       const keep = list.filter((x) => x && x.client_uuid !== clientUuid);
       if (keep.length === list.length) continue;
       if (keep.length === 0) await deletePendingScan(item.id);
-      else await _idbPut(STORE_SCANS, Object.assign({}, item, { body: { entries: keep } }));
+      else
+        await _idbPut(STORE_SCANS, Object.assign({}, item, { body: Object.assign({}, item.body, { entries: keep }) }));
     }
     notifyClients();
   } catch (err) {
