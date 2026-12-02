@@ -9892,7 +9892,7 @@ function lbSheetRender() {
     return;
   }
   document.getElementById('m-lb-title').textContent = sp.name;
-  document.getElementById('m-lb-prog').checked = !!sp.imProgramm;
+  document.getElementById('m-lb-prog').textContent = t(sp.imProgramm ? 'lb.programm' : 'lb.progAus');
   document.getElementById('m-lb-items').innerHTML = sp.items.map((i) => _lbSheetZeile(i, sp)).join('');
   lbSheetKnopf(sp);
 }
@@ -10108,12 +10108,17 @@ async function lbSollSave(strainId, i, soll) {
   if (!r || r.error) setFb('err', (r && r.error) || t('common.error'));
   loadLabStock();
 }
-// Das Häkchen "Im Programm" im Blatt einer Art: derselbe Weg wie die Knöpfe auf
-// der Seite Pilzsorten (sorteProgramm), mit demselben Zurück, wenn das Speichern
-// nicht klappt, und dem Blatt, das danach den bestätigten Stand zeigt.
-function lbProgramm(an) {
-  if (!_lbSheet) return;
-  sorteProgramm(_lbSheet.strainId, an);
+// "In Pilzsorten ändern" im Blatt einer Art: zu dem einen Schalter, mit dem
+// Knopf dieser Sorte im Fokus.
+function lbProgrammAendern() {
+  const id = _lbSheet && _lbSheet.strainId;
+  lbSheetClose();
+  go('strains', 'n-strains');
+  const knopf = document.querySelector('[data-ms-schalter="' + id + '"]');
+  if (knopf) {
+    knopf.scrollIntoView({ block: 'center' });
+    knopf.focus();
+  }
 }
 
 // ─── RACKS ───────────────────────────────────────────────────
@@ -25727,7 +25732,7 @@ function renderStrains() {
   renderStaemme();
   _msFillRecCopyOptions(parseInt((document.getElementById('ms-edit-id') || {}).value, 10) || null);
   if (!mushroomStrains.length) {
-    body.innerHTML = '<tr><td colspan="7" class="empty">' + t('strains.empty') + '</td></tr>';
+    body.innerHTML = '<tr><td colspan="6" class="empty">' + t('strains.empty') + '</td></tr>';
     return;
   }
   // Count usage
@@ -25747,13 +25752,11 @@ function renderStrains() {
       const chargeBtn = ms.recBatchType
         ? `<button class="btn btn-sm btn-p" onclick="msQuickCharge(${ms.id})" style="padding:2px 7px" title="${t('strains.addChargeHint')}">${t('strains.addCharge')}</button> `
         : '';
-      // One tap, no dialog, no save button. This gets flipped twice a year for
-      // a handful of Sorten; a confirm step would cost more than a mis-tap,
-      // which is undone by tapping again.
+      // Der Stand "Im Programm" steht am Namen; geschaltet wird oben
+      // (ms-schalter), wie im Labor.
       const prog = ms.imProgramm !== false;
       return `<tr data-find="strain:${ms.id}"${prog ? '' : ' class="ms-off"'}>
-      <td><label class="ms-prog"><input type="checkbox" ${prog ? 'checked' : ''} data-action="toggle-programm" data-id="${ms.id}" aria-label="${esc(t('strains.imProgrammAria', { name: ms.name }))}" /><span>${prog ? esc(t('strains.progOn')) : esc(t('strains.progOff'))}</span></label></td>
-      <td style="font-weight:500">${esc(ms.name)}</td>
+      <td style="font-weight:500">${esc(ms.name)}${prog ? '' : ` <small class="lb-paused">${esc(t('lb.paused'))}</small>`}</td>
       <td><span class="fs-meta" style="font-family:monospace;background:var(--c-bg);padding:2px 7px;border-radius:4px">${esc(ms.kuerzel)}</span></td>
       <td class="fs-meta" style="color:var(--c-text-sec)">${ms.description ? esc(ms.description) : '<span style="color:var(--c-text-muted)">—</span>'}</td>
       <td class="fs-meta" style="color:var(--c-text-sec)">${msRecipeSummary(ms)}</td>
@@ -39090,17 +39093,11 @@ function initEventListeners() {
     if (!b) return;
     if (b.dataset.lbAct === 'weg') lbWegLoeschen();
     else if (b.dataset.lbAct === 'close') lbSheetClose();
+    else if (b.dataset.lbAct === 'programm') lbProgrammAendern();
     else if (b.dataset.lbAct === 'make' && _lbSheet) lbAnsetzen(_lbSheet.strainId, _lbMengeSumme() ? _lbSheet.make : null);
   });
-  $('m-lb-prog').addEventListener('change', (e) => lbProgramm(e.target.checked));
-  // Which Sorten are in this season's programme. Delegated: the table is
-  // rebuilt on every sync, so a listener on the row would not survive.
-  $('strains-body').addEventListener('change', (e) => {
-    const box = e.target.closest('[data-action="toggle-programm"]');
-    if (!box) return;
-    sorteProgramm(parseInt(box.dataset.id, 10), box.checked);
-  });
-  // Dieselbe Kennzeichnung als Knöpfe oben auf der Seite (renderSortenSchalter).
+  // Welche Sorten im Programm sind: die Knöpfe oben auf der Seite Pilzsorten
+  // (renderSortenSchalter), der eine Schalter dafür.
   $('ms-schalter').addEventListener('click', msSchalterKlick);
   // One listener per registered sortable table, wired the same way, so a new
   // table needs only its entry in SORT_TABLES and data-sort on its headers.

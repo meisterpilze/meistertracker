@@ -441,7 +441,7 @@ describe('Was wir gerade anbauen: die Knöpfe', () => {
     assert.ok(s.log.includes('labor'));
   });
 
-  it('das Blatt im Labor zeigt den Stand mit, und sein Häkchen geht denselben Weg', async () => {
+  it('das Blatt im Labor zeigt den Stand mit, und führt zu dem einen Schalter', async () => {
     const s = schalter({ blattOffen: true });
     s.sorteProgramm(5, false);
     assert.equal(s.lab.imProgramm, false);
@@ -449,12 +449,33 @@ describe('Was wir gerade anbauen: die Knöpfe', () => {
     await s.antworte(0, { error: 'offline' });
     assert.equal(s.lab.imProgramm, true);
     assert.equal(s.log[s.log.length - 1], 'blatt:true');
+    // Kein eigener Schalter im Blatt: "In Pilzsorten ändern" schließt es, geht
+    // auf die Seite und gibt dem Knopf dieser Sorte den Fokus.
     const rufe = [];
-    new Function('_lbSheet', 'sorteProgramm', hebeFunktion('lbProgramm', SRC) + '; return lbProgramm;')(
+    const knopf = {
+      scrollIntoView: () => rufe.push(['sicht']),
+      focus: () => rufe.push(['fokus'])
+    };
+    new Function(
+      '_lbSheet',
+      'lbSheetClose',
+      'go',
+      'document',
+      hebeFunktion('lbProgrammAendern', SRC) + '; return lbProgrammAendern;'
+    )(
       { strainId: 7 },
-      (id, an) => rufe.push([id, an])
-    )(false);
-    assert.deepEqual(rufe, [[7, false]]);
+      () => rufe.push(['zu']),
+      (...a) => rufe.push(['go', ...a]),
+      { querySelector: (sel) => (sel === '[data-ms-schalter="7"]' ? knopf : null) }
+    )();
+    assert.deepEqual(rufe, [['zu'], ['go', 'strains', 'n-strains'], ['sicht'], ['fokus']]);
+  });
+
+  it('gibt es nur einmal: kein Häkchen in der Tabelle, keins im Blatt', () => {
+    const html = quelle('index.html');
+    assert.doesNotMatch(html, /<input type="checkbox" id="m-lb-prog"/, 'das Blatt im Labor schaltet wieder selbst');
+    assert.doesNotMatch(SRC, /data-action="toggle-programm"/, 'die Tabelle der Pilzsorten schaltet wieder selbst');
+    assert.match(hebeFunktion('lbSheetRender', SRC), /'lb\.progAus'/, 'das Blatt zeigt den Stand nicht');
   });
 });
 
@@ -521,7 +542,7 @@ describe('Hilfetexte und Fruchtzelt statt Zelt', () => {
     }
   });
 
-  it('beide Schalter sagen, was aus heißt: offene Bestellungen zählen noch, keine Frage "Noch da?"', () => {
+  it('der Schalter sagt, was aus heißt: offene Bestellungen zählen noch, keine Frage "Noch da?"', () => {
     const text = {
       de: ['Kundenbestellung', 'zwei Wochen', 'Noch da'],
       en: ['customer order', 'two weeks', 'Still there'],
@@ -530,7 +551,6 @@ describe('Hilfetexte und Fruchtzelt statt Zelt', () => {
     for (const l of ['de', 'en', 'pt']) {
       const L = sprache(l);
       for (const w of text[l]) assert.ok(L['strains.switchHelp'].includes(w), l + ' switchHelp: ' + w);
-      assert.ok(L['lb.programmHelp'].includes(text[l][2]), l + ' lb.programmHelp');
     }
   });
 });
