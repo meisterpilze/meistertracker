@@ -4779,6 +4779,13 @@
         </div>
 
         <div class="page" id="p-lab">
+          <div class="stabs" data-stab-home="nav.lab">
+            <button class="stab active" id="st-lab-stock" data-i18n="lab.stock">Laborbestand</button>
+            <button class="stab" id="st-lab-grain" data-i18n="lab.grain">Körnerbrut</button>
+            <button class="stab" id="st-lab-cultures" data-i18n="lab.cultures">Cultures</button>
+            <button class="stab" id="st-lab-lineage" data-i18n="lab.lineage">Lineage</button>
+            <button class="stab" id="st-lab-contam" data-i18n="lab.contam">Kontaminationen</button>
+          </div>
           <!-- Laborarbeit is an ACTION, not a view: it opens the quick-create
                dialog instead of switching panels. Standing in the strip beside
                four view-switchers it was a fifth pill that behaved unlike its
@@ -4787,6 +4794,9 @@
                It sits above the stock card because that card is reference and
                this is the work: on a phone the thing you opened the section to
                do should not be below a panel you came to read.
+               It stands under the strip, not above it: it is not there in every
+               view (LAB_WORK_VIEWS), and above the strip its coming and going
+               moved the tabs under the pointer.
                The sp-lab-work panel stays below as that dialog's backing form. -->
           <button class="btn btn-p btn-lead" id="btn-lab-work">
             <svg
@@ -4805,13 +4815,6 @@
             </svg>
             <span data-i18n="lab.logWork">Log work</span>
           </button>
-          <div class="stabs" data-stab-home="nav.lab">
-            <button class="stab active" id="st-lab-stock" data-i18n="lab.stock">Laborbestand</button>
-            <button class="stab" id="st-lab-grain" data-i18n="lab.grain">Körnerbrut</button>
-            <button class="stab" id="st-lab-cultures" data-i18n="lab.cultures">Cultures</button>
-            <button class="stab" id="st-lab-lineage" data-i18n="lab.lineage">Lineage</button>
-            <button class="stab" id="st-lab-contam" data-i18n="lab.contam">Kontaminationen</button>
-          </div>
           <!-- Bestand: what is missing and what is there, per species. The view
                Labor opens on, so the lab still starts with its stock. It stood
                above the strip, outside every view, while the strip stood above

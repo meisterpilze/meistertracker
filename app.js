@@ -2153,12 +2153,12 @@ function stabDrillInit() {
   });
 }
 // ── Sub-views in the navigation ─────────────────────────────────────────────
-// A page with more than one view carried a strip of tabs above its content, and
-// on a phone an index with a back row. Both took the top of the page, which is
-// where the page's own work belongs. The views are entries of the navigation
-// now, under the page they belong to and only while that page is open: in the
-// sidebar on a desk, in the same list behind "Mehr" on a phone. Admin already
-// worked this way on a desk (.sb-admin-nav) and keeps its own list.
+// A page with more than one view carries a strip of tabs above its content. On
+// a phone the views are entries of the sheet behind "Mehr" instead, under the
+// page they belong to, and the strip is not on the page. On a desk the strip
+// is the way to them: listed under the open page in the sidebar, they made the
+// sidebar taller on exactly those pages, past the edge of a laptop screen
+// (styles.css, .stabs-nav). Admin keeps its own list (.sb-admin-nav).
 //
 // The list is read off the strip in the markup, which stays where it is and
 // keeps every handler. An entry here forwards its click to its tab, the way the
@@ -2299,11 +2299,14 @@ function mehrInit() {
 // The name at the top of the page: the phone's bar and the desk's page head.
 // A page is named by its entry in the navigation, read off that entry rather
 // than a second table of names, so a page added to the sidebar is named here
-// without anyone remembering to and a renamed one is renamed once. Inside a
-// view other than the one the page opens on, the view's own name stands there
-// instead: that is where the person is. Two pages say something else where
-// they open: Arbeitsgänge asks its question, and Bestellungen opens on the
-// packing board and says so in the markup (data-page-title on that tab).
+// without anyone remembering to and a renamed one is renamed once. Arbeitsgänge
+// asks its question instead.
+//
+// On a phone, inside a view other than the one the page opens on, the bar
+// says the view's name: that is where the person is, and nothing else on the
+// screen says it. Bestellungen opens on the packing board and says so there
+// (data-page-title on that tab). On a desk the tabs under the head name the
+// view, so the head keeps the page's name.
 function setPageTitle(page, navBtn) {
   const nav = navBtn || document.getElementById('n-' + page);
   const label = nav && nav.querySelector('[data-i18n]');
@@ -2314,17 +2317,17 @@ function setPageTitle(page, navBtn) {
     key = 'work.title';
     text = t(key);
   }
+  const titel = { 'page-head-title': [key, text], 'topbar-title': [key, text] };
   const strip = document.querySelector('#p-' + page + ' > .stabs.stabs-nav');
   const stab = strip && strip.querySelector('.stab.active');
   if (stab && stab.dataset.i18n && (stab.id !== strip.dataset.stabDefault || stab.dataset.pageTitle !== undefined)) {
-    key = stab.dataset.i18n;
-    text = t(key);
+    titel['topbar-title'] = [stab.dataset.i18n, t(stab.dataset.i18n)];
   }
-  for (const id of ['topbar-title', 'page-head-title']) {
+  for (const id in titel) {
     const el = document.getElementById(id);
     if (!el) continue;
-    el.dataset.i18n = key;
-    el.textContent = text;
+    el.dataset.i18n = titel[id][0];
+    el.textContent = titel[id][1];
   }
 }
 

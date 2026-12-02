@@ -2259,15 +2259,19 @@ summary.fs-meta {
     background: var(--c-border-light);
   }
 }
-/* A strip whose views are in the navigation is not on the page. The one case
-   that brings it back is a collapsed sidebar on a desk, which shows icons only
-   and so cannot carry the list. */
+/* A strip whose views are in the navigation: on a phone they are in the sheet
+   behind "Mehr", so the strip is not on the page. On a desk the strip is the
+   way to them. They stood as a list under the open page in the sidebar there,
+   which made the sidebar up to five rows taller on exactly the pages that have
+   views, and on a 1366×768 laptop pushed six entries below its edge. The
+   sidebar now keeps one height on every page (.sb-sub, THE SHELL). */
 .stabs.stabs-nav {
   display: none;
 }
 @media (min-width: 769px) {
-  body.sb-is-collapsed .stabs.stabs-nav {
+  .stabs.stabs-nav {
     display: flex;
+    flex-wrap: wrap;
   }
 }
 .sp {
@@ -12416,6 +12420,16 @@ button.wk-an-zeile:active {
 }
 .sb-btn.active:has(+ .sb-sub) {
   background: transparent;
+}
+/* On a desk the views of the open page are tabs on the page (.stabs-nav), not
+   a list under its entry: the entry is the one row marked, list or no list. */
+@media (min-width: 769px) {
+  .sb-nav > .sb-btn.active + .sb-sub {
+    display: none;
+  }
+  .sb-btn.active:has(+ .sb-sub) {
+    background: var(--c-bg);
+  }
 }
 .sb-footer {
   border-top: 0;
