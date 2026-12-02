@@ -9987,10 +9987,19 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         // client can discard the queued entry rather than trampling the more
         // recent move. expected_current_zone is OPTIONAL — entries without
         // it skip the check (preserves backward compat with older clients).
+        //
+        // An entry whose client_uuid is already stored is not checked: it is
+        // the same move again, sent because its answer never reached the phone
+        // (the retry after 3 s, or the offline queue). Checked, it found the
+        // bag at the place it moved it to itself and was answered "moved
+        // meanwhile", and the phone said the move had not happened while the
+        // server had it. appendScanEntries stores it once and returns its id.
+        const stored = database.prepare('SELECT 1 FROM scan_log WHERE client_uuid = ?');
         for (const e of entries) {
           if (e.action !== 'MOVE' && e.action !== 'MOVE_BATCH') continue;
           if (!e.expected_current_zone) continue;
           if (!e.bag) continue;
+          if (e.client_uuid && stored.get(e.client_uuid)) continue;
           const last = database
             .prepare(
               "SELECT action, \"to\" FROM scan_log WHERE bag = ? AND action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE') ORDER BY id DESC LIMIT 1"
