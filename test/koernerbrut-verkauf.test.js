@@ -64,7 +64,8 @@ describe('Körnerbrut im Verkauf: was zählt', () => {
     a = Number(db.createMushroomStrain(d, { name: 'Testart Alpha', kuerzel: 'TA' }));
     b = Number(db.createMushroomStrain(d, { name: 'Testart Beta', kuerzel: 'TB' }));
     // Fertig: drei 1-kg-Beutel, einer davon rausgescannt, ein 2-kg-Beutel, ein
-    // 3-kg-Beutel (keine Verkaufsgröße) und ein 1-kg-Beutel, der nie ins Regal kam.
+    // 3-kg-Beutel (keine Verkaufsgröße) und ein 1-kg-Beutel, der noch keinen
+    // Platz hat (ungeprüft, seit #887 der Normalfall für neue Körnerbrut).
     charge(d, 'G-TA-061026-01', a, FERTIG, [
       { id: 'G-TA-061026-01-01', bagKg: 1 },
       { id: 'G-TA-061026-01-02', bagKg: 1 },
@@ -90,8 +91,8 @@ describe('Körnerbrut im Verkauf: was zählt', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('zählt fertige Beutel im Regal, nicht rausgescannte und nicht nie eingestellte', () => {
-    assert.equal(gs(d, a, 1).count, 2);
+  it('zählt fertige Beutel im Regal und ungeprüfte ohne Platz, nicht rausgescannte', () => {
+    assert.equal(gs(d, a, 1).count, 3, '01 und 02 im Regal, 06 ohne Platz; 03 ist raus');
     assert.equal(gs(d, a, 2).count, 1);
     assert.equal(gs(d, a, 5).count, 0);
   });
@@ -105,7 +106,7 @@ describe('Körnerbrut im Verkauf: was zählt', () => {
 
   it('ab dem Fälligkeitstag zählt derselbe Beutel als fertig', () => {
     const spaeter = new Date('2026-11-05T00:00:00Z');
-    assert.equal(gs(d, a, 1, spaeter).count, 4);
+    assert.equal(gs(d, a, 1, spaeter).count, 5);
     assert.equal(gs(d, a, 1, spaeter).growing, 0);
   });
 
@@ -114,7 +115,7 @@ describe('Körnerbrut im Verkauf: was zählt', () => {
       .listSyringeStock(d, JETZT)
       .filter((r) => r.type === 'GS' && r.strainId === a)
       .reduce((s, r) => s + r.count + r.growing, 0);
-    assert.equal(summe, 5, '2 + 2 wachsend bei 1 kg, 1 bei 2 kg, der 3-kg-Beutel nicht');
+    assert.equal(summe, 6, '3 + 2 wachsend bei 1 kg, 1 bei 2 kg, der 3-kg-Beutel nicht');
   });
 
   it('eine Art ohne Körnerbrut hat ihre Zeilen mit 0', () => {
@@ -226,5 +227,31 @@ describe('Körnerbrut im Verkauf: was Billbee bekommt', () => {
     await sync.runOnce();
     assert.equal(sent.length, 1);
     assert.equal(sent[0].count, 1);
+  });
+});
+
+describe('Körnerbrut im Verkauf: ungeprüft ohne Platz', () => {
+  let d, dir, a;
+  before(() => {
+    ({ d, dir } = freshDb());
+    a = Number(db.createMushroomStrain(d, { name: 'Testart Gamma', kuerzel: 'TG' }));
+    charge(d, 'G-TG-061026-01', a, FERTIG, [
+      { id: 'G-TG-061026-01-01', bagKg: 1 },
+      { id: 'G-TG-061026-01-02', bagKg: 1 }
+    ]);
+  });
+  after(() => {
+    d.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('geht an den Shop, bis er verkauft oder verbraucht ist', () => {
+    assert.equal(gs(d, a, 1).count, 2, 'beide ohne Platz zählen');
+    // Verkauft, ohne je einen Platz gehabt zu haben: rausgescannt zählt nicht mehr.
+    scan(d, 'REMOVE', 'G-TG-061026-01-01', null);
+    assert.equal(gs(d, a, 1).count, 1);
+    // Nach der Prüfung ins Fach gestellt: zählt weiter, jetzt über den Platz.
+    scan(d, 'ADD', 'G-TG-061026-01-02');
+    assert.equal(gs(d, a, 1).count, 1);
   });
 });
