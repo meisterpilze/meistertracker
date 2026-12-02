@@ -15064,11 +15064,27 @@ function listBatchChecks(db) {
 
 // Die Glocke zu einer Pruefung, bei allen: weg, wenn sie zu ist; mit undo
 // wieder da. Gelesen bleibt sie.
-function _batchCheckGlocke(db, batchId, undo) {
+//
+// Zurueck kommen nur die Glocken dieser Pruefung (`check`, ihre Zeile): die ab
+// ihrer Oeffnung entstanden, und vor der einer spaeteren derselben Charge.
+// Sonst kaemen die einer frueheren, laengst geprueften mit, und jeder haette
+// zwei Glocken fuer eine offene Pruefung.
+function _batchCheckGlocke(db, batchId, undo, check) {
+  if (!undo) {
+    db.prepare(
+      `UPDATE notifications SET dismissed = 1, read = 1
+        WHERE type = 'batch_check' AND link_type = 'batch_check' AND link_id = ?`
+    ).run(batchId);
+    return;
+  }
+  const bis = db
+    .prepare('SELECT MIN(opened_at) AS t FROM batch_checks WHERE batch_id = ? AND opened_at > ?')
+    .get(batchId, check.opened_at).t;
   db.prepare(
-    `UPDATE notifications SET ${undo ? 'dismissed = 0' : 'dismissed = 1, read = 1'}
-      WHERE type = 'batch_check' AND link_type = 'batch_check' AND link_id = ?`
-  ).run(batchId);
+    `UPDATE notifications SET dismissed = 0
+      WHERE type = 'batch_check' AND link_type = 'batch_check' AND link_id = ?
+        AND created >= ? AND (? IS NULL OR created < ?)`
+  ).run(batchId, check.opened_at, bis, bis);
 }
 
 // "Geprueft": die Pruefung ist zu, fuer alle. undo=true macht sie wieder auf,
@@ -15091,7 +15107,7 @@ function closeBatchCheck(db, id, userId, undo = false) {
       .run(new Date().toISOString(), userId || null, id);
   }
   if (!r.changes) return false;
-  _batchCheckGlocke(db, row.batch_id, undo);
+  _batchCheckGlocke(db, row.batch_id, undo, row);
   incrementDataVersion(db);
   return true;
 }
