@@ -46,21 +46,21 @@ function karten(inventory) {
   return box.innerHTML;
 }
 
-const LAGER = {
+const lager = () => ({
   stock: { hardwood: 12, wheatbran: 0, gypsum: 3, grain: 0 },
   thresholds: { hardwood: { minKg: 50 }, gypsum: { minKg: 5 } },
   avgComposition: { hwPct: 75, wbPct: 25, rhPct: 63, bagKg: 3, grainBagKg: 1, grainRhPct: 52 }
-};
+});
 
 describe('Rohstoffe: eine Lieferung', () => {
   it('hat keinen "Lieferung erfassen"-Knopf mehr auf den Karten', () => {
-    const html = karten(structuredClone(LAGER));
+    const html = karten(lager());
     assert.doesNotMatch(html, /inv\.logDelivery/, 'eine Karte trägt wieder den Knopf');
     assert.doesNotMatch(html, /openStab\('inv',\s*'delivery'\)/);
   });
 
   it('macht jede Karte zum Weg zur Lieferung, mit ihrem Rohstoff', () => {
-    const html = karten(structuredClone(LAGER));
+    const html = karten(lager());
     const mats = [...html.matchAll(/data-del-mat="([a-z]+)"/g)].map((m) => m[1]);
     const alle = Object.keys(new Function(KONSTANTEN + '\nreturn MAT_LABELS;')());
     assert.deepEqual(mats, alle);
@@ -99,7 +99,7 @@ describe('Rohstoffe: eine Lieferung', () => {
 
 describe('Rohstoffe: die Alarmschwelle an einer Stelle', () => {
   it('steht als Feld auf jeder Karte, auch ohne gesetzte Schwelle', () => {
-    const html = karten(structuredClone(LAGER));
+    const html = karten(lager());
     assert.match(html, /value="50" data-inv-alarm="hardwood"/);
     assert.match(html, /value="0" data-inv-alarm="corn"/);
   });
