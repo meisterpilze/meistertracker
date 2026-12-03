@@ -15566,7 +15566,8 @@ function sorteTeileHtml(teil, key, n, fehlt, rechts) {
   );
 }
 // Der Teil Einstellungen (Option C, Phase 4): was an der Sorte eingestellt
-// ist, zum Lesen, und "Bearbeiten", das Formular von Pilzsorten im Fenster
+// ist, zum Lesen, ihre Stämme zum Pflegen, und "Bearbeiten", das Formular von
+// Pilzsorten im Fenster
 // (msFormOeffnen). Leer Gelassenes sagt, was es heißt: keine Prüfung, der Plan
 // aus den letzten Wochen. Das Soll im Labor steht im Teil Labor, mit seinem −
 // und +, und hier nicht noch einmal. Löschen geht nur, solange nichts an ihr
@@ -15574,12 +15575,10 @@ function sorteTeileHtml(teil, key, n, fehlt, rechts) {
 function sorteEinstHtml(ms) {
   const zeile = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
   const tage = (n) => (n ? esc(t('sl.ch.daysN', { n })) : '—');
-  const staemmeHier = staemmeFor(ms.id).map((x) => x.name);
   const zeilen = [
     zeile(t('strains.kuerzel'), `<span class="sl-id">${esc(ms.kuerzel)}</span>`),
     zeile(t('strains.latin'), ms.latin ? `<i>${esc(ms.latin)}</i>` : '—'),
     zeile(t('strains.descriptor'), ms.description ? esc(ms.description) : '—'),
-    zeile(t('stamm.manage'), staemmeHier.length ? esc(staemmeHier.join(', ')) : '—'),
     zeile(t('sl.ch.recipe'), msRecipeSummary(ms))
   ];
   if (ms.recBatchType)
@@ -15597,6 +15596,8 @@ function sorteEinstHtml(ms) {
   const haengt = batches.some((b) => b.strainId === ms.id) || cultures.some((c) => c.strainId === ms.id);
   return (
     `<div class="sl-einst"><dl class="sl-einst-liste">${zeilen.join('')}</dl>` +
+    // Die Stämme mit ihren Knöpfen und einem Feld für einen neuen (stammBlattHtml).
+    stammBlattHtml(ms) +
     '<div class="sl-einst-knoepfe">' +
     `<button type="button" class="btn" data-sorte-einst="bearbeiten" data-strain="${ms.id}">${esc(t('sl.ch.edit'))}</button>` +
     `<button type="button" class="btn btn-r" data-sorte-einst="loeschen" data-strain="${ms.id}"` +
@@ -26729,27 +26730,18 @@ async function stammAnlegen(strainId, roh) {
   return s;
 }
 
-// ── Die Karte "Stämme" auf der Sortenseite ──
-function renderStaemme() {
-  const box = document.getElementById('staemme-list');
-  if (!box) return;
-  const sorten = mushroomStrains.slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
-  const sel = document.getElementById('st-sorte');
-  if (sel) {
-    const opts =
-      `<option value="">${esc(t('stamm.pickSorte'))}</option>` +
-      sorten.map((ms) => `<option value="${ms.id}">${esc(ms.name)} (${esc(ms.kuerzel)})</option>`).join('');
-    // Nur neu schreiben, wenn sich etwas geändert hat — siehe fillStrainSelects.
-    if (sel.innerHTML !== opts) {
-      const cur = sel.value;
-      sel.innerHTML = opts;
-      if (cur) sel.value = cur;
-    }
-  }
-  // Wie oft ein Name an Chargen und Kulturen steht, je Sorte. `lebt` heißt: an
-  // mindestens einer, die nicht verunreinigt ist — in verunreinigten Kulturen
-  // standen Versuchsnotizen im Feld, keine Stämme, und die sollen nicht als
-  // Vorschlag zurückkommen.
+// ── Die Stämme einer Sorte, im Teil Einstellungen ihres Blatts ──
+// Sie standen in einer eigenen Karte unten auf der Seite Pilzsorten, alle
+// Sorten untereinander, mit einer Auswahl der Sorte zum Anlegen. Jetzt stehen
+// sie dort, wo alles andere zu einer Sorte steht (sorteEinstHtml), mit
+// denselben Knöpfen: umbenennen, löschen, übernehmen, und ein Feld für einen
+// neuen. Angelegt wird weiter auch mitten im Arbeitsgang (stammRender).
+//
+// Wie oft ein Name an Chargen und Kulturen steht, je Sorte. `lebt` heißt: an
+// mindestens einer, die nicht verunreinigt ist — in verunreinigten Kulturen
+// standen Versuchsnotizen im Feld, keine Stämme, und die sollen nicht als
+// Vorschlag zurückkommen.
+function _stammZaehler() {
   const zaehler = new Map();
   const zaehle = (strainId, text, tot) => {
     const name = stammNameSauber(text);
@@ -26762,67 +26754,74 @@ function renderStaemme() {
   };
   for (const b of batches) zaehle(b.strainId, b.strainText, false);
   for (const c of cultures) zaehle(c.strainId, c.strainText, c.status === 'contam');
-  const gruppen = sorten
-    .map((ms) => {
-      const liste = staemmeFor(ms.id);
-      // Was schon an Chargen und Kulturen steht, aber nicht in der Liste: ein Tipp
-      // übernimmt es. So kommt der Bestand aus der Zeit des freien Textes in die
-      // Liste, ohne dass jemand ihn abschreibt.
-      const fremd = [...zaehler.values()].filter(
-        (e) => e.strainId === ms.id && e.lebt && !liste.some((s) => stammGleich(s.name, e.name))
-      );
-      if (!liste.length && !fremd.length) return '';
-      const zeilen = liste
-        .map((s) => {
-          const e = zaehler.get(ms.id + '|' + s.name.toLowerCase());
-          return (
-            `<div class="stamm-zeile"><div class="stamm-name">${esc(s.name)}` +
-            `<span class="fs-meta stamm-use">${esc(e ? t('stamm.used', { n: e.n }) : t('stamm.unused'))}</span></div>` +
-            `<button type="button" class="btn btn-sm" data-st-act="rename" data-id="${s.id}">${esc(t('stamm.rename'))}</button>` +
-            `<button type="button" class="btn btn-sm btn-r" data-st-act="delete" data-id="${s.id}" aria-label="${esc(t('stamm.delete'))}" title="${esc(t('stamm.delete'))}">&#x2715;</button></div>`
-          );
-        })
-        .join('');
-      const vorschlaege = fremd.length
-        ? `<div class="fs-meta stamm-fremd">${esc(t('stamm.adoptHint'))} ` +
-          fremd
-            .map(
-              (e) =>
-                `<button type="button" class="btn btn-sm" data-st-act="adopt" data-sorte="${ms.id}" data-name="${esc(e.name)}" title="${esc(t('stamm.adoptTitle'))}">+ ${esc(e.name)}</button>`
-            )
-            .join(' ') +
-          '</div>'
-        : '';
+  return zaehler;
+}
+// Was neu getippt wird, je Sorte: das Blatt zeichnet sich bei jedem Abgleich
+// neu, und das Getippte soll das überstehen.
+const _stammGetippt = {};
+function stammBlattHtml(ms) {
+  const zaehler = _stammZaehler();
+  const liste = staemmeFor(ms.id);
+  // Was schon an Chargen und Kulturen steht, aber nicht in der Liste: ein Tipp
+  // übernimmt es. So kommt der Bestand aus der Zeit des freien Textes in die
+  // Liste, ohne dass jemand ihn abschreibt.
+  const fremd = [...zaehler.values()].filter(
+    (e) => e.strainId === ms.id && e.lebt && !liste.some((s) => stammGleich(s.name, e.name))
+  );
+  const zeilen = liste
+    .map((s) => {
+      const e = zaehler.get(ms.id + '|' + s.name.toLowerCase());
       return (
-        `<div class="stamm-gruppe"><div class="stamm-sorte">${esc(ms.name)} <span class="fs-meta stamm-kz">${esc(ms.kuerzel)}</span></div>` +
-        zeilen +
-        vorschlaege +
-        '</div>'
+        `<div class="stamm-zeile"><div class="stamm-name">${esc(s.name)}` +
+        `<span class="fs-meta stamm-use">${esc(e ? t('stamm.used', { n: e.n }) : t('stamm.unused'))}</span></div>` +
+        `<button type="button" class="btn btn-sm" data-st-act="rename" data-id="${s.id}">${esc(t('stamm.rename'))}</button>` +
+        `<button type="button" class="btn btn-sm btn-r" data-st-act="delete" data-id="${s.id}" aria-label="${esc(t('stamm.delete'))}" title="${esc(t('stamm.delete'))}">&#x2715;</button></div>`
       );
     })
     .join('');
-  box.innerHTML = gruppen || `<div class="fs-meta stamm-leer">${esc(t('stamm.empty'))}</div>`;
+  const vorschlaege = fremd.length
+    ? `<div class="fs-meta stamm-fremd">${esc(t('stamm.adoptHint'))} ` +
+      fremd
+        .map(
+          (e) =>
+            `<button type="button" class="btn btn-sm" data-st-act="adopt" data-sorte="${ms.id}" data-name="${esc(e.name)}" title="${esc(t('stamm.adoptTitle'))}">+ ${esc(e.name)}</button>`
+        )
+        .join(' ') +
+      '</div>'
+    : '';
+  return (
+    '<div class="sl-einst-staemme">' +
+    `<div class="sl-einst-t">${esc(t('stamm.manage'))}</div>` +
+    (zeilen || vorschlaege ? zeilen + vorschlaege : `<div class="fs-meta stamm-leer">${esc(t('stamm.empty'))}</div>`) +
+    '<div class="stamm-add">' +
+    `<input type="text" maxlength="60" autocomplete="off" data-st-neu="${ms.id}" value="${esc(_stammGetippt[ms.id] || '')}"` +
+    ` placeholder="${esc(t('stamm.newPh'))}" aria-label="${esc(t('stamm.newPh'))}" />` +
+    `<button type="button" class="btn btn-sm" data-st-act="add" data-sorte="${ms.id}">${esc(t('stamm.add'))}</button>` +
+    '</div></div>'
+  );
 }
-
-async function stammVerwaltungAnlegen() {
-  const sel = document.getElementById('st-sorte');
-  const inp = document.getElementById('st-name');
-  const strainId = parseInt(sel && sel.value, 10) || null;
-  if (!strainId) {
-    fieldError('st-sorte', t('lab.selectPilzsorte'));
-    return;
-  }
+// Nach jeder Änderung an den Stämmen: wo der Teil Einstellungen offen ist,
+// neu zeichnen.
+function renderStaemme() {
+  if (_lbSheet && _lbSheet.teil === 'einstellungen') lbSheetRender();
+  if (_chTeil === 'einstellungen' && document.getElementById('p-batch')?.classList.contains('active')) renderBatches();
+}
+// "Hinzufügen" im Teil Einstellungen, oder Enter im Feld daneben.
+async function stammBlattAnlegen(strainId) {
+  const inp = document.querySelector('[data-st-neu="' + strainId + '"]');
   if (!stammNameSauber(inp && inp.value)) {
-    fieldError('st-name', t('stamm.nameMissing'));
+    toast(t('stamm.nameMissing'), 'err');
+    if (inp) inp.focus();
     return;
   }
-  const knopf = document.getElementById('st-add-btn');
-  if (knopf) knopf.disabled = true;
   const s = await stammAnlegen(strainId, inp.value);
-  if (knopf) knopf.disabled = false;
-  if (s) {
-    inp.value = '';
-    inp.focus();
+  if (!s) return;
+  delete _stammGetippt[strainId];
+  renderStaemme();
+  const neu = document.querySelector('[data-st-neu="' + strainId + '"]');
+  if (neu) {
+    neu.value = '';
+    neu.focus();
   }
 }
 
@@ -26989,6 +26988,7 @@ function anlageNehmen(el) {
     if (b.dataset.stAct === 'rename') stammUmbenennen(id);
     else if (b.dataset.stAct === 'delete') stammLoeschen(id);
     else if (b.dataset.stAct === 'adopt') stammAnlegen(parseInt(b.dataset.sorte, 10), b.dataset.name);
+    else if (b.dataset.stAct === 'add') stammBlattAnlegen(parseInt(b.dataset.sorte, 10));
   });
   document.addEventListener('change', (e) => {
     const sel = e.target.closest('[data-stamm-select]');
@@ -27015,15 +27015,19 @@ function anlageNehmen(el) {
     const knopf = inp.parentNode && inp.parentNode.querySelector('[data-stamm="save"]');
     stammKlick('save', inp.dataset.stammNeu, knopf);
   });
-  const add = document.getElementById('st-add-btn');
-  if (add) add.addEventListener('click', stammVerwaltungAnlegen);
-  const name = document.getElementById('st-name');
-  if (name)
-    name.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter') return;
-      e.preventDefault();
-      stammVerwaltungAnlegen();
-    });
+  // Das Feld für einen neuen Stamm im Teil Einstellungen: mitschreiben, was
+  // getippt ist, und Enter legt an wie der Knopf daneben.
+  document.addEventListener('input', (e) => {
+    const inp = e.target.closest && e.target.closest('[data-st-neu]');
+    if (inp) _stammGetippt[inp.dataset.stNeu] = inp.value;
+  });
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || !e.target.closest) return;
+    const inp = e.target.closest('[data-st-neu]');
+    if (!inp) return;
+    e.preventDefault();
+    stammBlattAnlegen(parseInt(inp.dataset.stNeu, 10));
+  });
 })();
 
 // ── Sorte production recipe (rec_*) — editor toggle + per-bag need preview ───

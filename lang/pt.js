@@ -3000,8 +3000,6 @@ window.LANG['pt'] = {
   'stamm.nameMissing': 'Indique um nome',
   'stamm.added': 'Cepa {name} adicionada',
   'stamm.manage': 'Cepas',
-  'stamm.hint': 'As linhas de uma variedade, p. ex. Nordlicht ou Blue Seestern 01. Ao criar lotes, trabalho na sala limpa e inóculo de grão, escolhem-se em vez de se escreverem.',
-  'stamm.pickSorte': '— Variedade —',
   'stamm.empty': 'Ainda sem cepas.',
   'stamm.used': 'usada {n}×',
   'stamm.unused': 'ainda não usada',

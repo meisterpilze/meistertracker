@@ -2985,8 +2985,6 @@ window.LANG['en'] = {
   'stamm.nameMissing': 'Please enter a name',
   'stamm.added': 'Strain {name} added',
   'stamm.manage': 'Strains',
-  'stamm.hint': 'The lines of a species, e.g. Nordlicht or Blue Seestern 01. When you create batches, clean room work and grain spawn, you pick them instead of typing.',
-  'stamm.pickSorte': '— Species —',
   'stamm.empty': 'No strains yet.',
   'stamm.used': 'used {n}×',
   'stamm.unused': 'not used yet',

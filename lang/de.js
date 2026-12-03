@@ -3012,8 +3012,6 @@ window.LANG['de'] = {
   'stamm.nameMissing': 'Bitte einen Namen eingeben',
   'stamm.added': 'Stamm {name} angelegt',
   'stamm.manage': 'Stämme',
-  'stamm.hint': 'Die Linien einer Pilzsorte, z. B. Nordlicht oder Blue Seestern 01. Beim Anlegen von Chargen, Reinraumarbeit und Körnerbrut werden sie ausgewählt statt getippt.',
-  'stamm.pickSorte': '— Pilzsorte —',
   'stamm.empty': 'Noch keine Stämme angelegt.',
   'stamm.used': '{n}× verwendet',
   'stamm.unused': 'noch nicht verwendet',

@@ -100,7 +100,8 @@ function welt({
      const lbNebenHtml = (sp) => '<div class="sl-lb">labor:' + sp.strainId + '</div>';
      const lbNebenKnopfHtml = (sp) => '<knopf:' + sp.strainId + '>';
      // Der Teil Einstellungen (Phase 4): sorteEinstHtml läuft echt.
-     const staemmeFor = (id) => (id === 1 ? [{ name: 'Teststamm A' }, { name: 'Teststamm B' }] : []);
+     // Die Stämme im Teil Einstellungen prüft test/sorte-einstellungen.test.js.
+     const stammBlattHtml = (ms) => '<staemme:' + ms.id + '>';
      const msRecipeSummary = (ms) => '<rezept:' + (ms.recBatchType || '-') + '>';
      const msFormOeffnen = (id) => geoeffnet.push('formular:' + id);
      const deleteMStrain = (id) => geoeffnet.push('loeschen:' + id);
@@ -801,11 +802,11 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihren Einstellungen (Option C,
       assert.doesNotMatch(h, weg);
   });
 
-  it('zeigt Kürzel, Genetik, Stämme und Rezept, die Tage nur mit einem Rezept', () => {
+  it('zeigt Kürzel, Genetik und Rezept, die Tage nur mit einem Rezept, und darunter die Stämme', () => {
     const a = einst('id:1').html('ch');
     assert.match(
       a,
-      /<dt>strains\.kuerzel<\/dt><dd><span class="sl-id">TA<\/span><\/dd><dt>strains\.latin<\/dt><dd><i>Testus alphus<\/i><\/dd><dt>strains\.descriptor<\/dt><dd>Testgenetik<\/dd><dt>stamm\.manage<\/dt><dd>Teststamm A, Teststamm B<\/dd><dt>sl\.ch\.recipe<\/dt><dd><rezept:block><\/dd>/
+      /<dt>strains\.kuerzel<\/dt><dd><span class="sl-id">TA<\/span><\/dd><dt>strains\.latin<\/dt><dd><i>Testus alphus<\/i><\/dd><dt>strains\.descriptor<\/dt><dd>Testgenetik<\/dd><dt>sl\.ch\.recipe<\/dt><dd><rezept:block><\/dd>/
     );
     assert.match(
       a,
@@ -814,9 +815,11 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihren Einstellungen (Option C,
     const b = einst('id:2').html('ch');
     assert.match(
       b,
-      /<dt>strains\.latin<\/dt><dd>—<\/dd><dt>strains\.descriptor<\/dt><dd>—<\/dd><dt>stamm\.manage<\/dt><dd>—<\/dd>/
+      /<dt>strains\.latin<\/dt><dd>—<\/dd><dt>strains\.descriptor<\/dt><dd>—<\/dd><dt>sl\.ch\.recipe<\/dt>/
     );
     assert.doesNotMatch(b, /batch\.incDays/, 'ohne Rezept keine Tage');
+    // Die Stämme stehen unter der Liste, vor Bearbeiten und Löschen.
+    assert.match(a, /<\/dl><staemme:1><div class="sl-einst-knoepfe">/);
   });
 
   it('sagt, was leer Gelassenes heißt, und zeigt nur die Grenzen, die gesetzt sind', () => {

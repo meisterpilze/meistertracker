@@ -11075,11 +11075,22 @@ button.wk-an-zeile:active {
   color: var(--c-text-muted);
 }
 
-/* Die Karte "Stämme" auf der Sortenseite: je Sorte ihre Stämme, und darunter,
-   was an Chargen und Kulturen steht, ohne in der Liste zu sein. */
-.stamm-hint {
-  color: var(--c-text-muted);
-  margin-bottom: 10px;
+/* Die Stämme einer Sorte, im Teil Einstellungen ihres Blatts (stammBlattHtml):
+   ihre Zeilen, darunter, was an Chargen und Kulturen steht, ohne in der Liste
+   zu sein, und ein Feld für einen neuen. */
+.sl-einst-staemme {
+  margin-top: 16px;
+  padding-top: 12px;
+  border-top: 1px solid var(--c-border-light);
+}
+.sl-einst-t {
+  margin-bottom: 6px;
+  color: var(--c-text-sec);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+}
+.sl-einst-staemme .stamm-add {
+  margin: 8px 0 0;
 }
 .stamm-add {
   display: flex;
@@ -11088,28 +11099,12 @@ button.wk-an-zeile:active {
   align-items: stretch;
   margin-bottom: 12px;
 }
-.stamm-add > select {
-  flex: 1 1 180px;
-  min-width: 0;
-}
 .stamm-add > input {
   flex: 2 1 200px;
   min-width: 0;
 }
 .stamm-add > .btn {
   flex: none;
-}
-.stamm-gruppe {
-  border-top: 1px solid var(--c-border);
-  padding: 10px 0;
-}
-.stamm-sorte {
-  font-weight: 600;
-  margin-bottom: 4px;
-}
-.stamm-kz {
-  font-family: var(--ff-mono);
-  color: var(--c-text-muted);
 }
 /* Name und Verwendung links übereinander, die Knöpfe rechts: so bleibt eine
    Zeile eine Zeile, auch wenn der Name lang ist — als Flex-Reihe brach am
