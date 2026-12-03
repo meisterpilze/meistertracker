@@ -2851,6 +2851,7 @@ window.LANG['pt'] = {
   'work.npMore': 'mais {n}',
   'work.dueN.one': '{n} por fazer',
   'work.dueN.other': '{n} por fazer',
+  'work.dueList': 'Abrir a lista: {job}, {due}',
   'work.kbFor.one': 'Inóculo de grão para {n} variedade',
   'work.kbFor.other': 'Inóculo de grão para {n} variedades',
   'work.kbTitle': 'Inóculo de grão para usar',

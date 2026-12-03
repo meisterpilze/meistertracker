@@ -2836,6 +2836,7 @@ window.LANG['en'] = {
   'work.npMore': '{n} more',
   'work.dueN.one': '{n} due',
   'work.dueN.other': '{n} due',
+  'work.dueList': 'Open the list: {job}, {due}',
   'work.kbFor.one': 'Grain spawn for {n} species',
   'work.kbFor.other': 'Grain spawn for {n} species',
   'work.kbTitle': 'Grain spawn to use',
