@@ -3345,8 +3345,21 @@
                aufgemacht hat, liegen unter dem Falz. Jetzt ist das Erste im
                Bild das, was man gleich tut; was ansteht, folgt darunter. Die
                Frage der Seite steht ganz oben als ihr Name (setPageTitle). -->
-          <!-- The notices stand in one row of their own, so the page below can be
-               laid out as a grid without each of them taking a line. -->
+          <!-- Machen und Heute on a desk: the same two halves as on a phone
+               (wkSicht), as two buttons above the page. On a phone the bar at
+               the bottom does it, and these are not there (styles.css). -->
+          <div class="wk-sicht">
+            <button type="button" class="wk-sicht-btn" id="wk-sicht-machen" data-sicht="machen" aria-pressed="true">
+              <span data-i18n="nav.workBar">Machen</span>
+            </button>
+            <button type="button" class="wk-sicht-btn" id="wk-sicht-heute" data-sicht="heute" aria-pressed="false">
+              <span data-i18n="nav.heuteBar">Heute</span>
+              <span class="wk-sicht-punkt" id="wk-sicht-punkt" hidden><span class="bn-punkt-t" data-i18n="nav.heuteLate">es wartet etwas</span></span>
+            </button>
+          </div>
+          <!-- The notices. They are filled here and stand on Heute as rows of
+               "Was ansteht" (_wkNoticeRowsHtml), which pass a tap on to them;
+               the strip itself is not shown at any width. -->
           <div class="wk-alerts">
           <!-- Nur wenn etwas nicht stimmt: Überfälliges, ein volles Zelt.
                Gefüllt von renderWorkSummary(); tippen öffnet die Aufgaben. -->
@@ -3368,7 +3381,6 @@
           </div>
           <div class="wk-tiles" id="wk-tiles">
             <button type="button" class="wk-tile" id="wk-t-move" style="--wk-c: var(--c-blue-dark); --wk-cl: var(--c-blue-light)">
-              <span class="wk-nr" aria-hidden="true">4</span>
               <span class="wk-tile-art" aria-hidden="true">
                 <svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <rect x="44" y="20" width="54" height="34" rx="7" fill="currentColor" opacity=".22"/>
@@ -3380,12 +3392,9 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.move">Umziehen</span>
-              <span class="wk-tile-when" data-i18n="work.moveWhen">Inkubation → Fruchtzelt → Lager</span>
-              <span class="wk-stand" id="wk-n-move" hidden></span>
               <span class="wk-due" id="wk-due-move" hidden></span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-harvest" style="--wk-c: var(--c-amber-dark); --wk-cl: var(--c-amber-light)">
-              <span class="wk-nr" aria-hidden="true">5</span>
               <span class="wk-tile-art" aria-hidden="true">
                 <svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <path d="M30 60c0-17 15-28 32-28s30 11 30 23c0 6-6 9-15 9H43c-9 0-13-2-13-4z" fill="currentColor" opacity=".16"/>
@@ -3395,12 +3404,9 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.harvest">Ernte erfassen</span>
-              <span class="wk-tile-when" data-i18n="work.harvestWhen">Gramm pro Beutel, nach dem Ernten</span>
-              <span class="wk-stand" id="wk-n-harvest" hidden></span>
               <span class="wk-due" id="wk-due-harvest" hidden></span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-batch" style="--wk-c: var(--c-green-dark); --wk-cl: var(--c-primary-light)">
-              <span class="wk-nr" aria-hidden="true">3</span>
               <span class="wk-tile-art" aria-hidden="true">
                 <svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <path d="M36 46h58v48a9 9 0 0 1-9 9H45a9 9 0 0 1-9-9z" fill="currentColor" opacity=".16"/>
@@ -3419,12 +3425,9 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.tileBatch">Beutel beimpfen</span>
-              <span class="wk-tile-when" data-i18n="work.batchWhen">wenn Körnerbrut durchgewachsen ist</span>
-              <span class="wk-stand" id="wk-n-batch" hidden></span>
               <span class="wk-due" id="wk-due-batch" hidden></span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-lab" style="--wk-c: var(--c-purple-dark); --wk-cl: var(--c-purple-light)">
-              <span class="wk-nr" aria-hidden="true">1</span>
               <span class="wk-tile-art" aria-hidden="true">
                 <svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <rect x="18" y="8" width="112" height="60" rx="5" fill="currentColor" opacity=".13"/>
@@ -3439,12 +3442,9 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.lab">Labor</span>
-              <span class="wk-tile-when" data-i18n="work.labWhen">Slant, Petri, Flüssigkultur, Spritzen, Korn-zu-Korn</span>
-              <span class="wk-stand" id="wk-n-lab" hidden></span>
               <span class="wk-due" id="wk-due-lab" hidden></span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-grain" style="--wk-c: var(--c-purple-dark); --wk-cl: var(--c-purple-light)">
-              <span class="wk-nr" aria-hidden="true">2</span>
               <span class="wk-tile-art" aria-hidden="true">
                 <svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg">
                   <path d="M42 32h54v56a9 9 0 0 1-9 9H51a9 9 0 0 1-9-9z" fill="currentColor" opacity=".10"/>
@@ -3462,8 +3462,6 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.grain">Körnerbrut</span>
-              <span class="wk-tile-when" data-i18n="work.grainWhen">wenn eine Flüssigkultur fertig ist</span>
-              <span class="wk-stand" id="wk-n-grain" hidden></span>
               <span class="wk-due" id="wk-due-grain" hidden></span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-sub" style="--wk-c: var(--c-blue-dark); --wk-cl: var(--c-blue-light)">
@@ -3479,7 +3477,6 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.tileSubstrate">Substrat</span>
-              <span class="wk-tile-when" data-i18n="work.substrateWhen">bucht Pellets, Kleie und Gips vom Lager ab</span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-contam" style="--wk-c: var(--c-red-dark); --wk-cl: var(--c-red-light)">
               <span class="wk-tile-art" aria-hidden="true">
@@ -3500,12 +3497,12 @@
                 </svg>
               </span>
               <span class="wk-tile-t" data-i18n="work.contam">Kontamination melden</span>
-              <span class="wk-tile-when" data-i18n="work.contamWhen">sobald du sie siehst, nicht später</span>
             </button>
           </div>
-          <!-- Below the jobs: what is due, and where things stand. In a hand the
-               two follow each other, what is due first; on a desk they stand
-               side by side (.wk-unten in styles.css).
+          <!-- Heute, the other half of the page (wkSicht): what is due, and where
+               things stand. In a hand the two follow each other, what is due
+               first; on a desk from 1024px they stand side by side (.wk-unten in
+               styles.css).
 
                What is due is a short list (renderWorkDue): today's open work
                from the week plan, one row each, and a tap does what the row's
@@ -3513,71 +3510,79 @@
                the rhythm behind them, opens under the list from "Woche"
                (#wk-today); it lived on the Dashboard once and came here so that
                one screen answers both "what now" and "how". -->
-          <!-- Charge prüfen (renderChargePruefen, v129): ein Beutel war
-               kontaminiert, die anderen seiner Charge soll jemand ansehen. Steht
-               über allem, bis jemand "Geprüft" tippt; sonst ist der Teil nicht da. -->
-          <section class="wk-teil wk-teil-charge" id="wk-charge" hidden>
-            <div class="wk-teil-kopf">
-              <h2 class="wk-teil-t" data-i18n="charge.title">Charge prüfen</h2>
-            </div>
-            <p class="fs-meta wk-teil-hilfe" data-i18n="charge.help">
-              Ein Beutel daraus war kontaminiert. Sieh dir die anderen an. Ist noch einer hin, melde ihn über
-              Kontamination melden. Dann tippe auf Geprüft.
-            </p>
-            <div id="wk-charge-list"></div>
-          </section>
-          <!-- Regale und Zelt (renderWorkBretter): welches Fach als Nächstes ins
-               Zelt geht, was in keinem Fach steht, und je Art die Zahl im Zelt.
-               Ohne all das ist der Teil nicht da. -->
-          <section class="wk-teil wk-teil-bretter" id="wk-bretter" hidden>
-            <div class="wk-teil-kopf">
-              <h2 class="wk-teil-t" data-i18n="bretter.title">Regale und Fruchtzelt</h2>
-              <!-- Folded on a phone (wkTeilKlapp): it is there to look things up,
-                   and the list of the day comes first. A desk shows it open. -->
-              <button type="button" class="wk-today wk-teil-auf" data-wk-teil="bretter" aria-expanded="false" aria-controls="wk-bretter-list">
-                <span data-i18n="work.teilShow">Zeigen</span>
-                <span class="wk-today-chev" aria-hidden="true"></span>
-              </button>
-            </div>
-            <div id="wk-bretter-list"></div>
-          </section>
           <div class="wk-unten">
-            <section class="wk-teil wk-teil-an">
-              <div class="wk-teil-kopf">
-                <h2 class="wk-teil-t" data-i18n="todo.batchTasks">Was ansteht</h2>
-                <button type="button" class="wk-today" id="wk-today" aria-expanded="false" aria-controls="dash-batch-tasks-card">
-                  <span data-i18n="dash.viewWeek">Woche</span>
-                  <!-- Drawn by the stylesheet (.wk-today-chev); no character in it,
-                       so no text of size zero stands in the page. -->
-                  <span class="wk-today-chev" aria-hidden="true"></span>
-                </button>
-              </div>
-              <div class="wk-an" id="wk-an"></div>
-            </section>
-            <div class="dash-top-row">
-              <!-- The week: every day's work, the rhythm, and the day that is open.
-                   No All/Urgent-only filter: the urgency sections ARE the
-                   filter, and "urgent only" hid the sections it duplicated.
-                   Split batches (bags of the same batch across multiple stages)
-                   are its LIEGENGEBLIEBEN section: same data (getSplitBatches),
-                   read as an instruction alongside the dated work. -->
-              <div class="card" id="dash-batch-tasks-card" style="padding: 12px 16px; flex: 1; min-width: 0">
-                <div id="dash-batch-tasks"></div>
+            <!-- Heute in two columns on a desk: on the left what is to be done
+                 today, a Charge to check first; on the right the two sections
+                 that say where things are. In a hand they follow each other,
+                 the left one first. -->
+            <div class="wk-heute-links">
+              <!-- Charge prüfen (renderChargePruefen, v129): ein Beutel war
+                   kontaminiert, die anderen seiner Charge soll jemand ansehen. Steht
+                   über allem, bis jemand "Geprüft" tippt; sonst ist der Teil nicht da. -->
+              <section class="wk-teil wk-teil-charge" id="wk-charge" hidden>
+                <div class="wk-teil-kopf">
+                  <h2 class="wk-teil-t" data-i18n="charge.title">Charge prüfen</h2>
+                </div>
+                <p class="fs-meta wk-teil-hilfe" data-i18n="charge.help">
+                  Ein Beutel daraus war kontaminiert. Sieh dir die anderen an. Ist noch einer hin, melde ihn über
+                  Kontamination melden. Dann tippe auf Geprüft.
+                </p>
+                <div id="wk-charge-list"></div>
+              </section>
+              <section class="wk-teil wk-teil-an">
+                <div class="wk-teil-kopf">
+                  <h2 class="wk-teil-t" data-i18n="todo.batchTasks">Was ansteht</h2>
+                  <button type="button" class="wk-today" id="wk-today" aria-expanded="false" aria-controls="dash-batch-tasks-card">
+                    <span data-i18n="dash.viewWeek">Woche</span>
+                    <!-- Drawn by the stylesheet (.wk-today-chev); no character in it,
+                         so no text of size zero stands in the page. -->
+                    <span class="wk-today-chev" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <div class="wk-an" id="wk-an"></div>
+              </section>
+              <div class="dash-top-row">
+                <!-- The week: every day's work, the rhythm, and the day that is open.
+                     No All/Urgent-only filter: the urgency sections ARE the
+                     filter, and "urgent only" hid the sections it duplicated.
+                     Split batches (bags of the same batch across multiple stages)
+                     are its LIEGENGEBLIEBEN section: same data (getSplitBatches),
+                     read as an instruction alongside the dated work. -->
+                <div class="card" id="dash-batch-tasks-card" style="padding: 12px 16px; flex: 1; min-width: 0">
+                  <div id="dash-batch-tasks"></div>
+                </div>
               </div>
             </div>
-            <!-- What stands in which tent and which incubation room, by Sorte and
-                 the day it moved in: one label per zone (renderWorkTents).
-                 Without such zones the section is not there. -->
-            <section class="wk-teil wk-teil-wo" id="wk-tents" hidden>
-              <div class="wk-teil-kopf">
-                <h2 class="wk-teil-t" data-i18n="work.tentsTitle">Wo steht was</h2>
-                <button type="button" class="wk-today wk-teil-auf" data-wk-teil="tents" aria-expanded="false" aria-controls="wk-tents-list">
-                  <span data-i18n="work.teilShow">Zeigen</span>
-                  <span class="wk-today-chev" aria-hidden="true"></span>
-                </button>
-              </div>
-              <div id="wk-tents-list"></div>
-            </section>
+            <div class="wk-heute-rechts">
+              <!-- What stands in which tent and which incubation room, by Sorte and
+                   the day it moved in: one label per zone (renderWorkTents).
+                   Without such zones the section is not there. -->
+              <section class="wk-teil wk-teil-wo" id="wk-tents" hidden>
+                <div class="wk-teil-kopf">
+                  <h2 class="wk-teil-t" data-i18n="work.tentsTitle">Wo steht was</h2>
+                  <button type="button" class="wk-today wk-teil-auf" data-wk-teil="tents" aria-expanded="false" aria-controls="wk-tents-list">
+                    <span data-i18n="work.teilShow">Zeigen</span>
+                    <span class="wk-today-chev" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <div id="wk-tents-list"></div>
+              </section>
+              <!-- Regale und Zelt (renderWorkBretter): welches Fach als Nächstes ins
+                   Zelt geht, was in keinem Fach steht, und je Art die Zahl im Zelt.
+                   Ohne all das ist der Teil nicht da. -->
+              <section class="wk-teil wk-teil-bretter" id="wk-bretter" hidden>
+                <div class="wk-teil-kopf">
+                  <h2 class="wk-teil-t" data-i18n="bretter.title">Regale und Fruchtzelt</h2>
+                  <!-- Folded on a phone (wkTeilKlapp): it is there to look things up,
+                       and the list of the day comes first. A desk shows it open. -->
+                  <button type="button" class="wk-today wk-teil-auf" data-wk-teil="bretter" aria-expanded="false" aria-controls="wk-bretter-list">
+                    <span data-i18n="work.teilShow">Zeigen</span>
+                    <span class="wk-today-chev" aria-hidden="true"></span>
+                  </button>
+                </div>
+                <div id="wk-bretter-list"></div>
+              </section>
+            </div>
           </div>
           <!-- Aufs Handy legen. Steht nur da, wenn der Browser die Installation
                anbietet oder Safari sie von Hand verlangt — und nie, wenn die App
