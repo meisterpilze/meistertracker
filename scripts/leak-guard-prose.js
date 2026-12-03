@@ -5,9 +5,9 @@
 // which hands over its `github`, `context` and `core`.
 //
 // It is a file rather than the workflow's inline script for two reasons. The
-// workflow checks out main before calling it, so even on the review triggers —
-// which run a pull request's own copy of the workflow — the code that decides
-// what gets redacted is main's. And a file can be tested. The inline script
+// workflow checks out main before calling it, so even on the pull request and
+// review triggers — which run a pull request's own copy of the workflow — the
+// code that decides what gets redacted is main's. And a file can be tested. The inline script
 // never was, and the review path may go months between real runs; the first
 // one should not also be its first test.
 
@@ -21,7 +21,9 @@ const OPTS = { surface: 'prose' };
 // drift, and the explanatory comment would then claim a redaction that never
 // happened.
 const SURFACES = {
-  pull_request_target: {
+  // `pull_request`, not `pull_request_target`: GitHub blocks the latter on
+  // public repositories by default (see the prose job in leak-guard.yml).
+  pull_request: {
     kind: 'pull request',
     read: (p) => ({ title: p.pull_request.title, body: p.pull_request.body }),
     write: (rest, repo, p, { title, body }) =>
