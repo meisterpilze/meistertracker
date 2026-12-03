@@ -4355,8 +4355,12 @@ function syncShelfOrders(db) {
     // Vor dem Anhaengen der SKU gekommen und nie gebucht: nicht nachbuchen.
     if (!p.booked && String(r.imported) < String(m.created)) continue;
     // Gepackt und danach storniert oder erstattet: die Beutel sind beim Kunden,
-    // nicht im Fach. Kommt das Paket zurueck, bucht man sie mit Rein ein.
-    const cancelled = r.status === 'cancelled' && !r.packed;
+    // nicht im Fach. Kommt das Paket zurueck, bucht man sie mit Rein ein. Das
+    // gilt fuer eine Buchung, die noch steht: was schon zurueckgelegt ist,
+    // bleibt es. Vor dieser Regel legte eine Stornierung auch Gepacktes
+    // zurueck, und das Fach ist seither gezaehlt; nachgebucht ginge es ein
+    // zweites Mal ab.
+    const cancelled = r.status === 'cancelled' && !(r.packed && p.booked);
     p.want = { itemId: m.item_id, qty: cancelled ? 0 : r.n * m.per_unit };
     p.ref = r.ref;
     plan.set(k, p);
@@ -7123,11 +7127,21 @@ function renameBatch(db, oldId, newId, wer) {
     const newBagId = (bagId) => newId + bagId.slice(oldId.length);
     // Every bag of this Charge, old id to new. Tables without a batch column
     // are renamed through this list, so a bag of "C-1-2" (id "C-1-2-1") is
-    // never taken for one of "C-1".
+    // never taken for one of "C-1". Not only the bags table: a bag from before
+    // it was kept complete is known by its scans and harvests alone, as
+    // batchStockBags counts it. Left out, its barcode, its "Noch da" and the
+    // reports filed by bag alone stayed on the old id.
     const bagIds = db
-      .prepare(`SELECT bag_id FROM bags WHERE batch_id=? AND bag_id LIKE ? ESCAPE '\\' AND substr(bag_id, 1, ?)=?`)
-      .all(oldId, like, cut, prefix)
-      .map((r) => r.bag_id);
+      .prepare(
+        `SELECT bag_id AS bag FROM bags WHERE batch_id=?
+         UNION SELECT bag FROM scan_log WHERE batch=?
+         UNION SELECT bag FROM harvests WHERE batch=?
+         UNION SELECT bag_id FROM block_notes WHERE batch_id=?
+         UNION SELECT bag_id FROM contamination_reports WHERE batch_id=?`
+      )
+      .all(oldId, oldId, oldId, oldId, oldId)
+      .map((r) => r.bag)
+      .filter((id) => typeof id === 'string' && id.slice(0, cut) === prefix);
     // Prefix rename for a table that names the Charge in its own column.
     const renameBagsIn = (table, bagCol, batchCol) =>
       db
