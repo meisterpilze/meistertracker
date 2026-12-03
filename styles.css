@@ -73,54 +73,69 @@
     U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC,
     U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
 }
+/* Archivo Black, the face meisterpilze.de sets its headings in. Here it sets
+   the name of the page and nothing else (--ff-titel). One file, the 220
+   Latin letters (umlauts, ß and € among them), as the shop's theme serves it.
+   SIL Open Font License, see NOTICE.
+
+   It has a single weight, 400. The rules that use it ask for 700, so that the
+   stand-in shown while it loads is bold as well; claiming 400 to 900 here
+   keeps the browser from thickening the real face on top of that. */
+@font-face {
+  font-family: 'Archivo Black';
+  font-style: normal;
+  font-weight: 400 900;
+  font-display: swap;
+  src: url('/lib/archivo-black-latin-400-normal.woff2') format('woff2');
+}
 
 /* -- CSS Variables -- */
 :root {
-  /* One step down the same green, so a white label on it can be read.
-     #16a34a carries white at 3.30:1 — under the 4.5 normal text needs, on every
-     primary button, .stab.active and scan-tab count, and under 4.5 again at the
-     sixteen places this token is the text colour rather than the fill. The lab
-     reads this screen in a grow room, gloved, at arm's length, and 3.30 is the
-     kind of number you feel as squinting rather than see as a defect.
+  /* The colour of the thing to press: the forest green of meisterpilze.de
+     (Waldgrün, the theme's --mp-forest-2), so the app and the website read as
+     one hand. White on it is 7.6:1, past the 4.5 normal text needs: the lab
+     reads this screen in a grow room, gloved, at arm's length. As text it is
+     6.0:1 on the page and 7.2:1 on a label.
 
-     Not a new colour: #15803d was already --c-primary-hover, already on these
-     exact buttons, already past somebody's eye. Moving it from the hover state
-     to the resting state is the smallest change that clears AA — and it fixes
-     the odder half of the old arrangement, where the label only became legible
-     after you had committed to tapping it.
+     The shop presses in terracotta (#B5532C). Not here: on the start page a
+     button stands beside "überfällig" and Kontamination in red, and the two
+     are near enough in hue to be taken for each other at a glance.
 
-     The hover step moves down with it to #166534, which is --c-green-dark's
-     value, so pressing still reads as a change. Nothing in the app puts dark
-     text on this colour — checked, all twenty-one background uses pair it with
-     white or carry no text — so there is nothing for the darkening to cost. */
-  --c-primary: #15803d;
-  --c-primary-light: #f0fdf4;
-  --c-primary-hover: #166534;
-  /* One neutral ramp, grey with no hue of its own. The page, the surfaces, the
-     hairlines and the three text roles all come from it, so the only colours
-     left on a screen are the ones that mean something: the brand green on the
-     action and the selection, the stage colours, a warning.
+     The hover step is the website's darker forest (--mp-forest), so pressing
+     still reads as a change. Nothing in the app puts dark text on this
+     colour, so there is nothing for its depth to cost. */
+  --c-primary: #47593a;
+  --c-primary-light: #e8ebdc;
+  --c-primary-hover: #22342a;
+  /* One warm ramp, the website's: the cream of its pages, sand for its lines,
+     a dark brown for its ink. The page, the surfaces, the hairlines and the
+     three text roles all come from it, so the only colours left on a screen
+     are the ones that mean something: the green on the action and the
+     selection, the stage colours, a warning.
 
-     These were the slate steps of a utility palette, which read faintly blue
-     next to the green. --c-text-sec is the tone for sentences a person is
-     meant to read, so it stays close to the ink; --c-text-muted is for short
-     labels and meta only, and still clears 4.5:1 on --c-bg (4.9). */
-  --c-bg: #f1f2f0;
-  --c-surface: #ffffff;
-  --c-border: #dcdeda;
-  --c-border-light: #eceeea;
-  --c-text: #141414;
-  --c-text-sec: #3d3d3d;
-  --c-text-muted: #666666;
-  /* The work surface and what lies on it. The page is the cool grey of a steel
-     bench (--c-bg), and everything a person works with is a white label on it
-     (--c-surface). --c-well is the step below the bench: the pressed state of
-     a row, the empty track of a bar. */
-  --c-well: #e6e8e4;
-  --c-line-strong: #b9bbb6;
-  /* The two faces (see @font-face above). */
+     --c-text-sec is the tone for sentences a person is meant to read, so it
+     stays close to the ink; --c-text-muted is the website's own muted brown,
+     for short labels and meta only. Every text role clears 4.5:1 on every
+     ground below, --c-well the darkest of them (muted 5.5, --rot 4.8,
+     --bernstein 4.6; test/website-farben.test.js). */
+  --c-bg: #ede3d0;
+  --c-surface: #fbf8f2;
+  --c-border: #cfc4ad;
+  --c-border-light: #e6dcca;
+  --c-text: #2b2118;
+  --c-text-sec: #4a3f33;
+  --c-text-muted: #5e5345;
+  /* The work surface and what lies on it. The page is the website's cream
+     (--c-bg), and everything a person works with is a label on it, a warm
+     white (--c-surface). --c-well is the step below the page: the pressed
+     state of a row, the empty track of a bar. */
+  --c-well: #e6dbc4;
+  --c-line-strong: #b8aa8e;
+  /* The faces (see @font-face above): one to read, one for codes, and the
+     website's for the name of the page. */
   --ff: 'Atkinson Hyperlegible Next', system-ui, -apple-system, 'Segoe UI', sans-serif;
   --ff-mono: 'Atkinson Hyperlegible Mono', ui-monospace, 'Cascadia Code', monospace;
+  --ff-titel: 'Archivo Black', var(--ff);
   /* The production chain. One colour per stage and only for the stage: grain
      ochre, mycelium blue-grey, cap brown. None of them is green, because green
      is the colour of the thing to press. They paint the stops of the chain on
@@ -134,7 +149,7 @@
   --korn-hell: #f2ead9;
   --korn-mittel: #e3d0ab;
   /* A row that is open or under the pointer: a breath darker than the label. */
-  --c-row: #f6f7f5;
+  --c-row: #f5eee1;
   /* Two names this sheet has always used and never defined.
 
      --c-accent arrived with the dashboard summary strip and spread to fifteen
@@ -483,13 +498,17 @@ summary,
 .sb-logo svg {
   flex-shrink: 0;
 }
+/* The app's name in the sidebar, and on a phone the name of the page in the
+   bar above it (#topbar-title): the website's heading face. */
 .sb-logo-text {
+  font-family: var(--ff-titel);
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--c-text);
   white-space: nowrap;
 }
 .sb-logo-text small {
+  font-family: var(--ff);
   font-weight: 400;
   color: var(--c-text-sec);
   font-size: max(0.75rem, var(--fs-min));
@@ -602,7 +621,7 @@ summary,
    A page with more than one view lists them here, under its own entry and only
    while it is open (app.js, sbSubInit). They were a strip of tabs across the
    top of the page; the top of the page belongs to the page's work. The open
-   page's entry keeps its ink and its green icon and gives the grey field to
+   page's entry keeps its ink and its green icon and gives the shaded field to
    the view that is showing, so one row is marked and not two. */
 .sb-sub {
   display: none;
@@ -2059,6 +2078,7 @@ body:has(.modal-bg.open) .cam-fab {
   .page-head-t {
     flex: 1;
     min-width: 0;
+    font-family: var(--ff-titel);
     font-size: 1.75rem;
     font-weight: 700;
     line-height: 1.15;
@@ -6336,8 +6356,8 @@ button.lb-st {
 }
 
 /* ── Narrow: the open Sorte is a sheet ──
-   It lies over the page from the bottom edge, on the grey of the bench so the
-   white labels in it read as labels. Its head is what a finger takes hold of
+   It lies over the page from the bottom edge, on the cream of the page so the
+   labels in it read as labels. Its head is what a finger takes hold of
    (sheetDrag in app.js); the cross, the ground behind it and Escape close it.
    With a filter the list unfolds in place instead (no .sl-mit-blatt). */
 @media (max-width: 1199px) {
@@ -8413,7 +8433,7 @@ body:has(#m-camscan.open) .update-bar {
   left: 0;
   right: 0;
   z-index: 100;
-  background: rgba(255, 255, 255, 0.86);
+  background: rgba(251, 248, 242, 0.86);
   border-top: 1px solid var(--c-border);
   padding-bottom: env(safe-area-inset-bottom, 0);
   -webkit-backdrop-filter: saturate(180%) blur(20px);
@@ -12572,9 +12592,9 @@ button.wk-kb-zeile:active .wk-kb-los {
    restates rules from the sidebar, notification and bottom-nav sections above,
    and at equal weight the later rule is the one that holds.
 
-   The page is the grey of the bench and nothing in the shell is a box on it:
-   the head and both bars are the bench itself, seen through, and the bell and
-   the magnifier are marks with no frame. The one filled thing is the scanner. */
+   The page is the website's cream and nothing in the shell is a box on it:
+   the head and the top bar are the page itself, seen through, the bottom bar a
+   label over it, and the bell and the magnifier are marks with no frame. The one filled thing is the scanner. */
 
 /* Sizes the labels below are set in. The app's own --tap pair is a floor that
    is 24px at a desk; a label's controls have a size of their own there. */
@@ -12706,7 +12726,7 @@ button.wk-kb-zeile:active .wk-kb-los {
     min-height: 0;
     margin: calc(-1 * var(--pad-page)) calc(-1 * var(--pad-page)) 4px;
     padding: 20px calc(var(--pad-page) + 44px) 12px var(--pad-page);
-    background: rgba(241, 242, 240, 0.86);
+    background: rgba(237, 227, 208, 0.86);
     -webkit-backdrop-filter: saturate(160%) blur(16px);
     backdrop-filter: saturate(160%) blur(16px);
   }
@@ -12745,7 +12765,7 @@ button.wk-kb-zeile:active .wk-kb-los {
     padding: calc(8px + env(safe-area-inset-top, 0px)) calc(8px + env(safe-area-inset-right, 0px)) 8px
       calc(16px + env(safe-area-inset-left, 0px));
     border-bottom: 0;
-    background: rgba(241, 242, 240, 0.86);
+    background: rgba(237, 227, 208, 0.86);
     -webkit-backdrop-filter: saturate(160%) blur(16px);
     backdrop-filter: saturate(160%) blur(16px);
   }
@@ -12791,7 +12811,7 @@ button.wk-kb-zeile:active .wk-kb-los {
   gap: 8px;
   padding: 6px calc(10px + env(safe-area-inset-right, 0px)) calc(6px + env(safe-area-inset-bottom, 0px))
     calc(6px + env(safe-area-inset-left, 0px));
-  background: rgba(255, 255, 255, 0.88);
+  background: rgba(251, 248, 242, 0.88);
   -webkit-backdrop-filter: saturate(160%) blur(18px);
   backdrop-filter: saturate(160%) blur(18px);
 }

@@ -80,6 +80,17 @@ Copyright: 2016 The Fredoka Project Authors
 The license text is redistributed beside the font files: lib/OFL-Fredoka.txt.
 
 ================================================================================
+Archivo Black  —  lib/archivo-black-latin-400-normal.woff2
+================================================================================
+Source:    https://github.com/Omnibus-Type/ArchivoBlack
+           (Latin subset, weight 400, version 1.006; the face meisterpilze.de
+           sets its headings in)
+License:   SIL Open Font License, Version 1.1
+Copyright: 2017 The Archivo Black Project Authors
+
+The license text is redistributed beside the font file: lib/OFL-Archivo-Black.txt.
+
+================================================================================
 MIT License
 ================================================================================
 
