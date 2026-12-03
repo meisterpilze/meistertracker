@@ -178,7 +178,25 @@ function loadLang(code) {
   // t() then printed the raw key. The header is now max-age=300, but a client
   // already holding the immutable copy would never ask again; a different URL is
   // the only thing that reaches it. Future string changes need no bump.
-  p = loadScript('/lang/' + code + '.js?v=2');
+  //
+  // Ein Fehlschlag bleibt nicht liegen. Vorher hielten _langPromises und
+  // loadScript das abgelehnte Versprechen fest, und jeder weitere Aufruf bekam
+  // dieselbe Ablehnung: ein einziger abgebrochener Abruf auf schlechtem Netz,
+  // und die App zeigte bis zum Neuladen rohe Schlüssel. Jetzt wird der Abruf
+  // zweimal wiederholt, und scheitert auch das, vergisst loadLang ihn, damit der
+  // nächste Aufruf neu fragt.
+  const src = '/lang/' + code + '.js?v=2';
+  const versuch = (rest) =>
+    loadScript(src).catch((err) => {
+      _loadedScripts.delete(src);
+      document.querySelectorAll('script[src="' + src + '"]').forEach((s) => s.remove());
+      if (rest <= 0) throw err;
+      return new Promise((ok) => setTimeout(ok, rest === 2 ? 1500 : 5000)).then(() => versuch(rest - 1));
+    });
+  p = versuch(2).catch((err) => {
+    _langPromises.delete(code);
+    throw err;
+  });
   _langPromises.set(code, p);
   return p;
 }
@@ -35147,9 +35165,25 @@ const _allowedLangs = ['en', 'de', 'pt'];
 const savedLang = localStorage.getItem('mp-lang');
 if (savedLang && _allowedLangs.indexOf(savedLang) !== -1) currentLang = savedLang;
 document.getElementById('lang-sel').value = currentLang;
-loadLang(currentLang)
-  .then(() => translatePage())
-  .catch((err) => console.error('Initial locale load failed:', err));
+// Kommt die Sprache erst nach den Daten an — nach einer Wiederholung in
+// loadLang —, steht die Seite schon mit rohen Schlüsseln da. translatePage()
+// erreicht nur das Markup mit data-i18n, refresh() zeichnet den Rest neu; das
+// tut setLang() genauso. Und bleibt sie ganz aus, fragt die App wieder, sobald
+// das Netz zurück ist oder sie wieder in den Vordergrund kommt.
+function spracheLaden() {
+  if (LANG[currentLang]) return;
+  loadLang(currentLang)
+    .then(() => {
+      translatePage();
+      refresh();
+    })
+    .catch((err) => console.error('Initial locale load failed:', err));
+}
+spracheLaden();
+window.addEventListener('online', spracheLaden);
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') spracheLaden();
+});
 
 // ─── CALENDAR ───────────────────────────────────────────────
 if (typeof calendarEvents === 'undefined') var calendarEvents = [];

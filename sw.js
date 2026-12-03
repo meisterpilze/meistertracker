@@ -528,6 +528,45 @@ function meldeAppStand(e, res) {
   return res;
 }
 
+// Netz zuerst für die Hülle, den Code, den Stil und die Sprachen.
+//
+// Nach drei Sekunden ohne Antwort zählt der Zwischenspeicher — aber nur, wenn
+// er etwas hat. Vorher brach die Zeitgrenze den Abruf ab und fiel auf
+// caches.match() zurück, auch wenn dort nichts lag. Dann bekam die Seite einen
+// Netzfehler statt der Datei, die einen Augenblick später angekommen wäre. Für
+// /lang/de.js?v=2 war das der Normalfall nach einem Deploy, der CACHE hochzählt:
+// der neue Speicher ist leer, das vorgeladene /lang/de.js trägt kein ?v=2, und
+// auf langsamem Mobilnetz stand die ganze App mit rohen Schlüsseln da.
+//
+// Jetzt wird nichts abgebrochen. Kommt das Netz nicht rechtzeitig und liegt eine
+// Kopie da, geht die Kopie raus und das Netz füllt den Speicher im Hintergrund
+// weiter. Liegt keine da, wird auf das Netz gewartet. Nur wenn das Netz
+// scheitert, ist der Speicher das letzte Wort.
+//
+// ignoreSearch: die Sprachdateien werden mit ?v=2 angefragt und als /lang/de.js
+// vorgeladen. Ohne den Schalter fand die Offline-Rückfallebene die vorgeladene
+// Datei nie.
+function netzZuerst(e) {
+  const ausDemSpeicher = () => caches.match(e.request, { ignoreSearch: true });
+  const netz = fetch(e.request).then((res) => {
+    // !res.redirected: never cache a followed auth redirect (a lapsed
+    // session 302s to /login.html); returning it is fine, but caching
+    // it under the shell key would poison the cache until the next bump.
+    if (res && res.ok && !res.redirected) {
+      const clone = res.clone();
+      caches.open(CACHE).then((c) => c.put(e.request, clone));
+    }
+    scheduleReplay();
+    return res;
+  });
+  const ausweich = netz.catch(() => ausDemSpeicher().then((c) => c || Response.error()));
+  let uhr;
+  const langsam = new Promise((ok) => {
+    uhr = setTimeout(ok, 3000);
+  }).then(() => ausDemSpeicher().then((c) => c || ausweich));
+  return Promise.race([ausweich, langsam]).finally(() => clearTimeout(uhr));
+}
+
 // ── Fetch handler ───────────────────────────────────────────
 self.addEventListener('fetch', (e) => {
   // API calls
@@ -648,22 +687,7 @@ self.addEventListener('fetch', (e) => {
     path === '/styles.css' ||
     path.startsWith('/lang/')
   ) {
-    e.respondWith(
-      fetch(e.request, { signal: AbortSignal.timeout(3000) })
-        .then((res) => {
-          // !res.redirected: never cache a followed auth redirect (a lapsed
-          // session 302s to /login.html); returning it is fine, but caching
-          // it under the shell key would poison the cache until the next bump.
-          if (res && res.ok && !res.redirected) {
-            const clone = res.clone();
-            caches.open(CACHE).then((c) => c.put(e.request, clone));
-          }
-          scheduleReplay();
-          return res;
-        })
-        .catch(() => caches.match(e.request))
-        .then((res) => meldeAppStand(e, res))
-    );
+    e.respondWith(netzZuerst(e).then((res) => meldeAppStand(e, res)));
     return;
   }
   // The app's other files (/lib/, the icons, the manifest) —

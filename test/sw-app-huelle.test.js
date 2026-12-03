@@ -17,11 +17,9 @@ const { quelle } = require('./helpers/quelle');
 
 const SW = quelle('sw.js');
 
-// Der Netz-zuerst-Zweig ist der eine, dessen fetch eine Zeitgrenze trägt.
+// Der Netz-zuerst-Zweig ist der eine, der netzZuerst() aufruft.
 function bedingung() {
-  const m = SW.match(
-    /if \(([\s\S]{0,400}?)\)\s*\{\s*e\.respondWith\(\s*fetch\(e\.request, \{ signal: AbortSignal\.timeout/
-  );
+  const m = SW.match(/if \(([\s\S]{0,400}?)\)\s*\{\s*e\.respondWith\(netzZuerst\(e\)/);
   assert.ok(m, 'der Netz-zuerst-Zweig steht nicht mehr so in sw.js — der Test muss mitgeführt werden');
   return m[1];
 }
