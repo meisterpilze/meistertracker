@@ -222,7 +222,8 @@ describe('Jede Zeilenart steht in der Tabelle', () => {
   // Was buildWeekPlan() tatsaechlich in den Tag legt.
   function erzeugteArten() {
     const fn = SRC.slice(SRC.indexOf('function buildWeekPlan'));
-    const rumpf = fn.slice(0, fn.indexOf(String.fromCharCode(10) + '}'));
+    // Eine Art unter dem Soll baut _labMinZeile(), die der Erzeuger aufruft.
+    const rumpf = fn.slice(0, fn.indexOf(String.fromCharCode(10) + '}')) + hebeFunktion('_labMinZeile');
     const arten = new Set([...rumpf.matchAll(/kind: '([a-z]+)'/g)].map((m) => m[1]));
     // Eine Zeile waehlt ihre Art zur Laufzeit: inoculate -> grain, sonst fruiting.
     for (const m of rumpf.matchAll(/kind: [^,]*\?\s*'([a-z]+)'\s*:\s*'([a-z]+)'/g)) {

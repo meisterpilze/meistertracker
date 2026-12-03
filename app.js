@@ -6231,6 +6231,21 @@ const DASH_DAY_CAP = 6;
 // wie viele, und sich auf Tippen öffnet, lässt beides stehen.
 const LABMIN_GROUP_AT = 3;
 let dashLabGroupOpen = false;
+// Eine Art unter dem Soll als Zeile des Plans. Dieselbe Zeile legt das Blatt
+// hinter der Zahl am Labor aus, wenn das Bündel zu ist (wkDueRender).
+function _labMinZeile(l) {
+  return {
+    kind: 'labmin',
+    species: l.name,
+    label: l.name,
+    detail: l.detail,
+    bags: 0,
+    zone: '',
+    overdue: l.empty,
+    ready: true,
+    task: l
+  };
+}
 const _dashRoomOpen = {};
 function toggleDashRoom(key) {
   _dashRoomOpen[key] = !_dashRoomOpen[key];
@@ -6825,17 +6840,7 @@ function buildWeekPlan() {
       // A floor breached is not a dated job, it is a state, and it is only ever
       // "still under": so it stands on the day it is looked at, today when it
       // is urgent, else the Monday of the check.
-      put(off, {
-        kind: 'labmin',
-        species: l.name,
-        label: l.name,
-        detail: l.detail,
-        bags: 0,
-        zone: '',
-        overdue: l.empty,
-        ready: true,
-        task: l
-      });
+      put(off, _labMinZeile(l));
     }
   }
   for (const s of buildSupplyTasks()) {
@@ -7640,11 +7645,16 @@ function wkSichtZeigen() {
     liste.classList.toggle('active', heute);
   }
   // The phone's bar above the page says which half this is. Machen's title is
-  // the page's own, which go() has just written (setPageTitle).
+  // the page's own. go() writes it, but the tap on Machen runs go() while the
+  // half is still Heute, so going back puts the page's title back here too.
   const titel = document.getElementById('topbar-title');
-  if (heute && titel && page.classList.contains('active')) {
+  if (!titel || !page.classList.contains('active')) return;
+  if (heute) {
     titel.dataset.i18n = 'work.heuteTitle';
     titel.textContent = t('work.heuteTitle');
+  } else if (titel.dataset.i18n === 'work.heuteTitle') {
+    titel.dataset.i18n = 'work.title';
+    titel.textContent = t('work.title');
   }
 }
 // The dot on Heute: something on the list is late, a notice asks for something,
@@ -7655,9 +7665,13 @@ function wkHeutePunkt(open) {
   if (!dot) return;
   const pruefen = document.getElementById('wk-charge');
   const spaet = open.some((it) => it.overdue && it.kind !== 'grain' && it.kind !== 'alert');
-  // A notice (parcels to pack, the backup stick) is only there when it asks for
-  // something; on a phone it stands on Heute now, not above the jobs.
-  const hinweis = !!document.querySelector('.wk-alerts > button:not([hidden])');
+  // A notice (parcels to pack, the backup stick) counts when Heute shows it as a
+  // row (_wkNoticeRowsHtml). #wk-alert is shown for anything overdue, grain
+  // that is through included; Heute draws only its full rooms, and what is
+  // late is `spaet` above, so the rest of it does not count twice.
+  const hinweis = [...document.querySelectorAll('.wk-alerts > button:not([hidden])')].some((b) =>
+    b.id === 'wk-alert' ? !!b.dataset.full : !!(b.textContent || '').trim()
+  );
   dot.hidden = !(spaet || hinweis || (pruefen && !pruefen.hidden));
 }
 
@@ -8004,10 +8018,16 @@ function wkKornZeilen(items) {
       const b = batchById(it.batchId);
       if (b) zeile(sorteKey(b), sorteName(b)).batches.push(b);
     } else if (it.kind === 'supply' && it.task) {
-      // Bei dieser Sorte steht nichts in der Inkubation: ihre Körnerbrut zuerst.
+      // Eine Lücke ohne Charge: bei dieser Sorte kommt gar nichts nach.
       zeile(it.task.key, it.task.name).leer = true;
     }
   }
+  // Steht von einer Sorte nichts in der Inkubation, kommt nach der Fruchtung
+  // nichts mehr: ihre Körnerbrut zuerst. Das weiß die Übersicht der Sorten
+  // (sorteRollup), nicht die Tagesliste. Deren Lücken-Zeilen gibt es nur für
+  // Sorten ganz ohne Körnerbrut, und die stehen nie in dieser Liste.
+  const inInkubation = new Map(sorteRollup().map((r) => [r.key, r.incubation]));
+  for (const z of je.values()) if (inInkubation.get(z.key) === 0) z.leer = true;
   const heute = new Date();
   heute.setHours(0, 0, 0, 0);
   const tag = (b) => new Date(b.due).getTime() || 0;
@@ -8062,7 +8082,12 @@ function wkDueOpen(tile) {
 function wkDueRender() {
   if (WKF.kind !== 'due') return;
   const tile = WKF.dueTile;
-  const items = _wkDueOffen.filter((it) => wkDueTile(it) === tile);
+  // Ein Bündel von Laborzeilen ist in "Was ansteht" ein Klappknopf. Hier klappte
+  // er eine Liste auf, die auf Machen gar nicht zu sehen ist, und das Blatt war
+  // zu. Also stehen seine Arten hier selbst, ob es zu ist oder offen.
+  const items = _wkDueOffen
+    .filter((it) => wkDueTile(it) === tile)
+    .flatMap((it) => (it.kind !== 'labgroup' ? [it] : dashLabGroupOpen ? [] : _labRows(it).map(_labMinZeile)));
   const korn = tile === 'batch';
   wkf('wkf-title').textContent = korn ? t('work.kbTitle') : t(WK_TILES[tile]);
   wkf('wkf-back').hidden = true;
