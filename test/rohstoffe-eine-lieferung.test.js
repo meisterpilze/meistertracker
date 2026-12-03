@@ -18,7 +18,10 @@ const { quelle, hebeFunktion, hebeKonstante } = require('./helpers/quelle');
 const SRC = quelle();
 const HTML = quelle('index.html');
 
-const KONSTANTEN = ['MAT_LABELS', 'MAT_COLORS', 'MAT_BG', 'MAT_BORDER'].map((k) => hebeKonstante(k, SRC)).join('\n');
+const KONSTANTEN =
+  ['MAT_LABELS', 'MAT_I18N', 'MAT_COLORS', 'MAT_BG', 'MAT_BORDER'].map((k) => hebeKonstante(k, SRC)).join('\n') +
+  '\n' +
+  SRC.match(/^const matLabel = .*;$/m)[0];
 
 // renderInvStock gegen Attrappen: zurück kommt das HTML der Karten.
 function karten(inventory) {
