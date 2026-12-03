@@ -2370,6 +2370,10 @@ function refresh() {
   const active = document.querySelector('.page.active');
   if (!active) return;
   const id = active.id.replace('p-', '');
+  // Das Blatt einer Sorte über der Seite, im Teil Einstellungen: ihre Stämme
+  // ändern sich auch auf anderen Geräten. Neu geschrieben wird nur, was anders
+  // ist (lbSheetRender).
+  if (_lbSheet && _lbSheet.teil === 'einstellungen') lbSheetRender();
   // Arbeitsgänge ist die Seite, mit der die App aufmacht, und der einzige Zweig,
   // der ihre Liste zeichnete, hieß 'dash' — dort stand die Karte, bevor sie
   // hierher zog. Also zeigte ein Neuladen die sieben Kacheln und darüber nichts,
@@ -9955,6 +9959,7 @@ const _lbMengeSumme = (ort) => {
 // Das Blatt einer Sorte über der Seite. Ohne `teil` geht es im Teil Labor
 // auf, wie aus dem Labor, dem Bedarf und den Meldungen über fehlende Ware.
 function lbSheetOpen(strainId, teil) {
+  _stammVergessen('m-lb');
   _lbSheet = Object.assign(_lbStandNeu(strainId), { teil: teil || 'labor' });
   lbSheetRender();
   if (_lbSheet) document.getElementById('m-lb').classList.add('open');
@@ -9987,29 +9992,30 @@ function sorteOeffnen(strainId, teil) {
     }
   }
   const da = () => _lbSpecies().some((x) => x.strainId === strainId);
-  // Ohne die Zahlen des Labors (offline, ein Server ohne /api/lab-stock) gibt
-  // es kein Blatt; bearbeiten soll man eine Sorte trotzdem können, also geht
-  // dann für die Einstellungen gleich ihr Formular auf.
-  const bekannt = () => (mushroomStrains || []).some((x) => x.id === strainId);
-  const auf = () =>
-    da()
-      ? lbSheetOpen(strainId, wie)
-      : wie === 'einstellungen' && bekannt()
-        ? msFormOeffnen(strainId)
-        : toast(t('todo.supplyNoSorte'), 'err');
+  // Ohne die Zahlen des Labors (offline, ein Server ohne /api/lab-stock) steht
+  // das Blatt trotzdem, ohne Zeilen im Teil Labor (_lbArtOderSorte).
+  const auf = () => (_lbArtOderSorte(strainId) ? lbSheetOpen(strainId, wie) : toast(t('todo.supplyNoSorte'), 'err'));
   if (da()) auf();
   else Promise.resolve(loadLabStock()).then(auf);
 }
+// Zu heißt leer: ein geschlossenes Blatt behielt sonst seine Zeilen, und mit
+// ihnen ein Feld für einen Stamm derselben Sorte wie auf Chargen.
 function lbSheetClose() {
   const m = document.getElementById('m-lb');
   if (m) m.classList.remove('open');
+  const items = document.getElementById('m-lb-items');
+  if (items) {
+    items.innerHTML = '';
+    items.__fp = '';
+  }
+  _stammVergessen('m-lb');
   _lbSheet = null;
 }
 // Die Kamera an der Zeile der Slants: die Kulturen-Prüfung für diese Art in
 // diesem Gefäß, wie die Kamera im Blatt eines Fachs (lfAct 'scan').
 function lbScannen(kind, ort) {
   const st = _lbVon(ort);
-  const sp = st && _lbSpecies().find((x) => x.strainId === st.strainId);
+  const sp = st && _lbArtOderSorte(st.strainId);
   if (!sp) return;
   lbSheetClose();
   openLabCheck({ strainId: sp.strainId, name: sp.name, kind });
@@ -10047,8 +10053,17 @@ function _lbSub(i) {
 // Über den Zeilen steht, was der Sorte fehlt, und der Umschalter zwischen
 // ihren Chargen und ihrem Labor, beides wie auf Chargen (sorteFaelligHtml,
 // sorteTeileHtml). Der Knopf unten setzt an; er gehört zum Labor.
+// Kennt das Labor die Sorte nicht (offline, ein Server ohne /api/lab-stock),
+// steht ihr Blatt trotzdem, mit ihren Chargen und Einstellungen, Stämme
+// eingeschlossen; der Teil Labor hat dann keine Zeilen.
+function _lbArtOderSorte(strainId) {
+  const sp = _lbSpecies().find((x) => x.strainId === strainId);
+  if (sp) return sp;
+  const ms = (mushroomStrains || []).find((x) => x.id === strainId);
+  return ms ? { strainId, name: ms.name, imProgramm: ms.imProgramm !== false, items: [] } : null;
+}
 function lbSheetRender() {
-  const sp = _lbSheet && _lbSpecies().find((x) => x.strainId === _lbSheet.strainId);
+  const sp = _lbSheet && _lbArtOderSorte(_lbSheet.strainId);
   if (!sp) {
     lbSheetClose();
     return;
@@ -10066,13 +10081,22 @@ function lbSheetRender() {
     sorteFaelligHtml(key, _chNachschub.get(key)) +
     sorteTeileHtml(_lbSheet.teil, key, g ? _anzahl(g) : 0, _lbFehlt(sp).length > 0);
   document.getElementById('m-lb-help').hidden = !labor;
-  document.getElementById('m-lb-items').innerHTML = labor
+  const items = document.getElementById('m-lb-items');
+  const html = labor
     ? _lbZeilenHtml(sp)
     : teil === 'einstellungen'
       ? ms
-        ? sorteEinstHtml(ms)
+        ? sorteEinstHtml(ms, 'm-lb')
         : ''
       : _lbChargenHtml(g, key);
+  // Gleiches nicht neu hineinschreiben: ein Abgleich ersetzte sonst das Feld,
+  // in dem gerade ein Stamm getippt wird, und am Telefon ginge die Tastatur zu.
+  if (items.__fp !== html) {
+    const merk = stammFokus(items);
+    items.__fp = html;
+    items.innerHTML = html;
+    stammFelderZurueck(items, merk);
+  }
   lbSheetKnopf(sp);
 }
 // Über den Zeilen eine Kamera für die ganze Sorte: sie prüft, was von ihr da
@@ -10320,7 +10344,7 @@ function lbKlick(e, ort) {
 function lbMengeAnsetzen(ort) {
   const st = _lbVon(ort);
   if (!st) return;
-  const sp = _lbSpecies().find((x) => x.strainId === st.strainId);
+  const sp = _lbArtOderSorte(st.strainId);
   if (!_lbMengeSumme(ort) && sp && !_lbFehlt(sp).length) {
     lbSheetClose();
     msQuickLabor(st.strainId);
@@ -15289,7 +15313,11 @@ function slRender(spec) {
   // hineinzuschreiben nähme einem Daumen die Zeile weg, die er gerade trifft.
   if (el.__slFp === html) return;
   el.__slFp = html;
+  // Ein Feld, in dem gerade getippt wird (ein neuer Stamm im Teil Einstellungen),
+  // behält über das Neuzeichnen sein Getipptes, den Fokus und den Cursor.
+  const merk = spec.merken ? spec.merken(el) : null;
   el.innerHTML = html;
+  if (spec.zurueck) spec.zurueck(el, merk);
   if (!el.classList) return;
   // Mit einem Filter klappt alles in der Liste auf; sonst zeigt eine Seite mit
   // `daneben` ihre offene Sorte als Blatt, und das kommt nur dann von unten
@@ -15572,7 +15600,7 @@ function sorteTeileHtml(teil, key, n, fehlt, rechts) {
 // aus den letzten Wochen. Das Soll im Labor steht im Teil Labor, mit seinem −
 // und +, und hier nicht noch einmal. Löschen geht nur, solange nichts an ihr
 // hängt, wie vorher in der Tabelle.
-function sorteEinstHtml(ms) {
+function sorteEinstHtml(ms, ort) {
   const zeile = (k, v) => `<dt>${esc(k)}</dt><dd>${v}</dd>`;
   const tage = (n) => (n ? esc(t('sl.ch.daysN', { n })) : '—');
   const zeilen = [
@@ -15597,7 +15625,7 @@ function sorteEinstHtml(ms) {
   return (
     `<div class="sl-einst"><dl class="sl-einst-liste">${zeilen.join('')}</dl>` +
     // Die Stämme mit ihren Knöpfen und einem Feld für einen neuen (stammBlattHtml).
-    stammBlattHtml(ms) +
+    stammBlattHtml(ms, ort) +
     '<div class="sl-einst-knoepfe">' +
     `<button type="button" class="btn" data-sorte-einst="bearbeiten" data-strain="${ms.id}">${esc(t('sl.ch.edit'))}</button>` +
     `<button type="button" class="btn btn-r" data-sorte-einst="loeschen" data-strain="${ms.id}"` +
@@ -15618,6 +15646,7 @@ function sorteEinstKlick(e) {
 // Welcher Teil der offenen Sorte auf Chargen steht. Er bleibt beim Wechsel der
 // Sorte: wer im Labor dreier Sorten nachsieht, will nicht dreimal umschalten.
 let _chTeil = 'chargen';
+let _chEinstSorte = null;
 // Umgeschaltet wird nur, wo eine Sorte für sich offen ist: nicht im Archiv und
 // nicht mit einem Filter, der alle Sorten zugleich aufklappt.
 const _chTeilt = (archiv) => !archiv && !batchAttentionFilter;
@@ -15773,7 +15802,10 @@ const SL_CHARGEN = {
     if (!sp) return null;
     if (_chTeil === 'einstellungen') {
       const ms = _strainByKey(g.key);
-      return ms ? sorteEinstHtml(ms) : null;
+      // Eine andere Sorte: was für die vorige getippt war, gilt nicht mehr.
+      if (_chEinstSorte !== g.key) _stammVergessen('ch');
+      _chEinstSorte = g.key;
+      return ms ? sorteEinstHtml(ms, 'ch') : null;
     }
     if (!_lbNeben || _lbNeben.strainId !== sp.strainId) _lbNeben = _lbStandNeu(sp.strainId);
     return lbNebenHtml(sp);
@@ -15789,6 +15821,8 @@ const SL_CHARGEN = {
     }
     return sorteEinstKlick(e) || lbKlick(e, 'ch');
   },
+  merken: (el) => stammFokus(el),
+  zurueck: (el, merk) => stammFelderZurueck(el, merk),
   daneben: true,
   unterzeile: (g) => {
     const s = _chNachschub.get(g.key);
@@ -26314,9 +26348,6 @@ function renderStrains() {
   renderSortenSchalter();
   const body = document.getElementById('strains-body');
   if (!body) return;
-  // Die Stämme stehen auf derselben Seite und hängen an denselben Daten — also
-  // werden sie mit ihr gezeichnet, an jeder Stelle, die die Sorten neu zeichnet.
-  renderStaemme();
   _msFillRecCopyOptions(parseInt((document.getElementById('ms-edit-id') || {}).value, 10) || null);
   if (!mushroomStrains.length) {
     body.innerHTML = '<div class="empty">' + esc(t('strains.empty')) + '</div>';
@@ -26643,7 +26674,7 @@ async function stammFertig(prefix) {
 // Stamm des Shiitake.
 //
 // "+ Neu" legt einen Stamm gleich hier an. Bei der Inventur steht das Glas in der
-// Hand, und der Weg über die Sortenseite verwürfe alles, was im Dialog schon
+// Hand, und der Weg über das Blatt der Sorte verwürfe alles, was im Dialog schon
 // eingetragen ist.
 function stammRender(prefix, strainId) {
   const box = document.getElementById(prefix + '-stamm-wrap');
@@ -26741,9 +26772,11 @@ async function stammAnlegen(strainId, roh) {
 // mindestens einer, die nicht verunreinigt ist — in verunreinigten Kulturen
 // standen Versuchsnotizen im Feld, keine Stämme, und die sollen nicht als
 // Vorschlag zurückkommen.
-function _stammZaehler() {
+// Nur die der einen Sorte: das Blatt zeichnet bei jedem Abgleich.
+function _stammZaehler(nurSorte) {
   const zaehler = new Map();
   const zaehle = (strainId, text, tot) => {
+    if (strainId !== nurSorte) return;
     const name = stammNameSauber(text);
     if (!strainId || !name) return;
     const k = strainId + '|' + name.toLowerCase();
@@ -26756,11 +26789,37 @@ function _stammZaehler() {
   for (const c of cultures) zaehle(c.strainId, c.strainText, c.status === 'contam');
   return zaehler;
 }
-// Was neu getippt wird, je Sorte: das Blatt zeichnet sich bei jedem Abgleich
-// neu, und das Getippte soll das überstehen.
+// Was neu getippt wird, je Ort und Sorte ('m-lb:3', 'ch:3'). Es steht nicht im
+// Markup: sonst änderte jeder Buchstabe den Fingerabdruck der Liste auf Chargen,
+// und der nächste Abgleich schriebe das Feld neu, mitten im Tippen. Nach einem
+// Neuzeichnen kommt es zurück (stammFelderZurueck). Geht das Blatt zu oder
+// öffnet sich eine andere Sorte, ist es vergessen (_stammVergessen).
 const _stammGetippt = {};
-function stammBlattHtml(ms) {
-  const zaehler = _stammZaehler();
+const _stammKey = (f) => (f.dataset.stOrt || '') + ':' + f.dataset.stNeu;
+function _stammVergessen(ort) {
+  for (const k of Object.keys(_stammGetippt)) if (k.startsWith(ort + ':')) delete _stammGetippt[k];
+}
+// Vor einem Neuzeichnen von `root`: welches Stamm-Feld darin den Fokus hat,
+// und wo der Cursor steht.
+function stammFokus(root) {
+  const a = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!root || !a || !a.matches || !a.matches('[data-st-neu]') || !root.contains(a)) return null;
+  return { key: _stammKey(a), von: a.selectionStart, bis: a.selectionEnd };
+}
+// Danach: das Getippte zurück in jedes Feld, und Fokus und Cursor in das, das
+// ihn hatte, damit am Telefon die Tastatur offen bleibt.
+function stammFelderZurueck(root, fokus) {
+  if (!root || !root.querySelectorAll) return;
+  for (const f of root.querySelectorAll('[data-st-neu]')) {
+    f.value = _stammGetippt[_stammKey(f)] || '';
+    if (fokus && fokus.key === _stammKey(f)) {
+      f.focus();
+      if (f.setSelectionRange && fokus.von != null) f.setSelectionRange(fokus.von, fokus.bis);
+    }
+  }
+}
+function stammBlattHtml(ms, ort) {
+  const zaehler = _stammZaehler(ms.id);
   const liste = staemmeFor(ms.id);
   // Was schon an Chargen und Kulturen steht, aber nicht in der Liste: ein Tipp
   // übernimmt es. So kommt der Bestand aus der Zeit des freien Textes in die
@@ -26794,7 +26853,7 @@ function stammBlattHtml(ms) {
     `<div class="sl-einst-t">${esc(t('stamm.manage'))}</div>` +
     (zeilen || vorschlaege ? zeilen + vorschlaege : `<div class="fs-meta stamm-leer">${esc(t('stamm.empty'))}</div>`) +
     '<div class="stamm-add">' +
-    `<input type="text" maxlength="60" autocomplete="off" data-st-neu="${ms.id}" value="${esc(_stammGetippt[ms.id] || '')}"` +
+    `<input type="text" maxlength="60" autocomplete="off" data-st-neu="${ms.id}" data-st-ort="${esc(ort || '')}"` +
     ` placeholder="${esc(t('stamm.newPh'))}" aria-label="${esc(t('stamm.newPh'))}" />` +
     `<button type="button" class="btn btn-sm" data-st-act="add" data-sorte="${ms.id}">${esc(t('stamm.add'))}</button>` +
     '</div></div>'
@@ -26806,19 +26865,38 @@ function renderStaemme() {
   if (_lbSheet && _lbSheet.teil === 'einstellungen') lbSheetRender();
   if (_chTeil === 'einstellungen' && document.getElementById('p-batch')?.classList.contains('active')) renderBatches();
 }
-// "Hinzufügen" im Teil Einstellungen, oder Enter im Feld daneben.
-async function stammBlattAnlegen(strainId) {
-  const inp = document.querySelector('[data-st-neu="' + strainId + '"]');
-  if (!stammNameSauber(inp && inp.value)) {
+// "Hinzufügen" im Teil Einstellungen, oder Enter im Feld daneben. `feld` ist
+// das Feld neben dem Knopf: ein Blatt über der Seite, das zu ist, hält sonst
+// ein zweites, leeres Feld derselben Sorte, und document.querySelector fände
+// das zuerst. Solange eine Anlage läuft, zählt kein zweiter Tipp und kein
+// zweites Enter: der Server nähme den Namen kein zweites Mal und meldete einen
+// Fehler, obwohl der Stamm angelegt ist.
+const _stammLaeuft = new Set();
+async function stammBlattAnlegen(feld) {
+  if (!feld) return;
+  const key = _stammKey(feld);
+  if (_stammLaeuft.has(key)) return;
+  if (!stammNameSauber(feld.value)) {
     toast(t('stamm.nameMissing'), 'err');
-    if (inp) inp.focus();
+    feld.focus();
     return;
   }
-  const s = await stammAnlegen(strainId, inp.value);
+  const strainId = parseInt(feld.dataset.stNeu, 10);
+  const root = feld.closest('#m-lb-items, #ch-list');
+  const knopf = feld.parentNode && feld.parentNode.querySelector('[data-st-act="add"]');
+  _stammLaeuft.add(key);
+  if (knopf) knopf.disabled = true;
+  let s = null;
+  try {
+    s = await stammAnlegen(strainId, feld.value);
+  } finally {
+    _stammLaeuft.delete(key);
+    if (knopf) knopf.disabled = false;
+  }
   if (!s) return;
-  delete _stammGetippt[strainId];
-  renderStaemme();
-  const neu = document.querySelector('[data-st-neu="' + strainId + '"]');
+  delete _stammGetippt[key];
+  // Das neu gezeichnete Feld am selben Ort: leer und im Fokus, für den nächsten.
+  const neu = root && root.querySelector('[data-st-neu="' + strainId + '"]');
   if (neu) {
     neu.value = '';
     neu.focus();
@@ -26988,7 +27066,10 @@ function anlageNehmen(el) {
     if (b.dataset.stAct === 'rename') stammUmbenennen(id);
     else if (b.dataset.stAct === 'delete') stammLoeschen(id);
     else if (b.dataset.stAct === 'adopt') stammAnlegen(parseInt(b.dataset.sorte, 10), b.dataset.name);
-    else if (b.dataset.stAct === 'add') stammBlattAnlegen(parseInt(b.dataset.sorte, 10));
+    else if (b.dataset.stAct === 'add') {
+      const zeile = b.closest('.stamm-add');
+      stammBlattAnlegen(zeile && zeile.querySelector('[data-st-neu]'));
+    }
   });
   document.addEventListener('change', (e) => {
     const sel = e.target.closest('[data-stamm-select]');
@@ -27008,7 +27089,7 @@ function anlageNehmen(el) {
   });
   // Enter im Feld für den neuen Namen legt an, wie der Knopf daneben.
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || !e.target.closest) return;
+    if (e.key !== 'Enter' || e.isComposing || e.keyCode === 229 || !e.target.closest) return;
     const inp = e.target.closest('[data-stamm-neu]');
     if (!inp) return;
     e.preventDefault();
@@ -27019,14 +27100,15 @@ function anlageNehmen(el) {
   // getippt ist, und Enter legt an wie der Knopf daneben.
   document.addEventListener('input', (e) => {
     const inp = e.target.closest && e.target.closest('[data-st-neu]');
-    if (inp) _stammGetippt[inp.dataset.stNeu] = inp.value;
+    if (inp) _stammGetippt[_stammKey(inp)] = inp.value;
   });
+  // Kein Enter, das eine Eingabe (IME) bestätigt, und keins, das gehalten wird.
   document.addEventListener('keydown', (e) => {
-    if (e.key !== 'Enter' || !e.target.closest) return;
+    if (e.key !== 'Enter' || e.repeat || e.isComposing || e.keyCode === 229 || !e.target.closest) return;
     const inp = e.target.closest('[data-st-neu]');
     if (!inp) return;
     e.preventDefault();
-    stammBlattAnlegen(parseInt(inp.dataset.stNeu, 10));
+    stammBlattAnlegen(inp);
   });
 })();
 

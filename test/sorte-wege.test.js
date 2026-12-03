@@ -52,6 +52,7 @@ function oeffne({ seite = 'p-work', liste = true, gruppe = null, laden = [3], fi
      };
      let batchAttentionFilter = FILTER;
      let _chTeil = 'chargen';
+     ${_hf('_lbArtOderSorte', APP)}
      ${_hf('sorteOeffnen', APP)}
      return { sorteOeffnen, STAND, setzeDaten: (a) => (_lbData = a), filter: () => batchAttentionFilter, teil: () => _chTeil };`
   )(log, seite, liste, gruppe, laden, filter, () => (geladen = true));
@@ -104,16 +105,17 @@ describe('Eine Sorte öffnen, von wo auch immer', () => {
     assert.deepEqual(w.log, ['laden']);
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(w.log, ['laden', 'blatt:3:chargen']);
+    // Weder das Labor noch Pilzsorten kennen sie: dann sagt es das.
     const fremd = oeffne({ seite: 'p-work', laden: [] });
-    fremd.sorteOeffnen(4);
+    fremd.sorteOeffnen(9);
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(fremd.log, ['laden', 'toast:todo.supplyNoSorte:err']);
-    // Ohne die Zahlen des Labors lässt sich eine Sorte aus Pilzsorten trotzdem
-    // bearbeiten: dann geht gleich ihr Formular auf.
+    // Ohne die Zahlen des Labors steht ihr Blatt trotzdem, mit Einstellungen
+    // und Stämmen (_lbArtOderSorte); vorher ging dann nur das Formular auf.
     const offline = oeffne({ seite: 'p-strains', laden: [] });
     offline.sorteOeffnen(4, 'einstellungen');
     await new Promise((r) => setImmediate(r));
-    assert.deepEqual(offline.log, ['laden', 'formular:4']);
+    assert.deepEqual(offline.log, ['laden', 'blatt:4:einstellungen']);
   });
 });
 

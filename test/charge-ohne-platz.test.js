@@ -195,6 +195,8 @@ function liste(batches) {
      let _lbNeben = null;
      const _lbSorteVon = () => null;
      const lbKlick = () => false;
+     const stammFokus = () => null;
+     const stammFelderZurueck = () => {};
      let batchAttentionFilter = null;
      const renderBatchAttentionBanner = () => {};
      const openCultureSheet = () => {};
