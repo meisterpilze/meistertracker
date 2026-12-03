@@ -39,7 +39,9 @@
 // this process read at start-up: the code that decides to go back is the code
 // that is known to run, not the code the deploy has just checked out. A chain
 // that handed over exits at once, before the restart; this process then keeps
-// its queue for the server that comes up.
+// its queue for the server that comes up. When no restart comes (no pm2 under
+// that name, a watcher that died), the deploy ends here after
+// HANDOVER_WAIT_MS, as a failure, and the queue runs in this process.
 //
 // update_server.sh and START.bat update the same checkout. All three take
 // data/deploy.lock first (scripts/deploy-lock.js); a delivery that finds it
@@ -69,6 +71,11 @@ const SHA40 = /^[0-9a-f]{40}$/;
 const DELIVERY_ID = /^[A-Za-z0-9-]{1,100}$/;
 // How long a delivery waits for an admin's restore before it looks again.
 const RESTORE_RETRY_MS = 30_000;
+// How long after the hand-over this process expects to have been restarted.
+// The watcher waits up to 90 s for the new server, and as long again for the
+// previous one after a rollback; while it still holds the deploy lock it is
+// at work, and this looks again after the same time.
+const HANDOVER_WAIT_MS = 5 * 60_000;
 
 // Error text for the deploy-state record, which /api/health/full shows to an
 // admin: git puts the remote URL in its messages, and a URL can carry a token.
@@ -470,6 +477,42 @@ function createDeployRunner(deps) {
       ended = true;
       finish();
     };
+    // After the hand-over, the restart ends this process, and the deploy with
+    // it. A restart that never comes (no pm2 under this name, a watcher that
+    // died before it got there) left busy set for good: every later push
+    // queued behind a deploy that was long over, until somebody restarted the
+    // server by hand. So once the watcher has let go of the lock and this
+    // process still runs, the deploy is over here: a record that still says
+    // "restarting" becomes a failure, and what queued up meanwhile runs.
+    const awaitRestart = () =>
+      d.setTimeout(() => {
+        if (ended) return;
+        // Still held by the watcher: a rollback, an npm install. Taking it
+        // here also means nobody else updates the checkout meanwhile.
+        if (lockHolder()) return awaitRestart();
+        const now = d.readState();
+        if (now && now.started === started && now.status === 'restarting') {
+          d.writeState(
+            Object.assign(
+              {
+                status: 'failed',
+                step: 'start',
+                sha: target,
+                started,
+                snapshot: name,
+                rolledBack: false,
+                error:
+                  'The server was not restarted within ' +
+                  Math.round(HANDOVER_WAIT_MS / 60_000) +
+                  ' min of the hand-over; it still runs the version from before.'
+              },
+              attempt.delivery ? { delivery: attempt.delivery } : {}
+            )
+          );
+        }
+        d.log('error', 'Deploy handed over the restart, and this server was not restarted', { sha: target });
+        end();
+      }, HANDOVER_WAIT_MS);
     child.on('exit', (code, signal) => {
       const prev = d.readState();
       // Handed over to deploy-watch.js, which restarts this process. The
@@ -477,6 +520,7 @@ function createDeployRunner(deps) {
       // is on disk for the server that comes up (resumePending).
       if (code === 0 && prev && prev.started === started && prev.status === 'restarting') {
         d.log('info', 'Deploy chain handed over the restart', { sha: target });
+        awaitRestart();
         return;
       }
       const record = settleExit(prev, attempt, { code, signal });
@@ -501,4 +545,4 @@ function createDeployRunner(deps) {
   return { deliver, resumePending };
 }
 
-module.exports = { createDeployRunner, settleExit, scrub, stepOutput, RESTORE_RETRY_MS };
+module.exports = { createDeployRunner, settleExit, scrub, stepOutput, RESTORE_RETRY_MS, HANDOVER_WAIT_MS };

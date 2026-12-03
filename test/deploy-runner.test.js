@@ -666,6 +666,74 @@ describe('the restart and the wait after it', () => {
     }
   });
 
+  // The watcher asks pm2 for the restart. Without pm2 under that name, or with
+  // a watcher that died first, nothing restarted this process, and busy stayed
+  // set: every later push queued behind a deploy that was long over.
+  it('ends the deploy here when the restart never comes, and runs what queued up', async () => {
+    const t = setup({ watch: true });
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      assert.equal(await t.runner.deliver({ sha: 'bbbbbbb' }), 'queued');
+      const handedOver = { status: 'restarting', sha: TARGET, started: NOON().toISOString(), snapshot: NOON_SNAPSHOT };
+      t.setState(handedOver);
+      t.spawned[0].child.emit('exit', 0, null);
+      await tick();
+      assert.equal(t.spawned.length, 1);
+      assert.equal(t.timers.length, 1, 'nothing waits for the restart');
+      t.advance(60_000);
+      t.timers.shift()();
+      await tick();
+      await tick();
+      const failed = t.states.find((r) => r.status === 'failed');
+      assert.ok(failed, 'the record still says restarting');
+      assert.equal(failed.step, 'start');
+      assert.equal(failed.started, handedOver.started);
+      assert.equal(failed.rolledBack, false);
+      assert.match(failed.error, /not restarted/);
+      assert.equal(t.spawned.length, 2, 'the queued delivery did not run');
+    } finally {
+      t.cleanup();
+    }
+  });
+
+  it('waits while the watcher still holds the lock, and keeps the record it wrote', async () => {
+    const t = setup({ watch: true, lock: true });
+    const lockFile = path.join(t.dir, 'data', 'deploy.lock');
+    try {
+      await t.runner.deliver({ sha: 'aaaaaaa' });
+      t.setState({ status: 'restarting', sha: TARGET, started: NOON().toISOString(), snapshot: NOON_SNAPSHOT });
+      t.spawned[0].child.emit('exit', 0, null);
+      await tick();
+      // The watcher took the lock over, and is putting the previous commit back.
+      fs.writeFileSync(
+        lockFile,
+        JSON.stringify({ pid: process.pid, owner: 'webhook-deploy', at: new Date().toISOString() })
+      );
+      t.timers.shift()();
+      await tick();
+      assert.equal(t.timers.length, 1, 'it did not look again later');
+      assert.equal(t.state().status, 'restarting');
+      // Done: its record says what happened, and the lock is free.
+      fs.rmSync(lockFile);
+      const fromWatcher = {
+        status: 'failed',
+        step: 'start',
+        sha: TARGET,
+        started: NOON().toISOString(),
+        rolledBack: true
+      };
+      t.setState(fromWatcher);
+      t.timers.shift()();
+      await tick();
+      assert.equal(t.state(), fromWatcher, 'the watcher’s record was overwritten');
+      assert.equal(fs.existsSync(lockFile), false, 'the lock stays taken');
+      t.advance(60_000);
+      assert.equal(await t.runner.deliver({ sha: 'ccccccc' }), 'started');
+    } finally {
+      t.cleanup();
+    }
+  });
+
   it('restarts as before when this process has no boot marker to wait for', async () => {
     const t = setup();
     try {
