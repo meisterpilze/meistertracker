@@ -34,7 +34,7 @@ describe('Fehlende Körnerbrut', () => {
     it(l + ': nennt überall die Körnerbrut, wie die Kachel', () => {
       const L = sprache(l);
       const name = L['work.grain'].toLowerCase();
-      for (const k of ['batch.supply.now', 'batch.supply.nospawn', 'work.atGrain.one', 'work.atGrain.other'])
+      for (const k of ['batch.supply.now', 'batch.supply.nospawn'])
         assert.ok(L[k].toLowerCase().includes(name), `${k}: "${L[k]}" sagt nicht "${L['work.grain']}"`);
     });
 

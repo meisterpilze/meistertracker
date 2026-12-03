@@ -324,10 +324,8 @@
      about what the first screen a worker meets should look like, not a rescue.
      max() is for "never smaller than"; a pair is for "this size here, that size
      there", and keeping the two apart is what stops either from becoming the
-     answer to everything. The padding grows with the type — the title gains
-     2.5px inside a box that would otherwise stay the same size. */
+     answer to everything. */
   --fs-tile: 1.0625rem;
-  --pad-tile: 18px 18px 20px;
 }
 
 /* The desktop override restores today's values exactly — every number below was
@@ -384,7 +382,6 @@
        display:none on a desktop anyway; only .undo-bar reads this off-phone,
        and its own rule keeps it out of the way. */
     --fs-tile: 0.90625rem;
-    --pad-tile: 16px;
     --fab-bottom: 24px;
   }
 }
@@ -9624,27 +9621,32 @@ body:has(#m-camscan.open) .update-bar {
 
 .wk-tiles {
   display: grid;
-  /* Fixed four across, so the launcher reads as four things that make
-     something and three that are done to it — an auto-fill grid put six on a
-     wide screen and left the seventh stranded on its own line. The second row
-     keeps the same four-column track, so every tile is the same width. */
-  grid-template-columns: repeat(4, 1fr);
-  gap: 12px;
 }
-/* ── Below the jobs: what is due, and where things stand ────────────────────
-   Two sections with a heading each. In a hand they follow each other, what is
-   due first, and the week opens between them; on a desk they stand side by
-   side, where things stand on the left with the wider share. */
+/* ── Heute: what is due, and where things stand ─────────────────────────────
+   Two columns (.wk-heute-links, .wk-heute-rechts). In a hand they follow each
+   other, the day first: a Charge to check, what is due, the week. On a desk
+   they stand side by side, the day on the left with the wider share and the
+   two sections that say where things are on the right. */
 .wk-unten {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 28px;
-  margin-top: 28px;
 }
-.wk-unten > .dash-top-row {
+.wk-heute-links,
+.wk-heute-rechts {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 28px;
+  align-content: start;
+}
+/* A column with nothing to show is not there. */
+.wk-heute-rechts:not(:has(> .wk-teil:not([hidden]))) {
+  display: none;
+}
+.wk-heute-links > .dash-top-row {
   margin: -12px 0 0;
 }
-.wk-unten > .dash-top-row:has(> .wk-tasks-closed) {
+.wk-heute-links > .dash-top-row:has(> .wk-tasks-closed) {
   display: none;
 }
 .wk-unten .card {
@@ -9677,22 +9679,9 @@ body:has(#m-camscan.open) .update-bar {
     column-gap: 32px;
     align-items: start;
   }
-  .wk-teil-wo {
-    grid-column: 1;
-    grid-row: 1;
-  }
-  .wk-teil-an {
-    grid-column: 2;
-    grid-row: 1;
-  }
-  /* With no zones to show, what is due takes the row. */
-  .wk-unten:has(> .wk-teil-wo[hidden]) .wk-teil-an {
+  /* With nothing on the right, the day takes the row. */
+  .wk-unten:not(:has(> .wk-heute-rechts > .wk-teil:not([hidden]))) > .wk-heute-links {
     grid-column: 1 / -1;
-  }
-  .wk-unten > .dash-top-row {
-    grid-column: 1 / -1;
-    grid-row: 2;
-    margin-top: 0;
   }
 }
 
@@ -9933,18 +9922,10 @@ button.wk-an-zeile:active {
     background: var(--c-well);
   }
 }
-/* The notices are rows of the list on a desk and a strip above the jobs in a
-   hand: the same four, in one place or the other. */
-.wk-an-hinweis {
+/* The notices are rows of the list (_wkNoticeRowsHtml). With one there, the
+   sentence that nothing is due goes: the notice is something. */
+.wk-an-hinweis ~ .wk-an-leer {
   display: none;
-}
-@media (min-width: 1024px) {
-  .wk-an-hinweis {
-    display: grid;
-  }
-  .wk-an-hinweis ~ .wk-an-leer {
-    display: none;
-  }
 }
 /* Only there when something is wrong. Sized to its text, not stretched. */
 /* What needs attention sits in one row of quiet chips above the question: the
@@ -10059,31 +10040,27 @@ button.wk-an-zeile:active {
 #dash-batch-tasks-card.wk-tasks-closed {
   display: none;
 }
-/* Two columns from 900px down, phones included. One column put seven full-width
-   tiles above everything else on the start screen. Two fit since the titles
-   became one or two words ("Labor", "Körnerbrut") and the phone drops the
-   when-line (below). */
-@media (max-width: 900px) {
-  .wk-tiles {
-    grid-template-columns: repeat(2, 1fr);
-  }
-}
-/* A white tile with its drawing. The drawing is the one coloured thing on it,
-   and each has its own hue, so seven of them side by side already tell the
-   jobs apart; a wash of the same hue behind each made every tile shout. */
+/* A job is a button with its drawing above its name. The drawing is the one
+   coloured thing on it, and each has its own hue, so seven of them side by
+   side already tell the jobs apart. It is drawn, not photographed, because
+   this app runs offline in the lab: nothing to load, sharp at any size, a few
+   hundred bytes each. Every shape takes the job's own colour through
+   currentColor, so the seven read as one family. */
 .wk-tile {
   position: relative;
   overflow: hidden;
   display: grid;
-  grid-template-rows: auto 1fr;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: auto auto 1fr;
+  justify-items: center;
   align-content: start;
-  gap: 8px;
-  text-align: left;
+  row-gap: 6px;
+  text-align: center;
   background: var(--c-surface);
   border: 1px solid var(--c-border);
   border-radius: var(--radius);
-  padding: var(--pad-tile);
-  min-height: 156px;
+  padding: 14px 8px 12px;
+  min-height: 124px;
   cursor: pointer;
   font: inherit;
   color: var(--c-text);
@@ -10099,29 +10076,9 @@ button.wk-an-zeile:active {
     border-color: var(--c-text-muted);
   }
 }
-/* The drawing sits behind the words and bleeds off the corner, so the tile reads
-   as a picture of the job rather than a labelled box. It is drawn, not
-   photographed, because this app runs offline in the lab: nothing to load, sharp
-   at any size, a few hundred bytes each. Every shape takes the tile's own colour
-   through currentColor, so the seven read as one family. */
-/* A veil between the drawing and the words. The artwork may bleed as far across
-   the tile as it likes; the text side stays calm regardless of what is drawn
-   underneath, so legibility never depends on the shape of the picture. */
-.wk-tile::after {
-  content: '';
-  position: absolute;
-  inset: 0;
-  background: linear-gradient(102deg, var(--c-surface) 24%, rgba(255, 255, 255, 0) 72%);
-  opacity: 0.85;
-  pointer-events: none;
-  z-index: 1;
-}
 .wk-tile-art {
-  z-index: 0;
-  position: absolute;
-  right: -10px;
-  bottom: -8px;
-  width: 134px;
+  grid-row: 1;
+  width: 56px;
   color: var(--wk-c);
   pointer-events: none;
 }
@@ -10131,128 +10088,107 @@ button.wk-an-zeile:active {
   display: block;
 }
 .wk-tile-t {
-  position: relative;
-  z-index: 2;
+  grid-row: 2;
   font-size: var(--fs-tile);
   font-weight: 600;
   line-height: 1.25;
-  max-width: 90%;
+  overflow-wrap: break-word;
+  hyphens: auto;
 }
-.wk-tile-when {
-  position: relative;
-  z-index: 2;
-  font-size: max(0.75rem, var(--fs-min));
-  color: var(--c-text-sec);
-  line-height: 1.4;
-  max-width: 56%;
+/* Machen: the jobs alone on the screen, two big buttons side by side, the
+   picture above the name. They were seven rows of 64px with a line of small
+   print under each name, and under them the rest of the page; now the rest is
+   the other half of the page (Heute, wkSicht) and the jobs have the room.
+   At 375px a button is about 165px wide: "Kontamination melden" breaks
+   between its words, and nothing else breaks at all. */
+.wk-tiles {
+  gap: 8px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
 }
-
-/* The phone tile, after the four rules above rather than before them: a media
-   query adds no specificity, so between two `.wk-tile` rules the later one wins
-   and the base min-height would simply have stood. */
-@media (max-width: 768px) {
-  /* Machen: the jobs alone on the screen, two big buttons side by side, the
-     picture above the name. They were seven rows of 64px with a line of small
-     print under each name, and under them the rest of the page; now the rest is
-     the other half of the page (Heute, wkSicht) and the jobs have the room.
-     At 375px a button is about 165px wide: "Kontamination melden" breaks
-     between its words, and nothing else breaks at all. The when-line stays on
-     the tiles of a wider window. */
+/* A contamination is reported, not made: its name in red. */
+#wk-t-contam .wk-tile-t {
+  color: var(--rot);
+}
+/* Substrate is mixed a few times a week: a button of its own under the six,
+   sized to its words, and last whatever order the jobs stand in. */
+#wk-t-sub {
+  order: 99;
+  grid-column: 1 / -1;
+  justify-self: center;
+  grid-template-rows: auto;
+  align-content: center;
+  min-height: var(--tap);
+  padding: 0 24px;
+}
+#wk-t-sub .wk-tile-art {
+  display: none;
+}
+#wk-t-sub .wk-tile-t {
+  grid-row: auto;
+}
+/* On a desk the same buttons, three across: the six that make something fill
+   two rows, and Substrat stands under them. The grid stops at 760px; wider, a
+   button reads as a banner and its drawing is lost in it. */
+@media (min-width: 769px) {
   .wk-tiles {
-    gap: 8px;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 12px;
+    max-width: 760px;
   }
   .wk-tile {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto auto 1fr;
-    justify-items: center;
-    align-content: start;
-    row-gap: 6px;
-    min-height: 124px;
-    padding: 14px 8px 12px;
-    text-align: center;
-  }
-  .wk-tile::after {
-    display: none;
+    min-height: 140px;
   }
   .wk-tile-art {
-    position: static;
-    grid-row: 1;
-    width: 56px;
-  }
-  .wk-tile-t {
-    grid-row: 2;
-    max-width: none;
-    overflow-wrap: break-word;
-    hyphens: auto;
-  }
-  .wk-tile-when {
-    display: none;
-  }
-  /* A contamination is reported, not made: its name in red, as on a desk. */
-  #wk-t-contam .wk-tile-t {
-    color: var(--rot);
-  }
-  /* Substrate is mixed a few times a week: a button of its own under the six,
-     sized to its words, and last whatever order the jobs stand in. */
-  #wk-t-sub {
-    order: 99;
-    grid-column: 1 / -1;
-    justify-self: center;
-    grid-template-rows: auto;
-    align-content: center;
-    min-height: var(--tap);
-    padding: 0 24px;
-  }
-  #wk-t-sub .wk-tile-art {
-    display: none;
-  }
-  #wk-t-sub .wk-tile-t {
-    grid-row: auto;
+    width: 64px;
   }
 }
-
 /* What is due today, in words on the job that does it (renderWorkTileDue):
-   "2 überfällig" in red, "3 fällig" dark. It stands in the flow of the job and
-   never over it. It was a bare figure in a corner once: nobody knew what it
-   counted, and the words of the job ran under it. On tiles and on the chain of
-   a desk it follows the job's text; on a phone it is the bottom edge of the
-   button, a strip of its own under the name. */
+   "2 überfällig" in red, "3 fällig" dark. It was a bare figure in a corner
+   once: nobody knew what it counted, and the words of the job ran under it.
+   It is the bottom edge of the button, a strip of its own under the name,
+   across it and as tall as a thumb: it is a tap of its own (wkDueOpen), and
+   the line above it says it apart from the name. */
 .wk-due {
   position: relative;
-  z-index: 2;
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
-  justify-self: start;
-  align-self: start;
+  grid-row: 3;
+  align-self: end;
+  justify-self: stretch;
+  justify-content: center;
+  align-items: center;
+  min-height: 40px;
+  margin: 4px -8px -12px;
+  padding: 6px;
+  border-top: 1px solid var(--c-border);
+  background: var(--c-well);
+  cursor: pointer;
 }
 .wk-due[hidden] {
   display: none;
 }
-.wk-due-p {
-  padding: 3px 8px;
-  border-radius: 999px;
-  background: var(--c-text);
-  color: var(--c-surface);
-  font-size: max(0.75rem, var(--fs-min));
-  font-weight: 650;
-  line-height: 1.2;
-  white-space: nowrap;
-}
-.wk-due-p.rot {
-  background: var(--c-red-strong);
-}
-/* The figure opens the rows it counts (wkDueOpen): a pill with an arrow, and a
-   tap on it does not start the job around it. */
-.wk-due {
-  cursor: pointer;
-}
+/* Words, not pills: "Körnerbrut für 12 Sorten" is wider than half a phone,
+   and a pill cannot wrap. Late is red; two figures are kept apart by a dot. */
 .wk-due-p {
   display: inline-flex;
   align-items: center;
   gap: 2px;
+  color: var(--c-text);
+  font-size: max(0.75rem, var(--fs-min));
+  font-weight: 650;
+  line-height: 1.2;
+  text-align: center;
 }
+.wk-due-p.rot {
+  color: var(--rot);
+}
+.wk-due-p + .wk-due-p::before {
+  content: '·';
+  margin-right: 4px;
+  color: var(--c-text-sec);
+}
+/* The arrow behind the words: the figure opens the rows it counts. */
 .wk-due-chev {
   flex: none;
   margin-right: -3px;
@@ -10304,78 +10240,70 @@ button.wk-an-zeile:active {
 button.wk-kb-zeile:active .wk-kb-los {
   background: var(--c-surface);
 }
-@media (max-width: 768px) {
-  /* Across the button and as tall as a thumb: it is a tap of its own
-     (wkDueOpen), and the line above it says it apart from the name. */
-  .wk-due {
-    grid-row: 3;
-    align-self: end;
-    justify-self: stretch;
-    justify-content: center;
-    align-items: center;
-    min-height: 40px;
-    margin: 4px -8px -12px;
-    padding: 6px;
-    border-top: 1px solid var(--c-border);
-    background: var(--c-well);
-  }
-  /* In the strip the words stand as words, not as pills: "Körnerbrut für 12
-     Sorten" is wider than half a phone, and a pill cannot wrap. Late is still
-     red; two figures are kept apart by a dot. */
-  .wk-due-p,
-  .wk-due-p.rot {
-    padding: 0;
-    background: none;
-    color: var(--c-text);
-    white-space: normal;
-    text-align: center;
-  }
-  .wk-due-p.rot {
-    color: var(--rot);
-  }
-  .wk-due-p + .wk-due-p::before {
-    content: '·';
-    margin-right: 4px;
-    color: var(--c-text-sec);
-  }
-}
 
 /* ── Machen und Heute (wkSicht) ─────────────────────────────────────────────
-   On a phone the start page shows one half: the jobs (Machen), or the list of
-   what is due with everything that stood under the jobs (Heute). The class is
-   set by the two buttons in the bar; a desk shows the page whole. */
-@media (max-width: 768px) {
-  #p-work:not(.wk-heute) > .wk-alerts,
-  #p-work:not(.wk-heute) > .wk-teil,
-  #p-work:not(.wk-heute) > .wk-unten,
-  #p-work.wk-heute > .wk-tiles,
-  #p-work.wk-heute > .wk-alerts,
-  #p-work.wk-heute > .wk-install {
-    display: none;
-  }
-  /* On Heute the notices are rows of the list, as on a desk. */
-  #p-work.wk-heute .wk-an-hinweis {
-    display: grid;
-  }
-  #p-work.wk-heute .wk-an-hinweis ~ .wk-an-leer {
-    display: none;
-  }
-  /* Heute in the order it is read: a Charge to check, what is due with the
-     week under it, and then the two sections one opens to look something up.
-     The shelves stand above the list in the markup, for a desk. */
-  #p-work.wk-heute.active {
+   The start page shows one half: the jobs (Machen), or the list of what is due
+   with everything that stood under the jobs (Heute). The class is set by two
+   buttons: in the bar of a phone, and above the page on a desk (.wk-sicht).
+   The page whole was one long scroll in a hand, and on a desk the five jobs
+   with three figures each, the places twice and the day's work in a narrow
+   column beside them. */
+#p-work:not(.wk-heute) > .wk-unten,
+#p-work.wk-heute > .wk-tiles,
+#p-work.wk-heute > .wk-install {
+  display: none;
+}
+/* The two buttons above the page, on a desk only: a phone has them in its
+   bar. Sized to their words; the half that shows is filled. The dot on Heute
+   says what the bar's says (wkHeutePunkt), its words for a screen reader. */
+.wk-sicht {
+  display: none;
+}
+@media (min-width: 769px) {
+  .wk-sicht {
     display: flex;
-    flex-direction: column;
-    gap: 24px;
+    gap: 8px;
+    margin-bottom: 20px;
   }
-  #p-work.wk-heute > .wk-unten {
-    margin-top: 0;
+  .wk-sicht-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: var(--tap);
+    padding: 0 20px;
+    border: 1px solid var(--c-border);
+    border-radius: 999px;
+    background: var(--c-surface);
+    color: var(--c-text);
+    font: inherit;
+    font-weight: 600;
+    cursor: pointer;
   }
-  #p-work.wk-heute > .wk-teil-bretter {
-    order: 1;
+  .wk-sicht-btn[aria-pressed='true'] {
+    border-color: var(--c-text);
+    background: var(--c-text);
+    color: var(--c-surface);
   }
-  /* The shelves and where everything stands are there to look things up:
-     folded under their heading until somebody opens them (wkTeilKlapp). */
+  .wk-sicht-punkt {
+    width: 9px;
+    height: 9px;
+    border-radius: 50%;
+    background: var(--c-red-strong);
+    box-shadow: 0 0 0 2px var(--c-surface);
+  }
+  .wk-sicht-punkt[hidden] {
+    display: none;
+  }
+  /* The shelves and where everything stands open beside the day: a desk has
+     no fold for them. */
+  .wk-teil-auf {
+    display: none;
+  }
+}
+@media (max-width: 768px) {
+  /* In a hand the shelves and where everything stands are there to look
+     things up: folded under their heading until somebody opens them
+     (wkTeilKlapp). */
   .wk-teil-zu > :not(.wk-teil-kopf) {
     display: none;
   }
@@ -10383,260 +10311,13 @@ button.wk-kb-zeile:active .wk-kb-los {
     margin-bottom: 0;
   }
 }
-@media (min-width: 769px) {
-  .wk-teil-auf {
-    display: none;
-  }
-}
-@media (min-width: 1024px) {
-  .wk-due {
-    margin-top: 8px;
-  }
-}
 
-/* ── The notices, in one row ────────────────────────────────────────────────
-   Side by side while they fit and wrapped when they do not. Each one on its
-   own line cost a phone 56px per notice before the first job. On a quiet day
-   the row is not there at all. */
+/* ── The notices ────────────────────────────────────────────────────────────
+   Parcels to pack, a full room, the backup: rows of "Was ansteht" on Heute
+   (.wk-an-hinweis), at every width. The strip they are filled in is not shown;
+   a row passes a tap on to its notice. */
 .wk-alerts {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  margin-bottom: 12px;
-}
-.wk-alerts:not(:has(> button:not([hidden]))) {
   display: none;
-}
-.wk-alerts > .wk-alert,
-.wk-alerts > .wk-usb {
-  margin: 0;
-}
-
-/* On a desk the notices are rows of "Was ansteht" (.wk-an-hinweis), so the
-   strip is a hand's. */
-@media (min-width: 1024px) {
-  .wk-alerts {
-    display: none;
-  }
-}
-
-/* The number of a stop and what stands at it belong to the chain below; the
-   rows of a phone and the tiles of a narrow window do not show them. */
-.wk-nr,
-.wk-stand {
-  display: none;
-}
-
-/* ── The chain (a desk) ─────────────────────────────────────────────────────
-   Five of the seven jobs are the stations of one batch's life, in the order
-   it lives them: culture, grain, bag, move, harvest. On a desk they stand as
-   that line on one white label, one stop per column, each with what is
-   standing at it right now. Substrate and contamination are not stations, so
-   they are two plain buttons under the label.
-
-   Every stop is still the same button it is as a row on a phone: same id, same
-   flow behind it. The five lie edge to edge and draw the label between them:
-   each carries its top and bottom edge, the first and the last the ends. The
-   order is the process, set by `order`, so it does not depend on where the
-   jobs stand in the document. */
-@media (min-width: 1024px) {
-  .wk-tiles {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0;
-  }
-  /* The break that puts the two buttons on a row of their own, and the air
-     between the label and them. */
-  .wk-tiles::after {
-    content: '';
-    order: 6;
-    flex: 0 0 100%;
-    height: 16px;
-  }
-  .wk-tile {
-    flex: 1 1 0;
-    min-width: 0;
-    min-height: 0;
-    overflow: visible;
-    grid-template-rows: auto auto 1fr auto;
-    gap: 0;
-    padding: 24px 16px 20px 0;
-    border: 0;
-    border-top: 1px solid var(--c-border);
-    border-bottom: 1px solid var(--c-border);
-    border-radius: 0;
-    transition: none;
-  }
-  .wk-tile:active {
-    transform: none;
-  }
-  .wk-tile::after,
-  .wk-tile-art {
-    display: none;
-  }
-  #wk-t-lab {
-    order: 1;
-    padding-left: 24px;
-    border-left: 1px solid var(--c-border);
-    border-radius: var(--r-label) 0 0 var(--r-label);
-    --wk-s: var(--c-line-strong);
-    --wk-k: var(--c-text);
-  }
-  #wk-t-grain {
-    order: 2;
-    --wk-s: var(--korn);
-  }
-  #wk-t-batch {
-    order: 3;
-    --wk-s: var(--korn);
-  }
-  #wk-t-move {
-    order: 4;
-    --wk-s: var(--myzel);
-  }
-  #wk-t-harvest {
-    order: 5;
-    padding-right: 24px;
-    border-right: 1px solid var(--c-border);
-    border-radius: 0 var(--r-label) var(--r-label) 0;
-    --wk-s: var(--hut);
-  }
-  /* The line through a stop, in the colour of its stage. It starts at the
-     first stop's number and ends at the last one's. */
-  .wk-tile::before {
-    content: '';
-    position: absolute;
-    top: 43px;
-    left: 0;
-    right: 0;
-    height: 2px;
-    background: var(--wk-s);
-  }
-  #wk-t-lab::before {
-    left: 44px;
-  }
-  #wk-t-harvest::before {
-    right: auto;
-    width: 20px;
-  }
-  .wk-nr {
-    position: relative;
-    z-index: 1;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 40px;
-    height: 40px;
-    margin-bottom: 12px;
-    border: 2px solid var(--wk-k, var(--wk-s));
-    border-radius: 12px;
-    background: var(--c-surface);
-    font-family: var(--ff-mono);
-    font-size: var(--fs-base);
-    font-weight: 700;
-    transition:
-      background-color 0.15s,
-      transform var(--dur-press) var(--ease-out);
-  }
-  .wk-tile:active .wk-nr {
-    transform: scale(0.96);
-  }
-  .wk-tile-t {
-    max-width: none;
-    font-size: 1.0625rem;
-    font-weight: 700;
-  }
-  .wk-tile-when {
-    max-width: none;
-    font-size: var(--fs-sm);
-    line-height: 1.4;
-  }
-  /* The unit under the figure is 12px under a mouse and takes the 13px floor
-     under a finger: a tablet is this wide too. */
-  .wk-stand {
-    position: relative;
-    z-index: 2;
-    display: grid;
-    margin-top: 12px;
-    color: var(--c-text-sec);
-    font-size: max(0.75rem, var(--fs-min));
-  }
-  .wk-stand[hidden] {
-    display: none;
-  }
-  .wk-stand b {
-    color: var(--c-text);
-    font-family: var(--ff-mono);
-    font-size: 1.5rem;
-    font-weight: 700;
-    line-height: 1.2;
-  }
-  .wk-stand.ruft b {
-    color: var(--rot);
-  }
-
-  /* The two jobs that are not a station: a button each, and nothing beside it. */
-  #wk-t-sub,
-  #wk-t-contam {
-    flex: 0 0 auto;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    min-height: var(--b-tap);
-    margin-right: 8px;
-    padding: 0 16px;
-    border: 1px solid var(--c-line-strong);
-    border-radius: var(--r-btn);
-    transition:
-      background-color 0.15s,
-      border-color 0.15s,
-      transform var(--dur-press) var(--ease-out);
-  }
-  #wk-t-sub {
-    order: 7;
-  }
-  #wk-t-contam {
-    order: 8;
-    border-color: rgba(179, 38, 30, 0.4);
-    color: var(--rot);
-  }
-  #wk-t-sub:active,
-  #wk-t-contam:active {
-    background: var(--c-well);
-    transform: scale(0.97);
-  }
-  #wk-t-sub::before,
-  #wk-t-contam::before,
-  #wk-t-sub .wk-tile-when,
-  #wk-t-contam .wk-tile-when {
-    display: none;
-  }
-  #wk-t-sub .wk-tile-t,
-  #wk-t-contam .wk-tile-t {
-    font-size: var(--fs-base);
-    font-weight: 600;
-  }
-}
-@media (min-width: 1024px) and (hover: hover) and (pointer: fine) {
-  .wk-tile:hover {
-    border-color: var(--c-border);
-  }
-  .wk-tile:hover .wk-nr {
-    background: var(--c-well);
-  }
-  #wk-t-sub:hover {
-    border-color: var(--c-text);
-  }
-  #wk-t-contam:hover {
-    border-color: var(--rot);
-  }
-}
-@media (min-width: 1024px) and (prefers-reduced-motion: reduce) {
-  .wk-tile:active .wk-nr,
-  #wk-t-sub:active,
-  #wk-t-contam:active {
-    transform: none;
-  }
 }
 
 /* ── flow modal ─────────────────────────────────────────────────────────── */
@@ -13835,7 +13516,6 @@ button.wk-kb-zeile:active .wk-kb-los {
    kontaminierter Beutel die Nachbarn angesteckt haben kann. Je Platz eine
    Zeile: wo, und wie viele. */
 .wk-teil-charge {
-  margin: 24px 0;
   padding: 14px 16px;
   border: 2px solid var(--c-red);
   border-radius: 14px;

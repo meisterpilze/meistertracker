@@ -201,18 +201,19 @@ describe('Heute: the figure on the job', () => {
     assert.match(CSS, /\.wk-due\[hidden\] \{\s*display: none;/);
   });
 
-  it('is the bottom edge of the button on a phone, a row of its own under the name', () => {
-    // The jobs are big buttons in two columns on a phone (Machen): the figure
-    // takes the button's last row, across it and as tall as a thumb, because
-    // it is a tap of its own (wkDueOpen). It never lies over the name.
-    // A comment may stand first in the block, but not a rule: [^{}] keeps the
-    // match inside one block.
-    const phone = CSS.match(/@media \(max-width: 768px\) \{\s*(?:\/\*[^{}]*?\*\/\s*)?\.wk-due \{[^}]*\}/);
-    assert.ok(phone, 'no phone rule that gives the figure a row of the button');
-    assert.match(phone[0], /grid-row: 3;/);
-    assert.match(phone[0], /justify-self: stretch;/);
-    assert.match(phone[0], /min-height: 40px;/);
-    assert.doesNotMatch(phone[0], /position: absolute/);
+  it('is the bottom edge of the button, a row of its own under the name, at every width', () => {
+    // The jobs are big buttons (Machen), two across in a hand and three on a
+    // desk: the figure takes the button's last row, across it and as tall as a
+    // thumb, because it is a tap of its own (wkDueOpen). It never lies over the
+    // name.
+    const regel = CSS.match(/\n\.wk-due \{[^}]*\}/);
+    assert.ok(regel, 'no rule that gives the figure a row of the button');
+    assert.match(regel[0], /grid-row: 3;/);
+    assert.match(regel[0], /justify-self: stretch;/);
+    assert.match(regel[0], /min-height: 40px;/);
+    // Nor another for one width: a comment may stand first in the block, but
+    // not a rule; [^{}] keeps the match inside one block.
+    assert.doesNotMatch(CSS, /@media [^{]*\{\s*(?:\/\*[^{}]*?\*\/\s*)?\.wk-due \{/);
     assert.doesNotMatch(CSS, /\.wk-tile:has\(\.wk-due/);
   });
 });
@@ -460,7 +461,7 @@ describe('Heute: parcels to pack', () => {
     assert.equal(zeichne(null).hidden, true);
   });
 
-  it('is one of the notices above the jobs, and a row of the list on a desk', () => {
+  it('is one of the notices, drawn as a row of the list on Heute', () => {
     const strip = HTML.slice(HTML.indexOf('<div class="wk-alerts">'), HTML.indexOf('<div class="wk-tiles"'));
     assert.match(strip, /<button type="button" class="wk-alert wk-pack" id="wk-pack" hidden><\/button>/);
     assert.match(hebe('_wkNoticeRowsHtml'), /\['wk-alert', 'wk-np', 'wk-pack', 'wk-usb', 'wk-usb-key'\]/);

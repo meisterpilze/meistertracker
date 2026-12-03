@@ -189,7 +189,6 @@ describe('Forschung ist kein Bestand', () => {
   it('in der Kulturliste bleibt sie stehen, mit Vermerk, zählt aber nicht mit', () => {
     assert.match(APP, /const _kbBestand = \(c\) => _kbDa\(c\) && !c\.researchAt;/);
     assert.match(APP, /zaehler: \(\) => t\('kb\.count', \{ n: cultures\.filter\(_kbBestand\)\.length \}\)/);
-    assert.match(APP, /const nLab = cultures\.filter\(_kbBestand\)\.length;/);
     assert.match(APP, /if \(c\.researchAt\) rechts\.push\(t\('kb\.research'\)\)/);
   });
   it('nach dem Umschalten holt die App die Zahlen je Art neu', () => {

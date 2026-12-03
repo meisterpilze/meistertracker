@@ -7612,18 +7612,20 @@ function renderWorkTents() {
     });
   }
 }
-// ── Machen und Heute: the start page in two halves, on a phone ──
+// ── Machen und Heute: the start page in two halves ──
 // The jobs were the first screen, and under them came the notices, a check, the
 // shelves, what is due, the week and where everything stands: one long page,
 // scrolled past on the way to the job one had come for. On a phone the jobs now
 // stand alone (Machen), and the rest is the other half (Heute), one tap away in
 // the bar. Both are the same page, the same markup and the same refresh; the
-// half is a class on the page, and the stylesheet reads it below 769px only.
-// A desk shows the page whole, as it did.
+// half is a class on the page. A desk has the same two halves, chosen by two
+// buttons above the page (.wk-sicht): the whole page at once was the five jobs
+// with three figures each, the shelves and the zones twice, and the day's work
+// in a narrow column beside them.
 //
 // The half stays as it is when the page is opened from elsewhere (a flow that
-// ends, the drawer); only the two buttons in the bar choose it. The app starts
-// on Machen.
+// ends, the drawer); only the two buttons in the bar, or above the page on a
+// desk, choose it. The app starts on Machen.
 let _wkSicht = 'machen';
 function wkSicht(sicht) {
   const page = document.getElementById('p-work');
@@ -7643,6 +7645,11 @@ function wkSichtZeigen() {
   if (machen && liste && page.classList.contains('active')) {
     machen.classList.toggle('active', !heute);
     liste.classList.toggle('active', heute);
+  }
+  // On a desk the two buttons above the page say the same.
+  for (const id of ['wk-sicht-machen', 'wk-sicht-heute']) {
+    const b = document.getElementById(id);
+    if (b) b.setAttribute('aria-pressed', String(b.dataset.sicht === _wkSicht));
   }
   // The phone's bar above the page says which half this is. Machen's title is
   // the page's own. go() writes it, but the tap on Machen runs go() while the
@@ -7673,15 +7680,17 @@ const WK_PUNKT_HINWEISE = {
   'wk-usb': (el) => /\bwk-usb-(?:error|state)\b/.test(el.className)
 };
 function wkHeutePunkt(open) {
-  const dot = document.getElementById('bn-heute-punkt');
-  if (!dot) return;
+  // The dot on Heute in the bar of a phone, and on Heute above the page on a desk.
+  const dots = ['bn-heute-punkt', 'wk-sicht-punkt'].map((id) => document.getElementById(id)).filter(Boolean);
+  if (!dots.length) return;
   const pruefen = document.getElementById('wk-charge');
   const spaet = open.some((it) => it.overdue && it.kind !== 'grain' && it.kind !== 'alert');
   const hinweis = Object.keys(WK_PUNKT_HINWEISE).some((id) => {
     const el = document.getElementById(id);
     return !!el && !el.hidden && WK_PUNKT_HINWEISE[id](el);
   });
-  dot.hidden = !(spaet || hinweis || (pruefen && !pruefen.hidden));
+  const an = !!(spaet || hinweis || (pruefen && !pruefen.hidden));
+  for (const dot of dots) dot.hidden = !an;
 }
 
 // Two sections of Heute are there to look things up: the shelves and the tent
@@ -7739,11 +7748,11 @@ function setWorkTasksOpen(open) {
   const btn = document.getElementById('wk-today');
   if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
-// The strip above the jobs only appears when something is wrong: work that is
-// overdue, or a zone past its capacity. On a normal day it takes no room. On a
-// desk the same notices are the first rows of the list (_wkNoticeRowsHtml), so
-// the zones past their capacity are kept apart from the count of what is late:
-// the list shows the late work itself and would say it twice.
+// The notice of late work (#wk-alert) is only there when something is wrong:
+// work that is overdue, or a zone past its capacity. It is drawn as a row of
+// the list on Heute (_wkNoticeRowsHtml), so the zones past their capacity are
+// kept apart from the count of what is late: the list shows the late work
+// itself and would say it twice.
 function renderWorkSummary(week) {
   const todayItems = (week && week[0] ? week[0].items : []).filter((it) => !it.done);
   const overdue = todayItems.reduce((n, i) => n + planOverdue(i), 0);
@@ -7850,8 +7859,8 @@ function _wkAnRowHtml(it, inJob) {
   const attrs = sorte ? _planSorteAttrs(sorte) : btn.attrs;
   return '<button type="button" class="wk-an-zeile"' + attrs + '>' + text + WK_AN_CHEV + '</button>';
 }
-// The notices of the strip above the jobs, as rows: a desk shows them here and
-// not as a strip (styles.css decides which of the two is on the screen). Each
+// The notices, as rows of the list on Heute. They are filled in as buttons of
+// a strip (.wk-alerts) that is not shown at any width (styles.css); each row
 // forwards its tap to the notice it stands for.
 function _wkNoticeRowsHtml() {
   let html = '';
@@ -8209,12 +8218,11 @@ function renderWorkDue(week) {
     .filter((it) => !known.has(it.kind))
     .map((it) => _wkAnRowHtml(it))
     .join('');
-  // The notices last: what is due comes first, and on a desk they are the
-  // strip's four above the jobs, drawn here as rows.
+  // The notices last: what is due comes first.
   html += _wkNoticeRowsHtml();
-  // With nothing due the label says so. A desk may still have a notice above
-  // it, a phone shows the notices elsewhere, so the sentence is always written
-  // and the stylesheet takes it away where a notice already fills the label.
+  // With nothing due the label says so. A notice may still stand above it, so
+  // the sentence is always written and the stylesheet takes it away where a
+  // notice already fills the list.
   if (!open.length) html += '<p class="wk-an-leer">' + esc(t('work.todayNone')) + '</p>';
   box.innerHTML = html;
   if (box.dataset.bound) return;
@@ -8246,35 +8254,10 @@ function renderWorkDue(week) {
     });
   }
 }
-// The figure at each stop of the chain on a desk: what is standing there now.
-// Read off the rollup the Chargen list draws its bars from, so the two pages
-// cannot disagree: cultures on hand, Sorten that have no grain, kilograms of
-// grain, bags incubating, bags fruiting.
-function renderWorkChain() {
-  const set = (id, n, unit, calls) => {
-    const el = document.getElementById('wk-n-' + id);
-    if (!el) return;
-    el.hidden = false;
-    el.classList.toggle('ruft', !!calls);
-    el.innerHTML = '<b>' + esc(n) + '</b> ' + esc(unit);
-  };
-  const num = (n) => Number(n).toLocaleString(loc());
-  const rows = sorteRollup();
-  const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
-  const short = rows.filter((r) => r.supply === 'now' || r.supply === 'nospawn').length;
-  const nLab = cultures.filter(_kbBestand).length;
-  const kg = sum('grain');
-  set('lab', num(nLab), tp('work.atLab', nLab));
-  set('grain', num(short), tp('work.atGrain', short), short > 0);
-  set('batch', fmtKg(kg, kg % 1 ? 1 : 0), t('work.atBatch'));
-  set('move', num(sum('incubation')), t('work.atMove'));
-  set('harvest', num(sum('fruiting')), t('work.atHarvest'));
-}
 function renderDashBatchTasks() {
   renderChargePruefen();
   renderWorkBretter();
   renderWorkTents();
-  renderWorkChain();
   const el = document.getElementById('dash-batch-tasks');
   if (!el) return;
   const week = buildWeekPlan();
@@ -39788,6 +39771,8 @@ function initEventListeners() {
     $('n-work').click();
     wkSicht('heute');
   });
+  // On a desk the two halves are two buttons above the page, which is open already.
+  document.querySelectorAll('.wk-sicht-btn').forEach((b) => b.addEventListener('click', () => wkSicht(b.dataset.sicht)));
   markEmptyDrawerGroups();
   $('n-inv').addEventListener('click', () => {
     go('inv', 'n-inv');

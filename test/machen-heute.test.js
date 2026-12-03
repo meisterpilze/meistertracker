@@ -1,11 +1,11 @@
 'use strict';
-// Machen und Heute: the start page in two halves, on a phone.
+// Machen und Heute: the start page in two halves.
 //
 // The jobs were the first screen, and under them came the notices, a check,
 // the shelves, what is due, the week and where everything stands: one long
-// page, scrolled past on the way to the job. On a phone the jobs now stand
-// alone (Machen) and the rest is the other half (Heute), one tap away in the
-// bar. A desk shows the page whole.
+// page, scrolled past on the way to the job. The jobs now stand alone (Machen)
+// and the rest is the other half (Heute), one tap away: in the bar on a phone,
+// in two buttons above the page on a desk.
 //
 // Invented data, no browser.
 const { describe, it } = require('node:test');
@@ -16,8 +16,9 @@ const SRC = quelle();
 const HTML = quelle('index.html');
 const CSS = quelle('styles.css');
 
-// A page and the two buttons of the bar, as far as wkSicht touches them.
-function stellen(aktiv = true) {
+// A page, the two buttons of the bar and the two above a desk's page, as far
+// as wkSicht touches them. `pult: false` is a page without the desk's buttons.
+function stellen(aktiv = true, { pult = true } = {}) {
   const klassen = (anfang) => {
     const set = new Set(anfang);
     return {
@@ -26,12 +27,23 @@ function stellen(aktiv = true) {
       has: (k) => set.has(k)
     };
   };
+  const knopf = (sicht, gedrueckt) => ({
+    dataset: { sicht },
+    attrs: { 'aria-pressed': gedrueckt },
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    }
+  });
   const els = {
     'p-work': { classList: klassen(aktiv ? ['page', 'active'] : ['page']) },
     'bn-work': { classList: klassen(['bottom-nav-btn', 'active']) },
     'bn-heute': { classList: klassen(['bottom-nav-btn']) },
     'topbar-title': { dataset: { i18n: 'work.title' }, textContent: 'work.title' }
   };
+  if (pult) {
+    els['wk-sicht-machen'] = knopf('machen', 'true');
+    els['wk-sicht-heute'] = knopf('heute', 'false');
+  }
   let gescrollt = false;
   const fn = new Function(
     'document',
@@ -112,31 +124,142 @@ describe('Machen und Heute: which half shows', () => {
   });
 });
 
-describe('Machen und Heute: the stylesheet', () => {
-  const telefon = CSS.slice(CSS.indexOf('/* ── Machen und Heute (wkSicht)'));
+describe('Machen und Heute: the two buttons above a desk page', () => {
+  const SEITE = HTML.slice(HTML.indexOf('id="p-work"'), HTML.indexOf('<div class="wk-tiles"'));
 
-  it('shows the jobs alone on Machen, and everything else alone on Heute, below 769px only', () => {
-    const block = telefon.match(/@media \(max-width: 768px\) \{[\s\S]*?\{\s*display: none;\s*\}/);
-    assert.ok(block, 'no phone rule for the two halves');
-    for (const sel of [
-      '#p-work:not(.wk-heute) > .wk-alerts',
-      '#p-work:not(.wk-heute) > .wk-teil',
-      '#p-work:not(.wk-heute) > .wk-unten',
-      '#p-work.wk-heute > .wk-tiles',
-      '#p-work.wk-heute > .wk-alerts',
-      '#p-work.wk-heute > .wk-install'
-    ])
-      assert.ok(block[0].includes(sel), sel);
-    assert.doesNotMatch(CSS, /\n#p-work(?:\.wk-heute|:not\(\.wk-heute\))/, 'a half is chosen outside the phone block');
+  it('are two buttons above the jobs, Machen first and pressed, with the words of the bar', () => {
+    const sicht = SEITE.match(/<div class="wk-sicht">[\s\S]*?\n {10}<\/div>/);
+    assert.ok(sicht, 'no .wk-sicht above the jobs');
+    assert.match(
+      sicht[0],
+      /id="wk-sicht-machen" data-sicht="machen" aria-pressed="true">\s*<span data-i18n="nav\.workBar">/
+    );
+    assert.match(
+      sicht[0],
+      /id="wk-sicht-heute" data-sicht="heute" aria-pressed="false">\s*<span data-i18n="nav\.heuteBar">/
+    );
+    assert.ok(sicht[0].indexOf('wk-sicht-machen') < sicht[0].indexOf('wk-sicht-heute'), 'Machen comes first');
+    assert.match(
+      sicht[0],
+      /id="wk-sicht-punkt" hidden><span class="bn-punkt-t" data-i18n="nav\.heuteLate">/,
+      'the dot on Heute, in words for a screen reader'
+    );
   });
 
-  it('draws the notices as rows of the list on Heute, as a desk does', () => {
-    assert.match(telefon, /#p-work\.wk-heute \.wk-an-hinweis \{\s*display: grid;/);
+  it('press the half that shows, and let go of the other', () => {
+    const { els, fn } = stellen();
+    fn.wkSicht('heute');
+    assert.equal(els['wk-sicht-heute'].attrs['aria-pressed'], 'true');
+    assert.equal(els['wk-sicht-machen'].attrs['aria-pressed'], 'false');
+    fn.wkSicht('machen');
+    assert.equal(els['wk-sicht-machen'].attrs['aria-pressed'], 'true');
+    assert.equal(els['wk-sicht-heute'].attrs['aria-pressed'], 'false');
+  });
+
+  it('say the half again when the page is opened from elsewhere', () => {
+    const { els, fn } = stellen();
+    fn.wkSicht('heute');
+    els['wk-sicht-heute'].attrs['aria-pressed'] = 'false';
+    fn.wkSichtZeigen();
+    assert.equal(els['wk-sicht-heute'].attrs['aria-pressed'], 'true');
+  });
+
+  it('are not needed: a page without them still changes its half', () => {
+    const { els, fn } = stellen(true, { pult: false });
+    fn.wkSicht('heute');
+    assert.equal(els['p-work'].classList.has('wk-heute'), true);
+  });
+
+  it('choose the half they name', () => {
+    assert.match(
+      SRC,
+      /document\.querySelectorAll\('\.wk-sicht-btn'\)\.forEach\(\(b\) => b\.addEventListener\('click', \(\) => wkSicht\(b\.dataset\.sicht\)\)\);/
+    );
+  });
+});
+
+describe('Machen und Heute: the page', () => {
+  it('has the jobs as a name and a drawing, without step numbers, stock or when-lines', () => {
+    const tiles = HTML.slice(HTML.indexOf('<div class="wk-tiles"'), HTML.indexOf('<div class="wk-unten">'));
+    for (const weg of ['wk-nr', 'wk-stand', 'wk-tile-when']) assert.ok(!tiles.includes(weg), weg);
+    assert.doesNotMatch(CSS, /\.wk-(?:nr|stand|tile-when)\b/);
+    assert.doesNotMatch(SRC, /renderWorkChain/);
+  });
+
+  it('puts the day on the left of Heute and where things stand on the right', () => {
+    const unten = HTML.slice(HTML.indexOf('<div class="wk-unten">'), HTML.indexOf('<div class="wk-install"'));
+    const links = unten.slice(
+      unten.indexOf('<div class="wk-heute-links">'),
+      unten.indexOf('<div class="wk-heute-rechts">')
+    );
+    const rechts = unten.slice(unten.indexOf('<div class="wk-heute-rechts">'));
+    assert.ok(links.length > 0 && rechts.length > 0, 'two columns');
+    const reihe = ['id="wk-charge"', 'wk-teil-an"', 'class="dash-top-row"'].map((s) => links.indexOf(s));
+    assert.ok(
+      reihe.every((i, n) => i >= 0 && (n === 0 || i > reihe[n - 1])),
+      'a Charge to check, what is due, the week'
+    );
+    assert.ok(rechts.indexOf('id="wk-tents"') >= 0, 'Wo steht was on the right');
+    assert.ok(rechts.indexOf('id="wk-bretter"') > rechts.indexOf('id="wk-tents"'), 'the shelves under it');
+  });
+});
+
+describe('Machen und Heute: the stylesheet', () => {
+  const haelften = CSS.slice(CSS.indexOf('/* ── Machen und Heute (wkSicht)'));
+  // The rules of one @media block, up to the brace that closes it.
+  const block = (kopf) => {
+    const a = haelften.indexOf(kopf);
+    assert.ok(a >= 0, 'no block ' + kopf);
+    return haelften.slice(a, haelften.indexOf('\n}\n', a));
+  };
+
+  it('shows the jobs alone on Machen, and everything else alone on Heute, at every width', () => {
+    // At the start of a line, so in no @media block: a desk has the halves too.
+    assert.match(
+      haelften,
+      /\n#p-work:not\(\.wk-heute\) > \.wk-unten,\n#p-work\.wk-heute > \.wk-tiles,\n#p-work\.wk-heute > \.wk-install \{\n {2}display: none;\n\}/
+    );
+    assert.doesNotMatch(CSS, /@media[^{]*\{\s*(?:\/\*[^{}]*?\*\/\s*)?#p-work(?:\.wk-heute|:not\(\.wk-heute\))/);
+  });
+
+  it('has the two buttons above the page on a desk only', () => {
+    assert.match(haelften, /\n\.wk-sicht \{\n {2}display: none;\n\}/);
+    assert.match(block('@media (min-width: 769px) {'), /\n {2}\.wk-sicht \{\s*display: flex;/);
+    assert.match(block('@media (min-width: 769px) {'), /\n {2}\.wk-sicht-btn\[aria-pressed='true'\] \{/);
+  });
+
+  it('draws the notices as rows of the list on Heute, never as the strip', () => {
+    assert.match(CSS, /\n\.wk-alerts \{\n {2}display: none;\n\}/);
+    assert.doesNotMatch(CSS, /\.wk-an-hinweis \{\s*display: none;/);
+    assert.match(CSS, /\n\.wk-an-hinweis ~ \.wk-an-leer \{\n {2}display: none;\n\}/);
   });
 
   it('folds the shelves and where things stand on a phone, and has no fold on a desk', () => {
-    assert.match(telefon, /\.wk-teil-zu > :not\(\.wk-teil-kopf\) \{\s*display: none;/);
-    assert.match(telefon, /@media \(min-width: 769px\) \{\s*\.wk-teil-auf \{\s*display: none;/);
+    assert.match(block('@media (max-width: 768px) {'), /\.wk-teil-zu > :not\(\.wk-teil-kopf\) \{\s*display: none;/);
+    assert.match(block('@media (min-width: 769px) {'), /\n {2}\.wk-teil-auf \{\s*display: none;/);
+  });
+
+  it('puts Heute in two columns from 1024px, the day wider, and the day alone when the right is empty', () => {
+    const heute = CSS.slice(CSS.indexOf('/* ── Heute: what is due, and where things stand'));
+    assert.match(
+      heute,
+      /@media \(min-width: 1024px\) \{\s*\.wk-unten \{\s*grid-template-columns: minmax\(0, 3fr\) minmax\(0, 2fr\);/
+    );
+    assert.match(
+      heute,
+      /\.wk-unten:not\(:has\(> \.wk-heute-rechts > \.wk-teil:not\(\[hidden\]\)\)\) > \.wk-heute-links \{\s*grid-column: 1 \/ -1;/
+    );
+    assert.match(heute, /\n\.wk-heute-rechts:not\(:has\(> \.wk-teil:not\(\[hidden\]\)\)\) \{\n {2}display: none;/);
+  });
+
+  it('puts the jobs three across on a desk, no wider than 760px', () => {
+    const tiles = CSS.slice(CSS.indexOf('/* Machen: the jobs alone on the screen'));
+    const pult = tiles.slice(tiles.indexOf('@media (min-width: 769px) {'));
+    assert.match(
+      pult,
+      /^@media \(min-width: 769px\) \{\s*\.wk-tiles \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/
+    );
+    assert.match(pult.slice(0, pult.indexOf('\n}\n')), /max-width: 760px;/);
   });
 
   it('puts the jobs in two columns of big buttons, Substrat last and sized to its words', () => {
@@ -208,6 +331,22 @@ describe('Machen und Heute: the dot on Heute', () => {
     };
     assert.equal(punkt([], { hinweise: tagelang }), false);
     assert.equal(punkt([], { hinweise: { 'wk-usb': zeigt('wk-usb wk-usb-running') } }), false);
+  });
+
+  it('stands on the desk button too, and says what the bar says', () => {
+    const lauf = (open, els) =>
+      new Function('document', HINWEISE + '\n' + hebeFunktion('wkHeutePunkt', SRC) + '\nreturn wkHeutePunkt;')({
+        getElementById: (id) => els[id] || null
+      })(open);
+    const bar = { hidden: true };
+    const pult = { hidden: true };
+    lauf([{ kind: 'fruiting', overdue: true }], { 'bn-heute-punkt': bar, 'wk-sicht-punkt': pult });
+    assert.deepEqual([bar.hidden, pult.hidden], [false, false]);
+    lauf([], { 'bn-heute-punkt': bar, 'wk-sicht-punkt': pult });
+    assert.deepEqual([bar.hidden, pult.hidden], [true, true]);
+    const allein = { hidden: true };
+    lauf([{ kind: 'fruiting', overdue: true }], { 'wk-sicht-punkt': allein });
+    assert.equal(allein.hidden, false, 'with no bar on the page');
   });
 
   it('is set in the pass that draws the list, and says its meaning in words', () => {
