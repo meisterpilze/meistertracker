@@ -1928,6 +1928,8 @@ function go(page, btnId) {
   // Mirror active state onto the mobile bottom nav for the four pages it covers.
   const bnBtn = document.querySelector('.bottom-nav-btn[data-page="' + page + '"]');
   if (bnBtn) bnBtn.classList.add('active');
+  // The start page is two places in the bar; the half on show takes the mark.
+  if (page === 'work') wkSichtZeigen();
   // go() took the mark off every entry of the list above, the views under this
   // page included. Put it back on the one that is showing, and bring the entry
   // and its views into sight: on a short window the list scrolls, and the page
@@ -7605,6 +7607,88 @@ function renderWorkTents() {
     });
   }
 }
+// ── Machen und Heute: the start page in two halves, on a phone ──
+// The jobs were the first screen, and under them came the notices, a check, the
+// shelves, what is due, the week and where everything stands: one long page,
+// scrolled past on the way to the job one had come for. On a phone the jobs now
+// stand alone (Machen), and the rest is the other half (Heute), one tap away in
+// the bar. Both are the same page, the same markup and the same refresh; the
+// half is a class on the page, and the stylesheet reads it below 769px only.
+// A desk shows the page whole, as it did.
+//
+// The half stays as it is when the page is opened from elsewhere (a flow that
+// ends, the drawer); only the two buttons in the bar choose it. The app starts
+// on Machen.
+let _wkSicht = 'machen';
+function wkSicht(sicht) {
+  const page = document.getElementById('p-work');
+  // go() may have stayed where it was (mayLeavePage): then nothing changes.
+  if (!page || !page.classList.contains('active')) return;
+  _wkSicht = sicht === 'heute' ? 'heute' : 'machen';
+  wkSichtZeigen();
+  window.scrollTo(0, 0);
+}
+function wkSichtZeigen() {
+  const page = document.getElementById('p-work');
+  if (!page) return;
+  const heute = _wkSicht === 'heute';
+  page.classList.toggle('wk-heute', heute);
+  const machen = document.getElementById('bn-work');
+  const liste = document.getElementById('bn-heute');
+  if (machen && liste && page.classList.contains('active')) {
+    machen.classList.toggle('active', !heute);
+    liste.classList.toggle('active', heute);
+  }
+  // The phone's bar above the page says which half this is. Machen's title is
+  // the page's own, which go() has just written (setPageTitle).
+  const titel = document.getElementById('topbar-title');
+  if (heute && titel && page.classList.contains('active')) {
+    titel.dataset.i18n = 'work.heuteTitle';
+    titel.textContent = t('work.heuteTitle');
+  }
+}
+// The dot on Heute: something on the list is late, a notice asks for something,
+// or a Charge waits to be checked. Grain that is through is not late
+// (wkKornZeilen), and a stock alarm is not a date, so neither sets it.
+function wkHeutePunkt(open) {
+  const dot = document.getElementById('bn-heute-punkt');
+  if (!dot) return;
+  const pruefen = document.getElementById('wk-charge');
+  const spaet = open.some((it) => it.overdue && it.kind !== 'grain' && it.kind !== 'alert');
+  // A notice (parcels to pack, the backup stick) is only there when it asks for
+  // something; on a phone it stands on Heute now, not above the jobs.
+  const hinweis = !!document.querySelector('.wk-alerts > button:not([hidden])');
+  dot.hidden = !(spaet || hinweis || (pruefen && !pruefen.hidden));
+}
+
+// Two sections of Heute are there to look things up: the shelves and the tent
+// (renderWorkBretter), and where everything stands (renderWorkTents). On a phone
+// they are folded under their heading, like the week, and open on a tap; open or
+// closed is remembered per device. A desk shows them open and has no button.
+function _wkTeilOffen(key) {
+  try {
+    return localStorage.getItem('mp-work-teil-' + key) === '1';
+  } catch (_) {
+    return false;
+  }
+}
+function wkTeilKlapp(btn, open) {
+  const key = btn.dataset.wkTeil;
+  btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+  const teil = btn.closest('.wk-teil');
+  if (teil) teil.classList.toggle('wk-teil-zu', !open);
+  const wort = btn.querySelector('[data-i18n]');
+  if (wort) {
+    wort.dataset.i18n = open ? 'work.teilHide' : 'work.teilShow';
+    wort.textContent = t(wort.dataset.i18n);
+  }
+  try {
+    localStorage.setItem('mp-work-teil-' + key, open ? '1' : '0');
+  } catch (_) {
+    /* kept for this session only */
+  }
+}
+
 // The week, folded away behind "Woche" in the heading of the list: every day's
 // work, the rhythm, the day that is open. The start screen shows the jobs, what
 // is due today and where things stand; a tap opens the week under the list.
@@ -8029,6 +8113,7 @@ function renderWorkDue(week) {
   renderWorkTileDue(open);
   // Eine offene Liste hinter einer Zahl zieht mit, wenn der Abgleich kommt.
   wkDueRender();
+  wkHeutePunkt(open);
   let html = '';
   for (const g of WK_AN_GRUPPEN) {
     const items = open.filter((it) => g.kinds.includes(it.kind));
@@ -39602,12 +39687,20 @@ function initEventListeners() {
   // bnId.slice(3)` is already how the two navigations are paired. Marking from
   // inside it cannot drift, because a bottom-nav entry that is added or removed
   // changes both halves in the same edit.
-  ['bn-work', 'bn-bedarf', 'bn-orders'].forEach((bnId) => {
+  ['bn-work', 'bn-orders'].forEach((bnId) => {
     const sidebarId = 'n-' + bnId.slice(3);
     const btn = $(bnId);
     if (btn) btn.addEventListener('click', () => $(sidebarId).click());
     const twin = $(sidebarId);
     if (btn && twin) twin.classList.add('sb-in-bottom-nav');
+  });
+  // Machen and Heute are the two halves of the start page on a phone (wkSicht):
+  // both open it through its entry, as above, and then show their half. Heute
+  // has no entry of its own in the drawer, so nothing there is marked for it.
+  $('bn-work').addEventListener('click', () => wkSicht('machen'));
+  $('bn-heute').addEventListener('click', () => {
+    $('n-work').click();
+    wkSicht('heute');
   });
   markEmptyDrawerGroups();
   $('n-inv').addEventListener('click', () => {
@@ -41346,6 +41439,11 @@ function applyWkTileOrder() {
       fn(e);
     });
   });
+  document.querySelectorAll('.wk-teil-auf').forEach((btn) => {
+    wkTeilKlapp(btn, _wkTeilOffen(btn.dataset.wkTeil));
+    btn.addEventListener('click', () => wkTeilKlapp(btn, btn.getAttribute('aria-expanded') !== 'true'));
+  });
+  wkSichtZeigen();
   const inst = document.getElementById('wk-install-btn');
   if (inst) inst.addEventListener('click', wkInstall);
   // Für den Apple-Weg und für den Fall, dass beforeinstallprompt schon durch

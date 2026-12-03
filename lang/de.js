@@ -2816,12 +2816,17 @@ window.LANG['de'] = {
   'server.restartConfirm': 'Ja, neustarten',
   // ─── Arbeitsgänge (work steps) ───
   'nav.workSteps': 'Arbeitsgänge',
-  'nav.workBar': 'Arbeiten',
+  'nav.workBar': 'Machen',
+  'nav.heuteBar': 'Heute',
+  'nav.heuteLate': 'es wartet etwas',
   // Kurzform von „Bestellungen“ für die Leiste unten am Telefon: das ganze
   // Wort passt nicht in ein Viertel einer 320px breiten Leiste.
   'nav.ordersBar': 'Orders',
   'nav.more': 'Mehr',
   'work.title': 'Was hast du gemacht?',
+  'work.heuteTitle': 'Heute',
+  'work.teilShow': 'Zeigen',
+  'work.teilHide': 'Weniger',
   'work.lab': 'Labor',
   'work.labWhen': 'Slant, Petri, Flüssigkultur, Spritzen, Korn-zu-Korn',
   'work.grain': 'Körnerbrut',
