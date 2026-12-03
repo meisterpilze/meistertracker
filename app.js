@@ -8003,7 +8003,7 @@ function renderWorkTileDue(open) {
 // ── Körnerbrut zum Verwenden ──
 // Durchgewachsene Körnerbrut wartet darauf, in Beutel zu kommen. Die Tagesliste
 // führt sie je Charge, mit dem Tag, an dem sie fertig war; am Telefon hieß das
-// "18 überfällig" an "Beutel beimpfen", und wo die Gläser stehen, sagte nichts.
+// "… überfällig" an "Beutel beimpfen", und wo die Gläser stehen, sagte nichts.
 // Hier eine Zeile je Sorte, mit dem einen Platz, an dem man zugreift: dem der
 // ältesten Charge, denn die kommt zuerst weg. Rot ist nur, was lange liegt.
 //
