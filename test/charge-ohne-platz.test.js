@@ -26,6 +26,8 @@ const STATUS = [
   hebeFunktion('_emptyStatus', APP),
   hebeFunktion('stageOf', APP),
   hebeFunktion('_statusFromCounts', APP),
+  APP.match(/^const OHNE_PLATZ_AB = .*;$/m)[0],
+  hebeFunktion('ohnePlatzZaehlt', APP),
   hebeFunktion('_buildStatusByBatch', APP),
   hebeFunktion('getStatus', APP),
   hebeFunktion('_stageBagsOf', APP),
@@ -63,9 +65,52 @@ const charge = (batchId, n, o = {}) => ({
   bags: Array.from({ length: n }, (_, i) => batchId + '-' + String(i + 1).padStart(2, '0')),
   created: vor(1),
   due: in_(13),
+  // Wer sie angelegt hat, wie bei jeder Charge aus der App (v132).
+  createdBy: 'erika',
   ...o
 });
 const scan = (action, batch, bag, to) => ({ action, batch, bag, from: null, to: to || null });
+
+// Vor #887 bekam jede neue Charge beim Drucken ihren Platz. Eine ältere,
+// deren Beutel nie gescannt wurden, ist längst weg, und gehört ins Archiv,
+// nicht unter "Neu, noch ohne Platz".
+describe('eine alte Charge ohne einen Scan', () => {
+  const alt = (o = {}) => charge('TA-011126-01', 3, { created: '2026-11-01T08:00:00.000Z', createdBy: null, ...o });
+
+  it('bleibt im Archiv, und ihre Beutel zählen nicht als neu', () => {
+    const s = status([alt()]).getStatus('TA-011126-01');
+    assert.equal(s.status, 'EMPTY');
+    assert.equal(s.neu || 0, 0);
+  });
+
+  it('ist neu, wenn sie seit #887 angelegt ist oder ihren Ersteller kennt', () => {
+    assert.equal(status([alt({ created: '2026-12-01T09:00:00.000Z' })]).getStatus('TA-011126-01').neu, 3);
+    assert.equal(status([alt({ createdBy: 'max' })]).getStatus('TA-011126-01').neu, 3);
+  });
+
+  it('App und Server nehmen denselben Stichtag', () => {
+    const tag = (src) => src.match(/^const OHNE_PLATZ_AB = '([\d-]+)';$/m)[1];
+    assert.equal(tag(APP), tag(quelle('db.js')));
+  });
+
+  it('Körnerbrut: ihre Beutel ohne Scan wiegen nichts', () => {
+    const kg = new Function(
+      'placementByBag',
+      'ZONE_BY_ID',
+      'toZone',
+      `${APP.match(/^const OHNE_PLATZ_AB = .*;$/m)[0]}
+       ${hebeFunktion('ohnePlatzZaehlt', APP)}
+       ${hebeFunktion('_grainKgOf', APP)}
+       return _grainKgOf;`
+    )(
+      () => new Map(),
+      {},
+      (l) => l
+    );
+    assert.equal(kg(alt({ batchType: 'grain', bagKg: 3 })), 0);
+    assert.equal(kg(alt({ batchType: 'grain', bagKg: 3, createdBy: 'max' })), 9);
+  });
+});
 
 describe('getStatus: eine Charge, deren Beutel noch keinen Platz haben', () => {
   it('Körnerbrut, gerade gedruckt: NEW, nicht im Archiv, ihre Gläser in der Spawn-Phase', () => {

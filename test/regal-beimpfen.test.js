@@ -126,6 +126,47 @@ describe('Regal und Koernerbrut', () => {
     assert.throws(() => db.undoShelfMove(d, row.id, null), /Charge gelöscht/);
   });
 
+  // Mehr genommen, als gebucht war: der Boden hebt das Fach auf 0 (alle 15
+  // Minuten, oder vor der naechsten Buchung). Wird die Charge dann geloescht,
+  // weil sie ein Versehen war, kamen alle ihre Beutel zurueck, und der Boden
+  // blieb: im Fach standen Beutel, die es nie gab.
+  it('nimmt beim Loeschen den Boden mit zurueck, den die Charge ausgeloest hat', () => {
+    const fach = db.createShelfItem(d, 'Testweizen 3 kg');
+    db.moveShelfStock(d, fach.id, { count: 1 }, null);
+    db.updateShelfItem(d, fach.id, { spawnKg: 3 });
+    d.prepare("UPDATE shelf_items SET spawn_linked='2000-01-01T00:00:00.000Z' WHERE id=?").run(fach.id);
+    const { batchId } = charge(d, { 3: 4 });
+    assert.equal(stock(d, fach.id), -3);
+    assert.equal(db.floorShelfStock(d, fach.id), 1, 'wie der Lauf alle 15 Minuten');
+    assert.equal(stock(d, fach.id), 0);
+    db.deleteBatchById(d, batchId, null);
+    assert.equal(stock(d, fach.id), 1, 'vorher stand einer im Fach, nicht vier');
+    // Im Verlauf: die Charge legt vier zurueck, der Boden ist zurueckgenommen
+    // (die Rueckgaengig-Zeile selbst zeigt listShelfLog nicht, wie beim Packen).
+    const zeilen = d
+      .prepare('SELECT kind, delta, running FROM shelf_log WHERE item_id=? ORDER BY id DESC LIMIT 2')
+      .all(fach.id)
+      .map((r) => [r.kind, r.delta, r.running]);
+    assert.deepEqual(zeilen, [
+      ['undo', -3, 1],
+      ['spawn', 4, 4]
+    ]);
+    const boden = d.prepare("SELECT undone FROM shelf_log WHERE item_id=? AND kind='floor'").get(fach.id);
+    assert.equal(boden.undone, 1, 'ein Rueckgaengig zoege ihn sonst ein zweites Mal ab');
+  });
+
+  it('nimmt keinen Boden zurueck, nach dem schon gezaehlt wurde', () => {
+    const fach = db.createShelfItem(d, 'Testweizen 4 kg');
+    db.moveShelfStock(d, fach.id, { count: 1 }, null);
+    db.updateShelfItem(d, fach.id, { spawnKg: 4 });
+    d.prepare("UPDATE shelf_items SET spawn_linked='2000-01-01T00:00:00.000Z' WHERE id=?").run(fach.id);
+    const { batchId } = charge(d, { 4: 2 });
+    db.floorShelfStock(d, fach.id);
+    db.moveShelfStock(d, fach.id, { count: 5 }, null);
+    db.deleteBatchById(d, batchId, null);
+    assert.equal(stock(d, fach.id), 7, 'gezaehlt ist gezaehlt; zurueck kommen die zwei');
+  });
+
   it('nimmt keine Charge nachtraeglich, die vor dem Verknuepfen angelegt wurde', () => {
     const neu = db.createShelfItem(d, 'Testweizen 5 kg');
     db.moveShelfStock(d, neu.id, { count: 6 }, null);

@@ -151,15 +151,35 @@ describe('PUT /api/experiment-photos/:id/original', () => {
     assert.equal(a.req.listenerCount('data'), 0);
   });
 
-  it('nimmt von einem Konto ein Original zur Zeit, das neueste', async () => {
-    const zweites = await fotoAnlegen(r, versuch);
+  it('nimmt fuer ein Foto ein Original zur Zeit, das neueste', async () => {
     // Das erste kommt nie zu Ende: ein Handy, das das Netz gewechselt hat und
     // es noch einmal schickt.
     const erstes = r.anfrage('PUT', '/api/experiment-photos/' + foto + '/original');
-    const neu = await r.anfrage('PUT', '/api/experiment-photos/' + zweites + '/original', MIT_ORT());
+    const neu = await r.anfrage('PUT', '/api/experiment-photos/' + foto + '/original', MIT_ORT());
     assert.equal(neu.status, 200);
     const alt = await erstes;
     assert.equal(alt.req.destroyed, true, 'the older upload is still held open');
+  });
+
+  // Zwei Handys an einem Konto, jedes mit seinen Originalen: das Original des
+  // einen brach das des anderen ab, und das wieder das erste, bis beide nach
+  // ihren Wiederholungen aufgaben.
+  it('laesst ein Konto die Originale verschiedener Fotos zugleich hochladen, bis zur Grenze', async () => {
+    const fotos = [foto];
+    for (let i = 0; i < 3; i++) fotos.push(await fotoAnlegen(r, versuch));
+    const haengen = fotos.slice(0, 2).map((f) => r.anfrage('PUT', '/api/experiment-photos/' + f + '/original'));
+    const neu = await r.anfrage('PUT', '/api/experiment-photos/' + fotos[2] + '/original', MIT_ORT());
+    assert.equal(neu.status, 200);
+    const [a, b] = await Promise.all(haengen);
+    assert.equal(a.req.destroyed, false, 'another photo cut the upload off');
+    assert.equal(b.req.destroyed, false, 'another photo cut the upload off');
+    // Zwei laufen noch, ein drittes kommt dazu, und das vierte wartet.
+    const drittes = r.anfrage('PUT', '/api/experiment-photos/' + fotos[2] + '/original');
+    const zuViel = await r.anfrage('PUT', '/api/experiment-photos/' + fotos[3] + '/original', MIT_ORT());
+    assert.equal(zuViel.status, 503);
+    assert.equal(zuViel.headers['retry-after'], '15');
+    assert.equal(zuViel.req.destroyed, true);
+    assert.equal((await drittes).req.destroyed, false);
   });
 
   it('laesst zwei Konten zugleich hochladen', async () => {

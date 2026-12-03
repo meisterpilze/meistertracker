@@ -124,7 +124,7 @@ const WORKTREE_MODE = process.env.WORKTREE_MODE === '1' || process.env.WORKTREE_
 const HOST =
   process.env.HOST || (process.env.TRUST_PROXY === 'true' || process.env.TRUST_PROXY === '1' ? '127.0.0.1' : '0.0.0.0');
 if (!process.env.HOST && HOST === '127.0.0.1') {
-  log('info', 'TRUST_PROXY is set and HOST is not: listening on 127.0.0.1 only, for a proxy on this machine');
+  log('warn', 'TRUST_PROXY is set and HOST is not: listening on 127.0.0.1 only, for a proxy on this machine');
 }
 const DIR = __dirname;
 const CERT_KEY = path.join(DIR, 'certs', 'server.key');
@@ -1994,8 +1994,12 @@ const ORIGINAL_MAX_BYTES = 40 * 1024 * 1024;
 const ORIGINAL_ASPECT_TOLERANCE = 0.02;
 // How long an original's upload may send nothing before it is dropped.
 const ORIGINAL_IDLE_MS = 60 * 1000;
-// The original each account is sending right now, by user id: one at a time.
+// The originals being sent right now, by user id and photo id. A second one
+// for the same photo replaces the first; different photos go side by side,
+// from two phones on one account, say, up to ORIGINAL_PER_ACCOUNT at a time.
 const originalUploads = new Map();
+// Each one is held in memory until its last byte (ORIGINAL_MAX_BYTES).
+const ORIGINAL_PER_ACCOUNT = 3;
 // Whether an original for `foto` is taken from `user`: null, or [status,
 // message]. Asked before the first byte and again after the last, because the
 // photo can be removed while its original is on its way.
@@ -2269,23 +2273,43 @@ function contamReportTargets(data) {
 // neither and is not one. An Origin of "null" (a sandboxed frame, a data:
 // page) is never this site.
 function crossSiteRequest(req) {
-  if (req.headers['sec-fetch-site'] === 'cross-site') return true;
+  const site = req.headers['sec-fetch-site'];
+  if (site === 'cross-site') return true;
+  // The browser compared the page with the address it sent the request to,
+  // which is what the Origin check below works out, and no page can set a
+  // Sec- header. Behind a proxy that passes a Host of its own on (nginx
+  // without `proxy_set_header Host $host`), that comparison is the one still
+  // right.
+  if (site === 'same-origin') return false;
   const origin = req.headers.origin;
   if (origin === undefined) return false;
   let o;
-  let h;
   try {
     o = new URL(origin);
-    h = new URL('http://' + (req.headers.host || ''));
   } catch {
     return true;
   }
-  if (o.hostname.toLowerCase() !== h.hostname.toLowerCase()) return true;
-  // A Host without a port is what a proxy passes on ($host); the hostname
-  // has to do then.
-  if (!h.port) return false;
-  const port = o.port || (o.protocol === 'https:' ? '443' : o.protocol === 'http:' ? '80' : '');
-  return port !== h.port;
+  const passt = (wert) => {
+    let h;
+    try {
+      h = new URL('http://' + wert);
+    } catch {
+      return false;
+    }
+    if (o.hostname.toLowerCase() !== h.hostname.toLowerCase()) return false;
+    // A Host without a port is what a proxy passes on ($host); the hostname
+    // has to do then.
+    if (!h.port) return true;
+    const port = o.port || (o.protocol === 'https:' ? '443' : o.protocol === 'http:' ? '80' : '');
+    return port === h.port;
+  };
+  // This host by the names it goes by: the Host header, what a trusted proxy
+  // says the browser asked for, and the name the admin configured.
+  const namen = [req.headers.host];
+  const weitergereicht = String(req.headers['x-forwarded-host'] || '').split(',')[0];
+  if (TRUST_PROXY) namen.push(weitergereicht.trim());
+  namen.push((process.env.PUBLIC_HOSTNAME || '').trim());
+  return !namen.some((n) => n && passt(n));
 }
 // Called from other origins on purpose, with CORS *, by browser-based MCP
 // clients, and authenticated without cookies.
@@ -5930,8 +5954,10 @@ function handleCaldav(req, res) {
   res.setHeader('Access-Control-Allow-Methods', 'GET, PUT, DELETE, PROPFIND, REPORT, MKCALENDAR, OPTIONS, PROPPATCH');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Depth, Authorization, If-Match, If-None-Match');
 
-  // Reject Basic auth over plain HTTP (except localhost) to prevent credential sniffing
-  if (!req.socket.encrypted) {
+  // Reject Basic auth over plain HTTP (except localhost) to prevent credential sniffing.
+  // Behind a proxy (TRUST_PROXY) the socket is always plain: nginx ends TLS and
+  // says so in X-Forwarded-Proto, which requestIsHttps reads.
+  if (!requestIsHttps(req)) {
     const host = (req.headers.host || '').replace(/:.*$/, '');
     if (host !== 'localhost' && host !== '127.0.0.1' && host !== '[::1]') {
       res.writeHead(403);
@@ -12450,14 +12476,29 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       req.destroy();
       return;
     }
-    // Ein Original je Konto zur Zeit, das neueste: eines, das noch laeuft,
-    // ist meist von einem Handy, das das Netz gewechselt hat und es noch
-    // einmal schickt, und haelt sonst bis ORIGINAL_IDLE_MS seine Verbindung.
-    const laufend = originalUploads.get(user.user_id);
+    // Ein Original je Foto zur Zeit, das neueste: eines fuer dasselbe Foto,
+    // das noch laeuft, ist meist von einem Handy, das das Netz gewechselt hat
+    // und es noch einmal schickt, und haelt sonst bis ORIGINAL_IDLE_MS seine
+    // Verbindung. Ein Original fuer ein anderes Foto bricht es nicht ab: zwei
+    // Handys an einem Konto haetten sich sonst gegenseitig abgebrochen, bis
+    // beide aufgaben. Mehr als ORIGINAL_PER_ACCOUNT zugleich werden auf
+    // spaeter verschoben (503), und die Oberflaeche versucht es dann wieder.
+    const uploadKey = user.user_id + ':' + fotoId;
+    const laufend = originalUploads.get(uploadKey);
     if (laufend) laufend.destroy();
-    originalUploads.set(user.user_id, req);
+    else {
+      let parallel = 0;
+      for (const key of originalUploads.keys()) if (key.startsWith(user.user_id + ':')) parallel++;
+      if (parallel >= ORIGINAL_PER_ACCOUNT) {
+        res.setHeader('Retry-After', '15');
+        jsonErr(res, 503, 'too many originals at once, try again shortly');
+        req.destroy();
+        return;
+      }
+    }
+    originalUploads.set(uploadKey, req);
     req.once('close', () => {
-      if (originalUploads.get(user.user_id) === req) originalUploads.delete(user.user_id);
+      if (originalUploads.get(uploadKey) === req) originalUploads.delete(uploadKey);
     });
     const teile = [];
     let groesse = 0;

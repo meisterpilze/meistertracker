@@ -387,6 +387,30 @@ describe('Regal und Bestellungen', () => {
     assert.deepEqual(stand(a.id), [10, 0]);
   });
 
+  // Vor der Regel oben legte der Abgleich auch eine gepackte Bestellung zurück,
+  // sobald sie storniert war, und ihre Buchung verschwand. Die neue Regel buchte
+  // jede solche Bestellung beim ersten Abgleich nach dem Update noch einmal ab,
+  // obwohl das Fach seither gezählt sein kann: zu wenig im Fach, ohne dass
+  // jemand etwas verkauft hat.
+  it('bucht eine früher schon zurückgelegte, gepackte Stornierung nicht noch einmal ab', () => {
+    const a = db.createShelfItem(d, 'Testbeutel Alt Storno');
+    db.setShelfSku(d, a.id, 'TEST-ALTSTORNO', 1);
+    db.moveShelfStock(d, a.id, { count: 10 }, null);
+    const items = [{ channelSku: 'TEST-ALTSTORNO', qty: 3 }];
+    const id = bestellung(items);
+    db.syncShelfOrders(d);
+    db.setOrderMark(d, id, 'packed', true, 'erika');
+    storno(String(nr), items);
+    // So hat der Abgleich vor der Regel sie hinterlassen: keine Buchung mehr,
+    // die 3 zurück im Fach, und danach hat jemand 9 gezählt. Von Hand, denn
+    // moveShelfStock gleicht vorher ab, mit der Regel von heute.
+    d.prepare('DELETE FROM shelf_order_booked WHERE order_id=?').run(id);
+    d.prepare('UPDATE shelf_items SET stock=9 WHERE id=?').run(a.id);
+    assert.deepEqual(stand(a.id), [9, 0]);
+    assert.equal(db.syncShelfOrders(d), 0);
+    assert.deepEqual(stand(a.id), [9, 0], 'die 3 gingen ein zweites Mal ab');
+  });
+
   it('hält nichts für stornierte, Reklamationen und Bestellungen außerhalb der Packliste', () => {
     const a = db.createShelfItem(d, 'Testbeutel Halten');
     db.setShelfSku(d, a.id, 'TEST-HALTEN', 1);

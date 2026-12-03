@@ -23,6 +23,8 @@ const TAG = 864e5;
 const JETZT = new Date('2026-06-15T10:00:00.000Z');
 const vor = (tage) => new Date(JETZT.getTime() - tage * TAG).toISOString();
 
+const ERIKA = 7;
+
 // Eine Körnerbrut-Charge: n Beutel zu kg, angesetzt vor `tage` Tagen, fertig
 // nach `reif` Tagen. Kein Scan: so verlässt sie seit #887 den Drucker.
 function koerner(d, strainId, batchId, n, kg, tage, reif = 14) {
@@ -43,7 +45,10 @@ function koerner(d, strainId, batchId, n, kg, tage, reif = 14) {
       bags
     },
     null,
-    null
+    // Wer sie angelegt hat: so legt die App jede Charge an (v132). Ein Beutel
+    // ohne Platz zählt nur für eine Charge von nach #887, und das Datum allein
+    // sagt das bei einer zurückdatierten nicht.
+    ERIKA
   );
   return bags.map((b) => b.id);
 }
@@ -75,6 +80,39 @@ describe('Körnerbrut ohne Platz im Laborbestand', () => {
     assert.equal(i.growing, 12, '4 Beutel × 3 kg');
     assert.equal(i.soll, 18);
     assert.equal(i.make, 6, 'nur, was am Soll noch fehlt');
+  });
+
+  // Vor #887 bekam jede neue Charge ihren Platz beim Drucken. Ein älterer
+  // Beutel ohne Platz ist einer, den niemand ein- oder ausgescannt hat: längst
+  // verbraucht oder weg. Gezählt, ging er als Ware an den Shop, und eine alte
+  // Charge stand wieder als neu da.
+  it('ein Beutel ohne Platz aus einer Charge von vor #887 ist nicht da', () => {
+    const anlegen = (batchId, created, wer) =>
+      db.insertBatch(
+        d,
+        {
+          batchId,
+          strainId: sid,
+          qty: 2,
+          days: 14,
+          substrate: {},
+          bagKg: 3,
+          batchType: 'grain',
+          notes: '',
+          created,
+          due: new Date(Date.parse(created) + 14 * TAG).toISOString(),
+          bags: [1, 2].map((i) => ({ id: batchId + '-0' + i, bagKg: 3 }))
+        },
+        null,
+        wer
+      );
+    anlegen('G-TA-010526-01', vor(45), null);
+    assert.equal(gskg().have, 0, 'zwei alte Beutel, nie gescannt, zählten als 6 kg');
+    assert.deepEqual(db.batchStockBags(d, 'G-TA-010526-01'), []);
+    // Seit #887 angelegt, auch ohne bekannten Ersteller: zählt.
+    anlegen('G-TA-021226-01', '2026-12-02T08:00:00.000Z', null);
+    assert.equal(gskg().growing, 6);
+    assert.equal(db.batchStockBags(d, 'G-TA-021226-01').length, 2);
   });
 
   it('fertig und noch ohne Platz: ist da', () => {

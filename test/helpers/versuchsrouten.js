@@ -41,7 +41,8 @@ const ABSCHNITT = {
     'ORIGINAL_MAX_BYTES',
     'ORIGINAL_ASPECT_TOLERANCE',
     'ORIGINAL_IDLE_MS',
-    'originalUploads'
+    'originalUploads',
+    'ORIGINAL_PER_ACCOUNT'
   ],
   literale: ['ANSATZ_TYPEN'],
   // Die Versuchs-Routen vergleichen url, den Pfad ohne Query.

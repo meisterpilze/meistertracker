@@ -4355,8 +4355,12 @@ function syncShelfOrders(db) {
     // Vor dem Anhaengen der SKU gekommen und nie gebucht: nicht nachbuchen.
     if (!p.booked && String(r.imported) < String(m.created)) continue;
     // Gepackt und danach storniert oder erstattet: die Beutel sind beim Kunden,
-    // nicht im Fach. Kommt das Paket zurueck, bucht man sie mit Rein ein.
-    const cancelled = r.status === 'cancelled' && !r.packed;
+    // nicht im Fach. Kommt das Paket zurueck, bucht man sie mit Rein ein. Das
+    // gilt fuer eine Buchung, die noch steht: was schon zurueckgelegt ist,
+    // bleibt es. Vor dieser Regel legte eine Stornierung auch Gepacktes
+    // zurueck, und das Fach ist seither gezaehlt; nachgebucht ginge es ein
+    // zweites Mal ab.
+    const cancelled = r.status === 'cancelled' && !(r.packed && p.booked);
     p.want = { itemId: m.item_id, qty: cancelled ? 0 : r.n * m.per_unit };
     p.ref = r.ref;
     plan.set(k, p);
@@ -4470,14 +4474,59 @@ function _bookShelfSpawn(db, batchId, userId) {
     if (!delta) continue;
     const cur = db.prepare('SELECT name, stock FROM shelf_items WHERE id=?').get(itemId);
     if (!cur) continue;
-    const running = cur.stock + delta;
-    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, itemId);
+    // Zurueckgelegt: erst das, was der Boden seit dem Nehmen dazugetan hat.
+    const lift = delta > 0 ? _spawnFloorBack(db, itemId, batchId, delta) : 0;
+    let running = cur.stock + delta;
     db.prepare(
       "INSERT INTO shelf_log(time, item_id, kind, delta, running, ref, user_id) VALUES(?,?,'spawn',?,?,?,?)"
     ).run(now, itemId, delta, running, batchId, userId || null);
-    moves.push({ itemId, name: cur.name, delta, stock: running });
+    if (lift) {
+      running -= lift;
+      db.prepare(
+        "INSERT INTO shelf_log(time, item_id, kind, delta, running, ref, user_id, undone) VALUES(?,?,'undo',?,?,?,?,1)"
+      ).run(now, itemId, -lift, running, batchId, userId || null);
+    }
+    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, itemId);
+    moves.push({ itemId, name: cur.name, delta: delta - lift, stock: running });
   }
   return moves;
+}
+
+// Eine Charge, die mehr nahm, als gebucht war, liess das Fach unter 0; der
+// Boden (floorShelfStock, alle 15 Minuten und vor jeder Buchung am Fach) hob
+// es auf 0, ohne Bezug zur Charge: die fehlenden Beutel waren also doch da.
+// Wird die Charge geloescht, kamen alle ihre Beutel zurueck und der Boden
+// blieb, und im Fach standen Beutel, die es nie gab. Wer zurueckgibt, nimmt
+// darum erst den Boden zurueck, den es seit dem ersten Nehmen dieser Charge
+// gab, hoechstens so viel, wie er zurueckgibt; nichts, wenn seither gezaehlt
+// wurde (das setzt den Bestand neu). Ganz verbrauchte Boden-Zeilen gelten als
+// zurueckgenommen, damit kein Rueckgaengig sie ein zweites Mal abzieht.
+// Gibt zurueck, wie viel abgezogen wird. Ohne eigene Transaktion.
+function _spawnFloorBack(db, itemId, batchId, most) {
+  const draw = db
+    .prepare("SELECT MIN(id) AS id FROM shelf_log WHERE item_id=? AND kind='spawn' AND ref=? AND delta<0")
+    .get(itemId, batchId);
+  if (!draw || draw.id == null) return 0;
+  // Seither gezaehlt: der Bestand ist der gezaehlte, der Boden davor zaehlt nicht mehr.
+  const gezaehlt = db
+    .prepare("SELECT 1 FROM shelf_log WHERE item_id=? AND kind='count' AND undone=0 AND id>? LIMIT 1")
+    .get(itemId, draw.id);
+  if (gezaehlt) return 0;
+  const floors = db
+    .prepare(
+      `SELECT id, delta FROM shelf_log
+        WHERE item_id=? AND kind='floor' AND undone=0 AND ref IS NULL AND delta>0 AND id>?
+        ORDER BY id`
+    )
+    .all(itemId, draw.id);
+  let back = 0;
+  for (const f of floors) {
+    if (back >= most) break;
+    const take = Math.min(f.delta, most - back);
+    back += take;
+    if (take === f.delta) db.prepare('UPDATE shelf_log SET undone=1 WHERE id=?').run(f.id);
+  }
+  return back;
 }
 
 // Alle Chargen auf einmal, fuer den Lauf alle 15 Minuten: faengt, was an den
@@ -5020,9 +5069,19 @@ function getStockBagZoneMap(db) {
  * shelf. It stands in no zone, so getStockBagZoneMap does not know it, but it
  * is there: a count of stock includes it, as _grainKgOf in app.js does, and a
  * count per zone or rack has nowhere to put it. An SQL condition on a row of
- * `bags` named b, answered per bag through idx_scanlog_bag. */
-const SQL_OHNE_PLATZ = `NOT EXISTS (SELECT 1 FROM scan_log s WHERE s.bag = b.bag_id
-   AND s.action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE'))`;
+ * `bags` named b, answered per bag through idx_scanlog_bag.
+ *
+ * Only for a batch from after that change (OHNE_PLATZ_AB), or one whose
+ * creator is known (created_by, v132: written since, also on a batch dated
+ * back). Before it, a new batch got its place when its labels printed, so an
+ * older bag without one is a bag nobody scanned in or out: used, sold or
+ * thrown away long ago, and counted as stock it went to the shop as for
+ * sale and reopened old batches as new. Mirrored in app.js. */
+const OHNE_PLATZ_AB = '2026-12-01';
+const SQL_OHNE_PLATZ = `(NOT EXISTS (SELECT 1 FROM scan_log s WHERE s.bag = b.bag_id
+   AND s.action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE'))
+   AND EXISTS (SELECT 1 FROM batches nb WHERE nb.batch_id = b.batch_id
+   AND (nb.created >= '${OHNE_PLATZ_AB}' OR nb.created_by IS NOT NULL)))`;
 
 /** Apply a single scan_log entry to the cache (incremental update path).
  * Called from every write site that inserts into scan_log so consumers
@@ -7123,11 +7182,21 @@ function renameBatch(db, oldId, newId, wer) {
     const newBagId = (bagId) => newId + bagId.slice(oldId.length);
     // Every bag of this Charge, old id to new. Tables without a batch column
     // are renamed through this list, so a bag of "C-1-2" (id "C-1-2-1") is
-    // never taken for one of "C-1".
+    // never taken for one of "C-1". Not only the bags table: a bag from before
+    // it was kept complete is known by its scans and harvests alone, as
+    // batchStockBags counts it. Left out, its barcode, its "Noch da" and the
+    // reports filed by bag alone stayed on the old id.
     const bagIds = db
-      .prepare(`SELECT bag_id FROM bags WHERE batch_id=? AND bag_id LIKE ? ESCAPE '\\' AND substr(bag_id, 1, ?)=?`)
-      .all(oldId, like, cut, prefix)
-      .map((r) => r.bag_id);
+      .prepare(
+        `SELECT bag_id AS bag FROM bags WHERE batch_id=?
+         UNION SELECT bag FROM scan_log WHERE batch=?
+         UNION SELECT bag FROM harvests WHERE batch=?
+         UNION SELECT bag_id FROM block_notes WHERE batch_id=?
+         UNION SELECT bag_id FROM contamination_reports WHERE batch_id=?`
+      )
+      .all(oldId, oldId, oldId, oldId, oldId)
+      .map((r) => r.bag)
+      .filter((id) => typeof id === 'string' && id.slice(0, cut) === prefix);
     // Prefix rename for a table that names the Charge in its own column.
     const renameBagsIn = (table, bagCol, batchCol) =>
       db

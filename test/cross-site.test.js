@@ -27,7 +27,9 @@ const ROOT = path.join(__dirname, '..');
 const SRC = quelle('server.js');
 
 describe('crossSiteRequest', () => {
-  const crossSiteRequest = new Function(hebeFunktion('crossSiteRequest', SRC) + '\nreturn crossSiteRequest;')();
+  const laden = (TRUST_PROXY) =>
+    new Function('TRUST_PROXY', hebeFunktion('crossSiteRequest', SRC) + '\nreturn crossSiteRequest;')(TRUST_PROXY);
+  const crossSiteRequest = laden(false);
   const req = (headers) => ({ headers });
 
   it('lets a client through that says nothing about where it came from', () => {
@@ -54,6 +56,44 @@ describe('crossSiteRequest', () => {
     assert.equal(crossSiteRequest(req({ host: 'example.com:3000', origin: 'https://example.com:3001' })), true);
     assert.equal(crossSiteRequest(req({ host: 'example.com', origin: 'https://app.example.com' })), true);
     assert.equal(crossSiteRequest(req({ host: 'example.com:3000', 'sec-fetch-site': 'cross-site' })), true);
+  });
+
+  // A proxy that passes a Host of its own on (nginx without
+  // `proxy_set_header Host $host` sends the upstream's, 127.0.0.1:3000) made
+  // every change from the app itself a 403: the browser's Origin is the public
+  // name, and that never matched.
+  describe('behind a proxy that rewrites Host', () => {
+    const intern = { host: '127.0.0.1:3000', origin: 'https://example.com' };
+
+    it('believes the browser that says the request is same-origin', () => {
+      assert.equal(crossSiteRequest(req({ ...intern, 'sec-fetch-site': 'same-origin' })), false);
+      assert.equal(laden(true)(req({ ...intern, 'sec-fetch-site': 'same-origin' })), false);
+    });
+
+    it('takes the host a trusted proxy names, for a browser that sends no Sec-Fetch-Site', () => {
+      const vorProxy = laden(true);
+      assert.equal(vorProxy(req({ ...intern, 'x-forwarded-host': 'example.com' })), false);
+      assert.equal(vorProxy(req({ ...intern, 'x-forwarded-host': 'example.org' })), true);
+      // Without TRUST_PROXY the header is anybody's.
+      assert.equal(crossSiteRequest(req({ ...intern, 'x-forwarded-host': 'example.com' })), true);
+    });
+
+    it('takes the configured PUBLIC_HOSTNAME', () => {
+      const vorher = process.env.PUBLIC_HOSTNAME;
+      process.env.PUBLIC_HOSTNAME = 'example.com';
+      try {
+        assert.equal(crossSiteRequest(req(intern)), false);
+        assert.equal(crossSiteRequest(req({ ...intern, origin: 'https://example.org' })), true);
+      } finally {
+        if (vorher === undefined) delete process.env.PUBLIC_HOSTNAME;
+        else process.env.PUBLIC_HOSTNAME = vorher;
+      }
+    });
+
+    it('still refuses another site, whatever the proxy says', () => {
+      assert.equal(laden(true)(req({ ...intern, 'sec-fetch-site': 'cross-site' })), true);
+      assert.equal(laden(true)(req({ ...intern, origin: 'https://example.org', 'sec-fetch-site': 'same-site' })), true);
+    });
   });
 
   it('refuses an origin that is no origin', () => {
