@@ -101,7 +101,7 @@ if not "%~1"=="--relaunched" (
             )
         ) else (
             echo  WARNING: No .git directory found ^(ZIP download?^). Auto-update disabled.
-            echo  For auto-updates, re-download with: git clone https://github.com/loewenmaehne/meistertracker.git
+            echo  For auto-updates, re-download with: git clone https://github.com/meisterpilze/meistertracker.git
         )
     ) else (
         echo  WARNING: Git not found, skipping code update.
