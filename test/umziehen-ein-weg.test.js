@@ -29,7 +29,7 @@ function hebe(name) {
 describe('Umziehen from the tile', () => {
   function waehle(kind) {
     const calls = [];
-    const WKF = { kind, step: 'pick', batchId: null, grams: {}, flushOverride: null, releaseAll: false };
+    const WKF = { kind, step: 'pick', batchId: null };
     new Function(
       'WKF',
       'wkfClose',
@@ -51,9 +51,8 @@ describe('Umziehen from the tile', () => {
     assert.deepEqual(waehle('move'), ['close', 'picker T-TEST-1']);
   });
 
-  it('leaves the other two jobs of the flow as they were', () => {
+  it('hands a contamination over to its dialog the same way', () => {
     assert.deepEqual(waehle('contam'), ['close', 'contam T-TEST-1']);
-    assert.deepEqual(waehle('harvest'), ['render detail']);
   });
 
   it('has no destination step of its own left', () => {
@@ -68,13 +67,18 @@ describe('Umziehen from the tile', () => {
     assert.doesNotMatch(CSS, /\.wkf-zone\b|\.wkf-zones\b/);
   });
 
-  it('draws only the harvest as a second step', () => {
-    assert.match(hebe('wkfRender'), /if \(WKF\.step === 'detail'\) return wkfRenderHarvest\(\);/);
+  it('draws no second step of its own: the shell only ever lists the Chargen', () => {
+    const r = hebe('wkfRender');
+    assert.doesNotMatch(r, /WKF\.step === '(detail|done)'/);
+    assert.match(r, /wkfRenderPick\(\);/);
   });
 
   it('says two steps on the way, not three', () => {
     const chips = hebe('wkfStepChips');
-    assert.match(chips, /WKF\.kind === 'move'\s*\? \[t\('work\.stepBatch'\), t\('work\.stepTarget'\)\]/);
+    assert.match(
+      chips,
+      /\[t\('work\.stepBatch'\), WKF\.kind === 'move' \? t\('work\.stepTarget'\) : t\('work\.stepReport'\)\]/
+    );
   });
 
   it('ends in the picker that offers the way back', () => {

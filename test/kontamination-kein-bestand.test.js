@@ -59,11 +59,6 @@ describe('Kontamination: kein Bestand', () => {
     assert.deepEqual(bewegt, ['B-01', 'B-03', 'B-04']);
   });
 
-  it('die Ernteliste zählt kontaminierte nicht als aktive Beutel', () => {
-    const f = _hf('buildHarvestTasks', APP);
-    assert.match(f, /last\.action === 'REMOVE' \|\| !last\.to \|\| isContamLoc\(last\.to\)\) return;\s*activeBags\+\+/);
-  });
-
   it('die Gesamtlinie im Verlauf rechnet die kontaminierten nicht dazu', () => {
     assert.doesNotMatch(APP, /\(s\.bags_fruiting \|\| 0\) \+ \(s\.bags_contaminated \|\| 0\)/);
   });

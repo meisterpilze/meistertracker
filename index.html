@@ -2057,36 +2057,6 @@
               <!-- Wieviele Beutel in diesem Durchgang schon am Ziel sind. -->
               <span class="cam-hud-badge" id="cam-move-count" hidden>0</span>
             </button>
-            <!-- Ernten: jeder Scan öffnet das Gewicht für seinen Beutel; nach dem
-                 Speichern geht es zurück in die Kamera, Ernten bleibt an. -->
-            <button
-              id="btn-cam-harvest"
-              class="cam-mode-btn cam-mode-harvest"
-              type="button"
-              aria-pressed="false"
-              data-i18n-aria-label="cam.harvestAria"
-              aria-label="Ernten: dann Beutel scannen und Gewicht eingeben"
-            >
-              <svg
-                width="20"
-                height="20"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="6" cy="6" r="3" />
-                <path d="M8.12 8.12 12 12" />
-                <path d="M20 4 8.12 15.88" />
-                <circle cx="6" cy="18" r="3" />
-                <path d="M14.8 14.8 20 20" />
-              </svg>
-              <span class="cam-mode-l" data-i18n="cam.harvest">Ernten</span>
-              <span class="cam-hud-badge" id="cam-harvest-count" hidden>0</span>
-            </button>
             <!-- Reporting contamination is done standing in front of a bad bag
                  with the phone already in hand. The scanner could only be put
                  into CONTAM mode by scanning the printed CONTAM barcode, which
@@ -2407,7 +2377,7 @@
             <path d="M12 8v8M8 12h8" /></svg
           ><span data-i18n="nav.bedarf">Bedarf</span>
         </button>
-        <button class="sb-btn" id="n-cal" data-page="cal">
+        <button class="sb-btn" id="n-cal" data-page="cal" data-aus="kalender">
           <svg
             width="18"
             height="18"
@@ -3240,89 +3210,6 @@
         </div>
       </div>
 
-      <!-- Harvest panel -->
-      <div id="harvest-panel">
-        <div class="inner">
-          <div>
-            <div class="fs-xs"
-              style="color: var(--c-amber-dark); font-weight: 600; margin-bottom: 3px"
-              id="hp-lbl"
-              data-i18n="harvest.logHarvest"
-            >
-              Log harvest
-            </div>
-            <input class="fs-meta"
-              type="text"
-              id="hp-bag"
-              readonly
-              style="width: 180px; font-family: monospace; background: var(--c-amber-light)"
-            />
-          </div>
-          <div>
-            <label class="fs-xs" style="color: var(--c-amber-dark)" data-i18n="harvest.grams">Grams</label
-            ><input
-              type="text"
-              inputmode="decimal"
-              enterkeyhint="done"
-              id="hp-grams"
-              autocomplete="off"
-              style="width: 100px"
-              data-i18n-placeholder="harvest.gramsPlaceholder"
-              placeholder="e.g. 245"
-            />
-          </div>
-          <div>
-            <label class="fs-xs" style="color: var(--c-amber-dark)" data-i18n="harvest.flush">Flush #</label
-            ><input
-              type="text"
-              inputmode="numeric"
-              enterkeyhint="done"
-              id="hp-flush"
-              value="1"
-              autocomplete="off"
-              style="width: 65px"
-            />
-          </div>
-          <div id="hp-release-wrap" style="display: none">
-            <label class="fs-xs"
-              style="color: var(--c-amber-dark)"
-              data-i18n="harvest.release"
-              data-i18n-title="harvest.releaseHint"
-              >Release for sale</label
-            ><input
-              type="text"
-              inputmode="decimal"
-              enterkeyhint="done"
-              id="hp-release"
-              autocomplete="off"
-              style="width: 100px"
-              data-i18n-placeholder="harvest.releasePlaceholder"
-              data-i18n-title="harvest.releaseHint"
-              placeholder="grams"
-            />
-          </div>
-          <div id="hp-note-wrap">
-            <label class="fs-xs" style="color: var(--c-amber-dark)" data-i18n="block.noteLabel">Note on block</label
-            ><input
-              type="text"
-              enterkeyhint="done"
-              id="hp-note"
-              maxlength="2000"
-              autocomplete="off"
-              style="width: 220px"
-              data-i18n-placeholder="block.notePlaceholder"
-              placeholder="What stands out about this block …"
-            />
-          </div>
-          <button type="button" id="hp-good" class="btn btn-sm block-good" aria-pressed="false">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round" aria-hidden="true"><path d="M12 3l2.7 5.6 6.1.9-4.4 4.3 1 6.1L12 17l-5.4 2.9 1-6.1-4.4-4.3 6.1-.9z" /></svg><span data-i18n="block.good">Good block</span>
-          </button>
-          <button id="act-21" class="btn btn-p btn-sm" data-i18n="harvest.logHarvest">Log harvest</button>
-          <button id="hp-next" class="btn btn-sm" data-i18n="harvest.logNext">Save &amp; scan next</button>
-          <button id="btn-22" class="btn btn-sm" data-i18n="harvest.cancel">Cancel</button>
-        </div>
-      </div>
-
       <div class="main">
         <!-- The page's name, the day, and room for the inbox button that floats
              in this corner. A desk had no title at all: the sidebar highlight
@@ -3393,18 +3280,6 @@
               </span>
               <span class="wk-tile-t" data-i18n="work.move">Umziehen</span>
               <span class="wk-due" id="wk-due-move" hidden></span>
-            </button>
-            <button type="button" class="wk-tile" id="wk-t-harvest" style="--wk-c: var(--c-amber-dark); --wk-cl: var(--c-amber-light)">
-              <span class="wk-tile-art" aria-hidden="true">
-                <svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg">
-                  <path d="M30 60c0-17 15-28 32-28s30 11 30 23c0 6-6 9-15 9H43c-9 0-13-2-13-4z" fill="currentColor" opacity=".16"/>
-                  <path d="M56 64c-3 13-7 24-3 38h18c-5-14-7-25-7-38z" fill="currentColor" opacity=".13"/>
-                  <path d="M48 82c0-15 13-24 28-24s28 9 28 21c0 7-6 9-15 9H61c-9 0-13-2-13-6z" fill="currentColor" opacity=".30"/>
-                  <path d="M60 88h34M65 95h25" stroke="currentColor" stroke-width="2.6" opacity=".16" stroke-linecap="round"/>
-                </svg>
-              </span>
-              <span class="wk-tile-t" data-i18n="work.harvest">Ernte erfassen</span>
-              <span class="wk-due" id="wk-due-harvest" hidden></span>
             </button>
             <button type="button" class="wk-tile" id="wk-t-batch" style="--wk-c: var(--c-green-dark); --wk-cl: var(--c-primary-light)">
               <span class="wk-tile-art" aria-hidden="true">
@@ -3610,8 +3485,7 @@
                und die Übersicht hier zeigte dieselben Ernten noch einmal. -->
           <div class="stabs" data-stab-home="nav.dashboard">
             <button class="stab active" id="st-dash-overview" data-i18n="dash.tabOverview">Übersicht</button>
-            <button class="stab" id="st-dash-harvest" data-i18n="batch.harvests">Harvests</button>
-            <button class="stab" id="st-dash-blocks" data-i18n="batch.blocksTab">Good blocks</button>
+            <button class="stab" id="st-dash-blocks" data-aus="guteBloecke" data-i18n="batch.blocksTab">Good blocks</button>
             <button class="stab" id="st-dash-log" data-i18n="settings.scanLog">Scan log</button>
           </div>
           <!-- Übersicht: was da ist, je Sorte, was diese Woche getan wurde, und
@@ -3647,60 +3521,6 @@
               </section>
             </div>
           </div>
-          <!-- Ernten: was geerntet wurde, je Charge und über die Zeit. -->
-          <div class="sp" id="sp-dash-harvest">
-            <div class="g3" id="harvest-metrics" style="margin-bottom: 10px"></div>
-            <!-- Harvest charts row -->
-            <div class="g2" style="margin-bottom: 10px">
-              <div class="card">
-                <div class="sec" data-i18n="harvest.totalYieldPerBatch">Total yield per batch (g)</div>
-                <canvas id="batch-yield-chart" height="180"></canvas>
-              </div>
-              <div class="card">
-                <div class="sec" data-i18n="harvest.overTime">Harvest over time (weekly, g)</div>
-                <canvas id="harvest-timeline-chart" height="180"></canvas>
-              </div>
-            </div>
-            <div class="card">
-              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
-                <div class="sec" style="margin: 0" data-i18n="harvest.perBatchTotals">Per batch totals</div>
-              </div>
-              <div id="harvest-totals"></div>
-            </div>
-            <div class="card">
-              <div style="display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px">
-                <div class="sec" style="margin: 0" data-i18n="harvest.log">Harvest log</div>
-                <input class="fs-meta"
-                  type="search"
-                  enterkeyhint="search"
-                  autocomplete="off"
-                  id="harvest-q"
-                  data-i18n-aria-label="aria.searchHarvests"
-                  aria-label="Search harvests"
-                  data-i18n-placeholder="harvest.searchBatch"
-                  placeholder="Search batch..."
-                  style="width: 140px; padding: 4px 8px"
-                />
-              </div>
-              <div style="overflow-x: auto">
-                <table id="t-harvest" class="t-cards" role="table">
-                  <thead role="rowgroup">
-                    <tr role="row">
-                      <th class="sortable" data-sort="time" data-i18n="th.date" role="columnheader">Date</th>
-                      <th class="sortable" data-sort="batch" data-i18n="th.batch" role="columnheader">Batch</th>
-                      <th class="sortable" data-sort="bag" data-i18n="th.bag" role="columnheader">Bag</th>
-                      <th class="sortable" data-sort="species" data-i18n="th.species" role="columnheader">Species</th>
-                      <th class="sortable" data-sort="strain" data-i18n="th.strain" role="columnheader">Strain</th>
-                      <th class="sortable" data-sort="flush" data-i18n="th.flush" role="columnheader">Flush</th>
-                      <th class="sortable" data-sort="grams" data-i18n="th.grams" role="columnheader">Grams</th>
-                    </tr>
-                  </thead>
-                  <tbody id="harvest-body" role="rowgroup"></tbody>
-                </table>
-              </div>
-            </div>
-          </div>
-
           <!-- Blockbuch: die als gut vermerkten Blöcke mit dem, woraus sie gemacht
                waren, und darunter jeder Block mit einer Notiz. Gefüllt von
                loadBlockBook(), erst beim Öffnen und dann bei jeder Synchronisierung. -->
@@ -6929,8 +6749,8 @@
             <button class="stab active" id="st-proj-versuch" data-i18n="proj.tabVersuch">Versuch</button>
             <button class="stab" id="st-proj-proben" data-i18n="proj.tabSamples">Proben</button>
             <button class="stab" id="st-proj-research" data-i18n="proj.tabResearch">Forschung</button>
-            <button class="stab" id="st-proj-products" data-i18n="proj.tabProducts">Produkte</button>
-            <button class="stab" id="st-proj-build" data-i18n="proj.tabBuild">Bau</button>
+            <button class="stab" id="st-proj-products" data-aus="produkteBau" data-i18n="proj.tabProducts">Produkte</button>
+            <button class="stab" id="st-proj-build" data-aus="produkteBau" data-i18n="proj.tabBuild">Bau</button>
           </div>
           <div class="sp active" id="sp-proj-versuch"><div id="pj-versuch"></div></div>
           <div class="sp" id="sp-proj-proben"><div id="pj-proben"></div></div>

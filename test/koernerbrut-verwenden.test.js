@@ -228,7 +228,7 @@ describe('Körnerbrut zum Verwenden: the way in', () => {
   });
 
   it('keeps the figure inside its job', () => {
-    for (const tile of ['batch', 'move', 'harvest', 'lab', 'grain']) {
+    for (const tile of ['batch', 'move', 'lab', 'grain']) {
       const kachel = HTML.slice(HTML.indexOf('id="wk-t-' + tile + '"'));
       assert.ok(kachel.indexOf('id="wk-due-' + tile + '"') < kachel.indexOf('</button>'), tile);
     }

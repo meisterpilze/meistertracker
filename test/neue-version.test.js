@@ -244,7 +244,6 @@ function telefon(z) {
       getElementById: (id) =>
         id === 'update-bar' ? bar
         : id === 'scan-overlay' ? { classList: { contains: () => offen.has('scan-overlay') } }
-        : id === 'harvest-panel' ? { style: { display: offen.has('harvest-panel') ? 'block' : 'none' } }
         : null,
       querySelector: (sel) =>
         sel === '.modal-bg.open' ? (offen.has('fenster') ? {} : null)
@@ -319,7 +318,6 @@ describe('Telefon: lädt neu, wenn es niemanden stört', () => {
   for (const [was, z] of [
     ['ein offenes Fenster oder die Kamera', { offen: ['fenster'] }],
     ['die Scan-Hülle', { offen: ['scan-overlay'] }],
-    ['das Ernte-Gewicht', { offen: ['harvest-panel'] }],
     ['eine laufende Speicherung', { mutating: 1 }],
     ['ein Original, das noch hochlädt', { originale: [41] }],
     ['Ungespeichertes mit Wache', { ungespeichert: true }],

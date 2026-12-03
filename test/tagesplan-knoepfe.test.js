@@ -330,7 +330,10 @@ describe('Labor und Chargen sind zwei Arbeiten', () => {
     const cats = new Function(hebeKonstante('PLAN_CATS') + String.fromCharCode(10) + 'return PLAN_CATS;')();
     assert.ok(cats.indexOf('lab') < cats.indexOf('create'), 'die Chargen stünden vor dem Labor');
     assert.ok(cats.indexOf('create') < cats.indexOf('move'), 'umgezogen würde vor dem Ansetzen');
-    assert.ok(cats.indexOf('move') < cats.indexOf('harvest'));
+    // Ernten bucht die App nicht mehr (12/2026): nach dem Umziehen kommt nichts
+    // aus der Kette mehr, nur die Aufgaben.
+    assert.equal(cats.indexOf('harvest'), -1);
+    assert.ok(cats.indexOf('move') < cats.indexOf('chore'));
   });
 });
 
@@ -403,6 +406,6 @@ describe('PLAN_KINDS wird auch gelesen', () => {
     const auf = mit(true);
     assert.equal(auf.planWeight(zeile), 0, 'aufgeklappt stehen die 38 selbst daneben');
     assert.equal(auf.planOverdue(zeile), 0);
-    assert.equal(zu.planWeight({ kind: 'harvest' }), 1, 'alles andere zählt als eins');
+    assert.equal(zu.planWeight({ kind: 'fruiting' }), 1, 'alles andere zählt als eins');
   });
 });

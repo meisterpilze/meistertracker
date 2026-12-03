@@ -255,11 +255,11 @@ describe('Raus — Körnerbrut geht als verbraucht raus', () => {
     const w = werkbank({ scan: aus() });
     w.scan('USED');
     assert.equal(w.zustand().action, 'REMOVE');
-    assert.match(APP, /items: \['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'HARVEST', 'CONTAM'\]\.map/);
+    assert.match(APP, /items: \['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'CONTAM'\]\.map/);
   });
 });
 
-// Der Knopf selbst: an, aus, Zahl — wie Ernten und Entsorgen.
+// Der Knopf selbst: an, aus, Zahl — wie Entsorgen.
 function knopf(scanZustand, lauf) {
   return new Function(
     'scan',
