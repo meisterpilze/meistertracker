@@ -104,6 +104,8 @@ function welt({ nachschub = {}, gruppe = { key: 'id:1', n: 2 } } = {}) {
      const _lbChargenGruppe = (id) => (GRUPPE && id === 1 ? GRUPPE : null);
      const _anzahl = (g) => g.n;
      const _lbChargenHtml = (g, key) => '<chargen:' + key + '>';
+     const sorteEinstHtml = (ms, ort) => '<einst:' + ms.id + ':' + ort + '>';
+     const _stammGetippt = {};
      const mushroomStrains = [{ id: 1 }, { id: 2 }];
      const _strainByKey = (key) => mushroomStrains.find((m) => 'id:' + m.id === key) || null;
      let _chTeil = 'labor';
@@ -131,6 +133,11 @@ function welt({ nachschub = {}, gruppe = { key: 'id:1', n: 2 } } = {}) {
      ${_hf('_lbSheetZeile', APP)}
      ${_hf('lbSheetOpen', APP)}
      ${_hf('lbSheetClose', APP)}
+     ${pfeil('_stammKey')}
+     ${_hf('_stammVergessen', APP)}
+     ${_hf('stammFokus', APP)}
+     ${_hf('stammFelderZurueck', APP)}
+     ${_hf('_lbArtOderSorte', APP)}
      ${_hf('lbSheetRender', APP)}
      ${_hf('lbNebenHtml', APP)}
      ${_hf('lbNebenKnopfHtml', APP)}

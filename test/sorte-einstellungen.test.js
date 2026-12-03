@@ -246,7 +246,7 @@ describe('Der Teil Einstellungen im Blatt über der Seite', () => {
   it('steht dort wie auf Chargen, ohne Hilfe zum Labor und ohne den Knopf zum Ansetzen', () => {
     const r = _hf('lbSheetRender', APP);
     assert.match(r, /const labor = teil === 'labor';/);
-    assert.match(r, /teil === 'einstellungen'\s*\?\s*ms\s*\?\s*sorteEinstHtml\(ms\)/);
+    assert.match(r, /teil === 'einstellungen'\s*\?\s*ms\s*\?\s*sorteEinstHtml\(ms, 'm-lb'\)/);
     assert.match(_hf('lbSheetKnopf', APP), /\(st\.teil \|\| 'labor'\) === 'labor'/);
     assert.match(APP, /if \(lbKlick\(e\) \|\| sorteEinstKlick\(e\)\) return;/);
   });
@@ -298,12 +298,17 @@ describe('Die Stämme einer Sorte, im Teil Einstellungen', () => {
     const h = blatt({
       staemme: [{ id: 7, strainId: 1, name: 'Teststamm A' }],
       batches: [{ strainId: 1, strainText: 'Teststamm A' }]
-    })(MS);
+    })(MS, 'm-lb');
     assert.match(h, /^<div class="sl-einst-staemme"><div class="sl-einst-t">stamm\.manage<\/div>/);
     assert.match(h, /Teststamm A<span class="fs-meta stamm-use">stamm\.used\{"n":1\}<\/span>/);
     assert.match(h, /data-st-act="rename" data-id="7"/);
     assert.match(h, /data-st-act="delete" data-id="7"/);
-    assert.match(h, /<input type="text" maxlength="60" autocomplete="off" data-st-neu="1" value=""/);
+    // Mit seinem Ort, und ohne value: das Getippte steht nicht im Markup.
+    assert.match(
+      h,
+      /<input type="text" maxlength="60" autocomplete="off" data-st-neu="1" data-st-ort="m-lb" placeholder=/
+    );
+    assert.doesNotMatch(h, /value=/);
     assert.match(h, /data-st-act="add" data-sorte="1">stamm\.add</);
   });
 
@@ -315,23 +320,158 @@ describe('Die Stämme einer Sorte, im Teil Einstellungen', () => {
     assert.match(leer, /data-st-neu="1"/, 'auch ohne Stämme ein Feld für den ersten');
   });
 
-  it('behält, was im Feld getippt ist, wenn das Blatt neu gezeichnet wird', () => {
-    assert.match(blatt({ getippt: { 1: 'Teststamm C' } })(MS), /data-st-neu="1" value="Teststamm C"/);
+  it('zählt nur, was zu dieser Sorte gehört', () => {
+    const h = blatt({
+      staemme: [{ id: 7, strainId: 1, name: 'Teststamm A' }],
+      batches: [
+        { strainId: 1, strainText: 'Teststamm A' },
+        { strainId: 2, strainText: 'Teststamm A' }
+      ]
+    })(MS);
+    assert.match(h, /stamm\.used\{"n":1\}/);
   });
 
-  it('legt mit dem Knopf und mit Enter an, und zeichnet nach jeder Änderung den offenen Teil neu', () => {
+  it('legt mit dem Feld neben dem Knopf an, und mit Enter, aber nicht beim Bestätigen einer Eingabe', () => {
     assert.match(
       APP,
-      /else if \(b\.dataset\.stAct === 'add'\) stammBlattAnlegen\(parseInt\(b\.dataset\.sorte, 10\)\);/
+      /else if \(b\.dataset\.stAct === 'add'\) \{\s*const zeile = b\.closest\('\.stamm-add'\);\s*stammBlattAnlegen\(zeile && zeile\.querySelector\('\[data-st-neu\]'\)\);/
     );
     assert.match(
       APP,
-      /const inp = e\.target\.closest\('\[data-st-neu\]'\);\s*if \(!inp\) return;\s*e\.preventDefault\(\);\s*stammBlattAnlegen\(/
+      /if \(e\.key !== 'Enter' \|\| e\.repeat \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| !e\.target\.closest\) return;\s*const inp = e\.target\.closest\('\[data-st-neu\]'\);\s*if \(!inp\) return;\s*e\.preventDefault\(\);\s*stammBlattAnlegen\(inp\);/
     );
-    assert.match(APP, /if \(inp\) _stammGetippt\[inp\.dataset\.stNeu\] = inp\.value;/);
+    // Das Feld "+ Neu" in den Dialogen ebenso.
+    assert.match(
+      APP,
+      /if \(e\.key !== 'Enter' \|\| e\.isComposing \|\| e\.keyCode === 229 \|\| !e\.target\.closest\) return;\s*const inp = e\.target\.closest\('\[data-stamm-neu\]'\);/
+    );
+    assert.match(APP, /if \(inp\) _stammGetippt\[_stammKey\(inp\)\] = inp\.value;/);
+  });
+
+  it('zeichnet nach jeder Änderung den offenen Teil neu, aber nicht mehr mit jeder Pilzsorten-Liste', () => {
     const neu = _hf('renderStaemme', APP);
     assert.match(neu, /if \(_lbSheet && _lbSheet\.teil === 'einstellungen'\) lbSheetRender\(\);/);
     assert.match(neu, /if \(_chTeil === 'einstellungen' && document\.getElementById\('p-batch'\)/);
-    assert.match(_hf('sorteEinstHtml', APP), /<\/dl>` \+\s*\/\/[^\n]*\n\s*stammBlattHtml\(ms\) \+/);
+    assert.doesNotMatch(_hf('renderStrains', APP), /renderStaemme/);
+    assert.match(_hf('sorteEinstHtml', APP), /<\/dl>` \+\s*\/\/[^\n]*\n\s*stammBlattHtml\(ms, ort\) \+/);
+    // Ein Blatt über einer beliebigen Seite folgt Änderungen anderer Geräte.
+    assert.match(_hf('refresh', APP), /if \(_lbSheet && _lbSheet\.teil === 'einstellungen'\) lbSheetRender\(\);/);
+  });
+});
+
+describe('Ein Stamm anlegen, ohne dass ein Feld verloren geht (nach Prüfung und Review)', () => {
+  // Ein Feld wie im Browser: Wert, Fokus, Cursor, und wo es steht.
+  const feld = (strainId, ort, wert, log, root) => ({
+    value: wert,
+    dataset: { stNeu: String(strainId), stOrt: ort },
+    selectionStart: null,
+    selectionEnd: null,
+    focus() {
+      log.push('fokus:' + ort);
+    },
+    setSelectionRange(a, b) {
+      log.push('cursor:' + a + '-' + b);
+    },
+    closest: (sel) => (sel === '#m-lb-items, #ch-list' ? root : null),
+    parentNode: { querySelector: () => root.knopf }
+  });
+  function welt() {
+    const log = [];
+    const api = new Function(
+      'log',
+      `const t = (k) => k;
+       const toast = (m, art) => log.push('toast:' + m);
+       let laeuft = null;
+       const stammAnlegen = (id, name) => {
+         log.push('anlegen:' + id + ':' + name);
+         return new Promise((ok) => (laeuft = () => ok({ id: 9, name })));
+       };
+       const _stammGetippt = {};
+       ${APP.match(/^const _stammKey = .*;$/m)[0]}
+       ${_hf('_stammVergessen', APP)}
+       ${_hf('stammNameSauber', APP)}
+       ${_hf('stammFelderZurueck', APP)}
+       const _stammLaeuft = new Set();
+       ${_hf('stammBlattAnlegen', APP)}
+       return { stammBlattAnlegen, stammFelderZurueck, _stammVergessen, getippt: _stammGetippt, fertig: () => laeuft() };`
+    )(log);
+    return { ...api, log };
+  }
+
+  it('nimmt das Feld neben dem Knopf, auch wenn ein anderes Feld derselben Sorte im Dokument steht', async () => {
+    const w = welt();
+    const knopf = { disabled: false };
+    const ch = { knopf, querySelector: () => null };
+    // Das leere Feld des geschlossenen Blatts zählt nicht: angelegt wird, was hier steht.
+    const hier = feld(3, 'ch', 'Teststamm Nord', w.log, ch);
+    const lauf = w.stammBlattAnlegen(hier);
+    assert.equal(knopf.disabled, true, 'während es läuft, ist der Knopf aus');
+    w.fertig();
+    await lauf;
+    assert.equal(knopf.disabled, false);
+    assert.deepEqual(w.log, ['anlegen:3:Teststamm Nord']);
+  });
+
+  it('legt bei zwei Tipps hintereinander nur einmal an', async () => {
+    const w = welt();
+    const root = { knopf: { disabled: false }, querySelector: () => null };
+    const f = feld(3, 'm-lb', 'Teststamm Nord', w.log, root);
+    const eins = w.stammBlattAnlegen(f);
+    const zwei = w.stammBlattAnlegen(f);
+    w.fertig();
+    await Promise.all([eins, zwei]);
+    assert.deepEqual(
+      w.log.filter((x) => x.startsWith('anlegen:')),
+      ['anlegen:3:Teststamm Nord']
+    );
+  });
+
+  it('leert danach das Feld am selben Ort und gibt ihm den Fokus, und vergisst das Getippte', async () => {
+    const w = welt();
+    const neu = { value: 'alt', focus: () => w.log.push('neu-fokus') };
+    const root = { knopf: null, querySelector: (sel) => (sel === '[data-st-neu="3"]' ? neu : null) };
+    const f = feld(3, 'ch', 'Teststamm Nord', w.log, root);
+    w.getippt['ch:3'] = 'Teststamm Nord';
+    const lauf = w.stammBlattAnlegen(f);
+    w.fertig();
+    await lauf;
+    assert.equal(neu.value, '');
+    assert.equal(w.log.at(-1), 'neu-fokus');
+    assert.equal(w.getippt['ch:3'], undefined);
+  });
+
+  it('bringt nach einem Neuzeichnen das Getippte, den Fokus und den Cursor zurück, je Ort', () => {
+    const w = welt();
+    w.getippt['m-lb:3'] = 'Halb getippt';
+    w.getippt['ch:3'] = 'Anderes';
+    const root = {};
+    const imBlatt = feld(3, 'm-lb', '', w.log, root);
+    root.querySelectorAll = () => [imBlatt];
+    w.stammFelderZurueck(root, { key: 'm-lb:3', von: 4, bis: 4 });
+    assert.equal(imBlatt.value, 'Halb getippt');
+    assert.deepEqual(w.log, ['fokus:m-lb', 'cursor:4-4']);
+    w._stammVergessen('m-lb');
+    assert.deepEqual(Object.keys(w.getippt), ['ch:3'], 'zu ist zu, Chargen bleibt');
+  });
+
+  it('vergisst beim Öffnen und Schließen des Blatts, und wenn auf Chargen eine andere Sorte aufgeht', () => {
+    assert.match(_hf('lbSheetOpen', APP), /_stammVergessen\('m-lb'\);/);
+    const zu = _hf('lbSheetClose', APP);
+    assert.match(zu, /items\.innerHTML = '';\s*items\.__fp = '';/, 'ein geschlossenes Blatt hält kein Feld mehr');
+    assert.match(zu, /_stammVergessen\('m-lb'\);/);
+    assert.match(APP, /if \(_chEinstSorte !== g\.key\) _stammVergessen\('ch'\);/);
+  });
+
+  it('schreibt das Blatt nur neu, wenn sich etwas geändert hat, und hält das Feld über das Neuzeichnen', () => {
+    const r = _hf('lbSheetRender', APP);
+    assert.match(
+      r,
+      /if \(items\.__fp !== html\) \{\s*const merk = stammFokus\(items\);\s*items\.__fp = html;\s*items\.innerHTML = html;\s*stammFelderZurueck\(items, merk\);/
+    );
+    assert.match(
+      APP,
+      /const merk = spec\.merken \? spec\.merken\(el\) : null;\s*el\.innerHTML = html;\s*if \(spec\.zurueck\) spec\.zurueck\(el, merk\);/
+    );
+    assert.match(APP, /merken: \(el\) => stammFokus\(el\),\s*zurueck: \(el, merk\) => stammFelderZurueck\(el, merk\),/);
   });
 });

@@ -102,6 +102,9 @@ function welt({
      // Der Teil Einstellungen (Phase 4): sorteEinstHtml läuft echt.
      // Die Stämme im Teil Einstellungen prüft test/sorte-einstellungen.test.js.
      const stammBlattHtml = (ms) => '<staemme:' + ms.id + '>';
+     const stammFokus = () => null;
+     const stammFelderZurueck = () => {};
+     const _stammVergessen = () => {};
      const msRecipeSummary = (ms) => '<rezept:' + (ms.recBatchType || '-') + '>';
      const msFormOeffnen = (id) => geoeffnet.push('formular:' + id);
      const deleteMStrain = (id) => geoeffnet.push('loeschen:' + id);
