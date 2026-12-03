@@ -8474,6 +8474,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
   // handler verifies GITHUB_WEBHOOK_SECRET + signature and refuses in worktree
   // mode, so it is safe to exempt here.
   const isWebhook = req.method === 'POST' && url === '/api/webhook/github';
+  // The same for the shop: Shopify reports refunds and cancellations here and
+  // signs each one with SHOPIFY_WEBHOOK_SECRET. The handler checks that.
+  const isShopWebhook = req.method === 'POST' && url === '/api/webhook/shopify';
   // The eBay/Etsy OAuth callback arrives as a cross-site top-level redirect from the
   // provider, so the SameSite=Strict session cookie isn't sent and it can't pass the
   // session gate. Its handler authenticates via the one-time `state` we minted in the
@@ -8510,6 +8513,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
     !isLoginPage &&
     !isPublicAsset &&
     !isWebhook &&
+    !isShopWebhook &&
     !isChannelOAuthCb &&
     !isEbayDeletion &&
     !isHealth &&
@@ -14151,6 +14155,139 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         sendHtml(false, (err && err.message) || 'Login fehlgeschlagen');
       }
     })();
+    return;
+  }
+
+  // ── Shopify webhook: a refund or cancellation in the shop ────────────────────
+  // Billbee imports an order once and does not hear about it again, so an order
+  // refunded or cancelled in Shopify stayed open there until somebody set it to
+  // "Storniert" by hand. Shopify calls this route for the topics refunds/create
+  // and orders/cancelled; channels.applyShopifyCancellation does the rest.
+  //
+  // Signed like the GitHub webhook, with the secret the shop admin shows next to
+  // its webhooks (SHOPIFY_WEBHOOK_SECRET). Answered as soon as the signature
+  // holds: Shopify gives a delivery five seconds, repeats what it gets no 200
+  // for, and removes a webhook that keeps failing — while Billbee is throttled
+  // and may take longer than that. A repeated delivery does no harm, an order
+  // that is "Storniert" stays so.
+  if (req.method === 'POST' && url === '/api/webhook/shopify') {
+    const secret = process.env.SHOPIFY_WEBHOOK_SECRET;
+    if (!secret) {
+      jsonErr(res, 503, 'webhook secret not configured');
+      return;
+    }
+    const sig = req.headers['x-shopify-hmac-sha256'];
+    if (!sig) {
+      jsonErr(res, 401, 'missing signature');
+      return;
+    }
+    // An order with many positions is a few dozen KB; nothing Shopify sends
+    // comes near this.
+    const SHOP_WEBHOOK_BODY = 1024 * 1024;
+    if (Number(req.headers['content-length']) > SHOP_WEBHOOK_BODY) {
+      jsonErr(res, 413, 'Payload too large');
+      req.destroy();
+      return;
+    }
+    const chunks = [];
+    let size = 0;
+    let aborted = false;
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > SHOP_WEBHOOK_BODY) {
+        aborted = true;
+        jsonErr(res, 413, 'Payload too large');
+        req.destroy();
+        return;
+      }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      if (aborted) return;
+      try {
+        // Buffers: the HMAC is over the bytes Shopify signed.
+        const rawBody = Buffer.concat(chunks);
+        if (!channels.shopifyHmacOk(rawBody, sig, secret)) {
+          log('warn', 'Shopify webhook signature mismatch');
+          jsonErr(res, 401, 'bad signature');
+          return;
+        }
+        const topic = String(req.headers['x-shopify-topic'] || '');
+        let payload;
+        try {
+          payload = JSON.parse(rawBody.toString('utf8'));
+        } catch (_) {
+          jsonErr(res, 400, 'bad json');
+          return;
+        }
+        jsonOk(res, { ok: true });
+        if (WORKTREE_MODE) return; // a second copy of the server must not write to Billbee
+        if (!channels.shopifyCancelRequest(topic, payload)) {
+          log('info', 'Shopify webhook: nothing to do', { topic });
+          return;
+        }
+        const cfg = db.getChannelConfig(database, 'billbee');
+        if (!cfg.enabled) {
+          log('info', 'Shopify webhook: Billbee is off, nothing changed', { topic });
+          return;
+        }
+        channels
+          .applyShopifyCancellation(cfg, topic, payload)
+          .then((out) => {
+            // The order number and Billbee's id, never the buyer.
+            log('info', 'Shopify webhook: ' + out.action, {
+              topic,
+              why: out.why,
+              order: out.orderNumber || null,
+              billbee: out.billbeeOrderId || null
+            });
+            if (out.action === 'tag') {
+              for (const u of db.listUsers(database)) {
+                if (u.role !== 'admin') continue;
+                db.createNotificationOnce(database, {
+                  userId: u.id,
+                  type: 'shop-cancel',
+                  title: 'Im Shop storniert: ' + (out.orderNumber || 'Bestellung'),
+                  body: 'Das Etikett ist schon gekauft. In Billbee löschen und das Paket nicht mitgeben.',
+                  linkType: 'billbee_order',
+                  linkId: out.billbeeOrderId
+                });
+              }
+            }
+            // So the packing list drops the order now, not at the next timed sync.
+            if (out.action === 'cancel') return syncChannelOrders('billbee');
+          })
+          .catch((e) => {
+            // The delivery is already answered, so Shopify will not send it
+            // again: without a word here the order would stay open unnoticed.
+            log('error', 'Shopify webhook: Billbee was not changed', { topic, error: e.message });
+            try {
+              const nr = typeof payload.name === 'string' ? payload.name.slice(0, 40) : 'eine Bestellung';
+              for (const u of db.listUsers(database)) {
+                if (u.role !== 'admin') continue;
+                db.createNotification(database, {
+                  userId: u.id,
+                  type: 'shop-cancel-failed',
+                  title: 'Storno kam nicht in Billbee an',
+                  body:
+                    'Im Shop wurde ' +
+                    nr +
+                    ' storniert oder erstattet, Billbee war nicht erreichbar. Dort von Hand auf „Storniert“ setzen.'
+                });
+              }
+            } catch (_) {
+              /* the log line above is the durable record */
+            }
+          });
+      } catch (err) {
+        log('error', 'Shopify webhook handler crashed', { error: err.message });
+        try {
+          jsonErr(res, 500, 'internal');
+        } catch (_) {
+          /* response may already have been sent */
+        }
+      }
+    });
     return;
   }
 

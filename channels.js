@@ -848,6 +848,157 @@ const billbee = {
   }
 };
 
+// ── A refund or cancellation in the shop → "Storniert" in Billbee ────────────
+//
+// Billbee fetches new orders from a shop and never looks at them again. An order
+// that is refunded or cancelled in Shopify therefore stays open in Billbee, on
+// the packing list and in reach of the timed label rules, until somebody sets it
+// to "Storniert" by hand. Shopify can say so itself: it calls a webhook on every
+// refund and every cancellation (topics refunds/create and orders/cancelled),
+// and what follows turns that call into the one change in Billbee.
+//
+// Nothing of the payload is kept. It carries the buyer's name and address; the
+// only things read from it are the shop's order id and the refunded amount.
+
+/** The tag for an order that was cancelled in the shop after its label was bought. */
+const BILLBEE_SHOP_CANCEL_TAG = 'IM SHOP STORNIERT - Etikett loeschen, nicht versenden';
+// How far back the matching Billbee order is looked for. A refund months after
+// the sale is a goodwill refund on a parcel long gone, not a cancellation.
+const SHOP_CANCEL_WINDOW_DAYS = 60;
+const SHOP_CANCEL_MAX_PAGES = 4;
+
+/**
+ * Is this body signed by the shop? Shopify sends the HMAC-SHA256 of the raw body
+ * as base64 in X-Shopify-Hmac-Sha256, keyed with the secret the webhook page of
+ * the shop admin shows.
+ */
+function shopifyHmacOk(rawBody, header, secret) {
+  if (!secret || typeof header !== 'string' || !header) return false;
+  const expected = Buffer.from(crypto.createHmac('sha256', secret).update(rawBody).digest('base64'));
+  const given = Buffer.from(header.trim());
+  // Length first: timingSafeEqual throws on unequal lengths, and the header is
+  // the caller's to choose.
+  return given.length === expected.length && crypto.timingSafeEqual(given, expected);
+}
+
+/**
+ * What a webhook delivery asks for, or null when it asks for nothing.
+ *
+ * orders/cancelled carries the order itself: its id is the shop's order id.
+ * refunds/create carries the refund: order_id names the order, and the money
+ * that went back is the sum of its refund transactions. A transaction that
+ * failed moved nothing and is not counted.
+ */
+function shopifyCancelRequest(topic, payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const id = (v) => (v == null || v === '' ? null : String(v));
+  if (topic === 'orders/cancelled') {
+    const shopOrderId = id(payload.id);
+    return shopOrderId ? { reason: 'cancelled', shopOrderId, refunded: null } : null;
+  }
+  if (topic === 'refunds/create') {
+    const shopOrderId = id(payload.order_id);
+    if (!shopOrderId) return null;
+    let cents = 0;
+    for (const t of Array.isArray(payload.transactions) ? payload.transactions : []) {
+      if (!t || t.kind !== 'refund') continue;
+      if (t.status === 'failure' || t.status === 'error') continue;
+      const amount = Number(t.amount);
+      if (Number.isFinite(amount) && amount > 0) cents += Math.round(amount * 100);
+    }
+    return { reason: 'refund', shopOrderId, refunded: cents / 100 };
+  }
+  return null;
+}
+
+/**
+ * What to do with the Billbee order, given what the shop reported.
+ *
+ *   none    already cancelled, already gone out, or only part of it refunded
+ *   tag     a label is bought: a person has to delete it and stop the parcel,
+ *           so the order stays visible and says why
+ *   cancel  nothing has happened to it yet: "Storniert"
+ *
+ * A refund cancels only when it gave back the whole order. Refunding one of two
+ * articles leaves an order that still has to be packed.
+ */
+function billbeeShopCancelDecision(order, request) {
+  if (!order || !request) return { action: 'none', why: 'no order' };
+  const state = Number(order.State);
+  if (state === 6 || state === 8) return { action: 'none', why: 'already cancelled' };
+  if (order.ShippedAt || state === 4 || state === 7) return { action: 'none', why: 'already shipped' };
+  if (request.reason === 'refund') {
+    const total = Number(order.TotalCost);
+    if (!Number.isFinite(total) || total <= 0) return { action: 'none', why: 'order total unknown' };
+    if (!(Number(request.refunded) >= total - 0.005)) return { action: 'none', why: 'partial refund' };
+  }
+  const labels = Array.isArray(order.ShippingIds) ? order.ShippingIds.length : 0;
+  // 13 is "Gepackt": the timed rules set it when they buy the label.
+  if (labels > 0 || state === 13) return { action: 'tag', why: 'label bought' };
+  return { action: 'cancel', why: request.reason === 'refund' ? 'refunded in full' : 'cancelled in the shop' };
+}
+
+/** The Billbee order that was imported from this shop order, or null. */
+async function _billbeeFindShopOrder(cfg, platform, shopOrderId) {
+  const since = new Date(Date.now() - SHOP_CANCEL_WINDOW_DAYS * 86400000).toISOString();
+  const want = String(platform).toLowerCase();
+  for (let page = 1; page <= SHOP_CANCEL_MAX_PAGES; page++) {
+    const q = _form({ page, pageSize: BILLBEE_PAGE_SIZE, minOrderDate: since });
+    const j = await _billbeeFetch(cfg, '/orders?' + q, {}, 'Billbee Aufträge');
+    const rows = (j && j.Data) || [];
+    // Id is the shop's own order id. It is only unique within one shop, so the
+    // platform is asked for as well.
+    const hit = rows.find(
+      (o) =>
+        o &&
+        o.BillBeeOrderId != null &&
+        String(o.Id) === String(shopOrderId) &&
+        String((o.Seller && o.Seller.Platform) || '').toLowerCase() === want
+    );
+    if (hit) return hit;
+    const totalPages = (j && j.Paging && j.Paging.TotalPages) || 0;
+    if (!rows.length || page >= totalPages) break;
+  }
+  return null;
+}
+
+/**
+ * Carry one Shopify refund or cancellation over to Billbee.
+ *
+ * Returns { action, why, orderNumber, billbeeOrderId }. Throws only when Billbee
+ * cannot be reached; an order that is not there is an outcome, not an error —
+ * the shop also sells things Billbee never imported.
+ */
+async function applyShopifyCancellation(cfg, topic, payload) {
+  const request = shopifyCancelRequest(topic, payload);
+  if (!request) return { action: 'none', why: 'nothing to do for ' + topic };
+  const order = await _billbeeFindShopOrder(cfg, 'Shopify', request.shopOrderId);
+  if (!order) return { action: 'none', why: 'not in Billbee' };
+  const decision = billbeeShopCancelDecision(order, request);
+  const out = { ...decision, orderNumber: order.OrderNumber || null, billbeeOrderId: String(order.BillBeeOrderId) };
+  const path = '/orders/' + encodeURIComponent(order.BillBeeOrderId);
+  if (decision.action === 'cancel') {
+    await _billbeeFetch(
+      cfg,
+      path + '/orderstate',
+      { method: 'PUT', body: JSON.stringify({ NewStateId: 8 }) },
+      'Billbee Storno'
+    );
+  } else if (decision.action === 'tag') {
+    const has = (Array.isArray(order.Tags) ? order.Tags : []).includes(BILLBEE_SHOP_CANCEL_TAG);
+    // POST attaches, PUT would replace the tags the merchant's own rules set.
+    if (!has) {
+      await _billbeeFetch(
+        cfg,
+        path + '/tags',
+        { method: 'POST', body: JSON.stringify({ Tags: [BILLBEE_SHOP_CANCEL_TAG] }) },
+        'Billbee Tag'
+      );
+    }
+  }
+  return out;
+}
+
 function getChannelProvider(channel) {
   if (channel === 'ebay') return ebay;
   if (channel === 'etsy') return etsy;
@@ -864,6 +1015,11 @@ module.exports = {
   ebay,
   billbee,
   billbeeCredentialProblem,
+  BILLBEE_SHOP_CANCEL_TAG,
+  shopifyHmacOk,
+  shopifyCancelRequest,
+  billbeeShopCancelDecision,
+  applyShopifyCancellation,
   _normalizeEtsy,
   _normalizeEbay,
   _normalizeBillbee,

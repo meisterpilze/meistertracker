@@ -87,7 +87,8 @@ describe('the login gate and the handlers it exempts', () => {
   const faelle = [
     ['GET', '/api/health'],
     ['POST', '/api/csp-reports'],
-    ['POST', '/api/webhook/github']
+    ['POST', '/api/webhook/github'],
+    ['POST', '/api/webhook/shopify']
   ];
   for (const [method, pfad] of faelle) {
     it(method + ' ' + pfad + '?x reaches its handler, as the gate assumes', () => {

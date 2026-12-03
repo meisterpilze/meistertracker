@@ -114,6 +114,9 @@ HTTP_REDIRECT_PORT=80
 # HARVEST_WEBHOOK_URL=https://example.org/harvest
 # HARVEST_WEBHOOK_SECRET=<long-random-string>
 
+# Shopify refunds and cancellations to Billbee: see Section 16. Unset means off.
+# SHOPIFY_WEBHOOK_SECRET=<your-token>
+
 # Photos. Experiment photos keep their full-resolution original (a few MB
 # each) next to the 1280 px picture the app shows. The folder cap is the
 # outer bound (default 100 GB); what protects the disk is the free space
@@ -1129,6 +1132,36 @@ The timestamp check is the half that stops replays; without it a captured reques
 | The Pickups page stays empty although the receiver sends some | Look at *Send one now*: it reports both the reply error and how many entries were dropped. Dropped entries usually mean no usable `id`, or a `from`/`to` carrying an offset — those must be local wall-clock, with the zone in `zone`. |
 | The receiver keeps resending a pickup it was told about | It is only confirmed after a push that succeeded. Check the feed is actually delivering; a failed push deliberately confirms nothing. |
 | A cancelled pickup is still on the Pickups page | The receiver has to name it in `pickupsCancelled` — there is no route into this machine for it to delete anything. It should repeat that until the id comes back in `pickupsDone`. |
+
+## 16. Shopify Refunds and Cancellations to Billbee (Optional)
+
+For a shop on Shopify whose orders are handled in Billbee. Billbee imports an order from the shop once and does not look at it again, so an order that is refunded or cancelled in Shopify stays open in Billbee until somebody sets it to "Storniert" there as well. With this switched on, Shopify tells the server, and the server makes that change.
+
+What happens to the Billbee order:
+
+| The order in Billbee | Result |
+| --- | --- |
+| Open, no label bought | Set to "Storniert" |
+| A label is bought, or it is "Gepackt" | Tagged `IM SHOP STORNIERT - Etikett loeschen, nicht versenden`, and every admin gets a notification. The state stays, so a person deletes the label |
+| Shipped, or cancelled already | Nothing |
+| Refunded in part | Nothing. Only a refund of the whole order total cancels it |
+
+Several partial refunds that add up to the whole order are not added up; cancel such an order in Billbee by hand.
+
+**Setup**
+
+1. In the Shopify admin, open **Settings > Notifications > Webhooks** and create two webhooks, format JSON, both to `https://<your-domain>/api/webhook/shopify`:
+   - Event **Refund create**
+   - Event **Order cancellation**
+2. The same page shows the key your webhooks are signed with. Put it into `.env`:
+   ```
+   SHOPIFY_WEBHOOK_SECRET=<your-token>
+   ```
+3. Restart the server so that it reads `.env` (see Section 3 for when a restart picks up a changed `.env`).
+
+Billbee has to be connected and switched on under Settings > Kanäle; the server uses that connection. Without the secret the route answers 503 and changes nothing.
+
+The server checks Shopify's signature on every delivery and answers at once; the change in Billbee follows a moment later and is written to the server log with the order number. Nothing else of the delivery is kept, in particular not the buyer's name or address. If Billbee cannot be reached, every admin gets a notification saying so, because Shopify does not send an answered delivery again.
 
 ## Quick Reference
 
