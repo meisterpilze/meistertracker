@@ -9,8 +9,8 @@
 // that got used most did not agree: #dc2626 clears 4.5:1, #ea580c reads 3.56.
 //
 // The "View" button on every non-urgent attention alert was the visible cost —
-// 11px white on #ea580c on a desktop. Same class of defect as the KPI values in
-// test/kpi-kontrast.test.js, and invisible for the same reason: it is a colour
+// 11px white on #ea580c on a desktop. Same class of defect as the KPI values on
+// the old Zahlen overview, and invisible for the same reason: it is a colour
 // somebody chose on purpose, so nothing about it looks like a mistake.
 //
 // This file is the general guard. It finds every place the source puts white

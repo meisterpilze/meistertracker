@@ -2,10 +2,11 @@
 // WCAG-Kontrast, einmal.
 //
 // relLum() und contrast() standen wortgleich in drei Testdateien —
-// kpi-kontrast, weiss-auf-farbe und zonenfarben. Die Rechnung ist nicht der
+// weiss-auf-farbe, zonenfarben und kpi-kontrast (das mit der alten Übersicht
+// unter Zahlen ging). Die Rechnung ist nicht der
 // Punkt; der Punkt ist, dass sie eine Annahme trägt, die man an einer Stelle
 // korrigieren können muss: `substr(i, 2)` für i aus 0,2,4 liest ausschließlich
-// sechsstelliges Hex. kpi-kontrast.test.js sammelt seine Token aber mit
+// sechsstelliges Hex. kpi-kontrast.test.js sammelte seine Token aber mit
 // `#[0-9a-fA-F]{3,8}` ein, und ein drei- oder achtstelliger Wert ergibt dann
 // still NaN — worauf jede Zusicherung dagegen durchgeht, statt zu scheitern.
 //
