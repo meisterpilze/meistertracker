@@ -4474,14 +4474,59 @@ function _bookShelfSpawn(db, batchId, userId) {
     if (!delta) continue;
     const cur = db.prepare('SELECT name, stock FROM shelf_items WHERE id=?').get(itemId);
     if (!cur) continue;
-    const running = cur.stock + delta;
-    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, itemId);
+    // Zurueckgelegt: erst das, was der Boden seit dem Nehmen dazugetan hat.
+    const lift = delta > 0 ? _spawnFloorBack(db, itemId, batchId, delta) : 0;
+    let running = cur.stock + delta;
     db.prepare(
       "INSERT INTO shelf_log(time, item_id, kind, delta, running, ref, user_id) VALUES(?,?,'spawn',?,?,?,?)"
     ).run(now, itemId, delta, running, batchId, userId || null);
-    moves.push({ itemId, name: cur.name, delta, stock: running });
+    if (lift) {
+      running -= lift;
+      db.prepare(
+        "INSERT INTO shelf_log(time, item_id, kind, delta, running, ref, user_id, undone) VALUES(?,?,'undo',?,?,?,?,1)"
+      ).run(now, itemId, -lift, running, batchId, userId || null);
+    }
+    db.prepare('UPDATE shelf_items SET stock=?, updated=? WHERE id=?').run(running, now, itemId);
+    moves.push({ itemId, name: cur.name, delta: delta - lift, stock: running });
   }
   return moves;
+}
+
+// Eine Charge, die mehr nahm, als gebucht war, liess das Fach unter 0; der
+// Boden (floorShelfStock, alle 15 Minuten und vor jeder Buchung am Fach) hob
+// es auf 0, ohne Bezug zur Charge: die fehlenden Beutel waren also doch da.
+// Wird die Charge geloescht, kamen alle ihre Beutel zurueck und der Boden
+// blieb, und im Fach standen Beutel, die es nie gab. Wer zurueckgibt, nimmt
+// darum erst den Boden zurueck, den es seit dem ersten Nehmen dieser Charge
+// gab, hoechstens so viel, wie er zurueckgibt; nichts, wenn seither gezaehlt
+// wurde (das setzt den Bestand neu). Ganz verbrauchte Boden-Zeilen gelten als
+// zurueckgenommen, damit kein Rueckgaengig sie ein zweites Mal abzieht.
+// Gibt zurueck, wie viel abgezogen wird. Ohne eigene Transaktion.
+function _spawnFloorBack(db, itemId, batchId, most) {
+  const draw = db
+    .prepare("SELECT MIN(id) AS id FROM shelf_log WHERE item_id=? AND kind='spawn' AND ref=? AND delta<0")
+    .get(itemId, batchId);
+  if (!draw || draw.id == null) return 0;
+  // Seither gezaehlt: der Bestand ist der gezaehlte, der Boden davor zaehlt nicht mehr.
+  const gezaehlt = db
+    .prepare("SELECT 1 FROM shelf_log WHERE item_id=? AND kind='count' AND undone=0 AND id>? LIMIT 1")
+    .get(itemId, draw.id);
+  if (gezaehlt) return 0;
+  const floors = db
+    .prepare(
+      `SELECT id, delta FROM shelf_log
+        WHERE item_id=? AND kind='floor' AND undone=0 AND ref IS NULL AND delta>0 AND id>?
+        ORDER BY id`
+    )
+    .all(itemId, draw.id);
+  let back = 0;
+  for (const f of floors) {
+    if (back >= most) break;
+    const take = Math.min(f.delta, most - back);
+    back += take;
+    if (take === f.delta) db.prepare('UPDATE shelf_log SET undone=1 WHERE id=?').run(f.id);
+  }
+  return back;
 }
 
 // Alle Chargen auf einmal, fuer den Lauf alle 15 Minuten: faengt, was an den
