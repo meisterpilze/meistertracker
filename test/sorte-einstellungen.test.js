@@ -70,11 +70,13 @@ describe('Pilzsorten als Liste', () => {
   });
 
   it('steht auf der Seite mit "+ Neue Sorte", unter den Knöpfen für das Programm, ohne das Formular', () => {
-    const seite = HTML.slice(HTML.indexOf('id="p-strains"'), HTML.indexOf('id="staemme-card"'));
+    const seite = HTML.slice(HTML.indexOf('id="p-strains"'), HTML.indexOf('<!-- ══ LAB ══ -->'));
     assert.match(seite, /<button type="button" class="btn btn-p" id="ms-neu" data-i18n="strains\.new">/);
     assert.match(seite, /<div class="ms-liste" id="strains-body"><\/div>/);
     assert.ok(seite.indexOf('id="ms-schalter"') < seite.indexOf('id="strains-body"'));
     assert.doesNotMatch(seite, /id="ms-name"|<table/);
+    // Die Karte Stämme ist auch weg: sie stehen im Teil Einstellungen der Sorte.
+    assert.doesNotMatch(seite, /id="staemme-card"|id="st-sorte"/);
   });
 
   it('öffnet mit einer Zeile das Blatt im Teil Einstellungen, mit "+ Neue Sorte" das leere Formular', () => {
@@ -268,5 +270,68 @@ describe('Was die Durchsicht fand (Option C, Phase 4)', () => {
   it('lässt in der Liste die zweite Zeile vor dem Pfeil enden, und die drei Teile passen auf 320 px', () => {
     assert.match(CSS, /\.ms-zeile-unter \{[^}]*grid-column: 1 \/ 3;/);
     assert.match(CSS, /@media \(max-width: 374px\) \{\s*\.sorte-teil \{\s*gap: 4px;\s*padding: 0 8px;/);
+  });
+});
+
+describe('Die Stämme einer Sorte, im Teil Einstellungen', () => {
+  // Sie standen in einer Karte unten auf Pilzsorten, alle Sorten untereinander.
+  function blatt({ staemme = [], batches = [], cultures = [], getippt = {} } = {}) {
+    return new Function(
+      'STAEMME',
+      'batches',
+      'cultures',
+      'GETIPPT',
+      `const t = (k, p) => (p ? k + JSON.stringify(p) : k);
+       const esc = (s) => String(s);
+       const _stammGetippt = GETIPPT;
+       const staemmeFor = (id) => STAEMME.filter((s) => s.strainId === id);
+       ${_hf('stammNameSauber', APP)}
+       ${_hf('stammGleich', APP)}
+       ${_hf('_stammZaehler', APP)}
+       ${_hf('stammBlattHtml', APP)}
+       return stammBlattHtml;`
+    )(staemme, batches, cultures, getippt);
+  }
+  const MS = { id: 1, name: 'Testart Alpha' };
+
+  it('zeigt ihre Stämme mit Verwendung, Umbenennen und Löschen, und ein Feld für einen neuen', () => {
+    const h = blatt({
+      staemme: [{ id: 7, strainId: 1, name: 'Teststamm A' }],
+      batches: [{ strainId: 1, strainText: 'Teststamm A' }]
+    })(MS);
+    assert.match(h, /^<div class="sl-einst-staemme"><div class="sl-einst-t">stamm\.manage<\/div>/);
+    assert.match(h, /Teststamm A<span class="fs-meta stamm-use">stamm\.used\{"n":1\}<\/span>/);
+    assert.match(h, /data-st-act="rename" data-id="7"/);
+    assert.match(h, /data-st-act="delete" data-id="7"/);
+    assert.match(h, /<input type="text" maxlength="60" autocomplete="off" data-st-neu="1" value=""/);
+    assert.match(h, /data-st-act="add" data-sorte="1">stamm\.add</);
+  });
+
+  it('bietet an, was an Chargen steht, aber nicht in der Liste, und sagt, wenn es keine gibt', () => {
+    const vorschlag = blatt({ batches: [{ strainId: 1, strainText: 'Teststamm B' }] })(MS);
+    assert.match(vorschlag, /data-st-act="adopt" data-sorte="1" data-name="Teststamm B"/);
+    const leer = blatt()(MS);
+    assert.match(leer, /<div class="fs-meta stamm-leer">stamm\.empty<\/div>/);
+    assert.match(leer, /data-st-neu="1"/, 'auch ohne Stämme ein Feld für den ersten');
+  });
+
+  it('behält, was im Feld getippt ist, wenn das Blatt neu gezeichnet wird', () => {
+    assert.match(blatt({ getippt: { 1: 'Teststamm C' } })(MS), /data-st-neu="1" value="Teststamm C"/);
+  });
+
+  it('legt mit dem Knopf und mit Enter an, und zeichnet nach jeder Änderung den offenen Teil neu', () => {
+    assert.match(
+      APP,
+      /else if \(b\.dataset\.stAct === 'add'\) stammBlattAnlegen\(parseInt\(b\.dataset\.sorte, 10\)\);/
+    );
+    assert.match(
+      APP,
+      /const inp = e\.target\.closest\('\[data-st-neu\]'\);\s*if \(!inp\) return;\s*e\.preventDefault\(\);\s*stammBlattAnlegen\(/
+    );
+    assert.match(APP, /if \(inp\) _stammGetippt\[inp\.dataset\.stNeu\] = inp\.value;/);
+    const neu = _hf('renderStaemme', APP);
+    assert.match(neu, /if \(_lbSheet && _lbSheet\.teil === 'einstellungen'\) lbSheetRender\(\);/);
+    assert.match(neu, /if \(_chTeil === 'einstellungen' && document\.getElementById\('p-batch'\)/);
+    assert.match(_hf('sorteEinstHtml', APP), /<\/dl>` \+\s*\/\/[^\n]*\n\s*stammBlattHtml\(ms\) \+/);
   });
 });
