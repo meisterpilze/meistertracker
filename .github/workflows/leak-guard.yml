@@ -7,10 +7,7 @@ name: Leak guard
 # one that reads titles, bodies and comments, which nothing else ever looked at.
 
 on:
-  # Prose surfaces. `pull_request_target` rather than `pull_request` on purpose;
-  # see the note on the prose job below.
-  pull_request_target:
-    types: [opened, edited, reopened]
+  # Prose surfaces.
   issues:
     types: [opened, edited]
   issue_comment:
@@ -19,9 +16,12 @@ on:
     types: [created, edited]
   pull_request_review:
     types: [submitted, edited]
-  # Code surfaces.
+  # A pull request is both: its title and body (prose), and its commit messages
+  # (content). `edited` is a change of the title, the body or the base, and
+  # carries no new commits. Not `pull_request_target`: see the prose job.
   pull_request:
-    branches: [main]
+    types: [opened, edited, reopened, synchronize]
+  # Code surfaces.
   push:
     branches: [main]
 
@@ -31,10 +31,13 @@ permissions: {}
 # A run may be cancelled only by a newer run over the same text, so the group
 # names both the trigger and the thing it reads.
 #
-# The trigger, because opening a pull request fires `pull_request` and
-# `pull_request_target` at the same moment. Keyed on the number alone, the later
-# of the two cancelled the earlier, and that pull request's commit messages, or
-# its title and body, were never scanned.
+# The trigger, because two triggers can carry the same number: a comment id may
+# equal a pull request's, and each run reads only its own text.
+#
+# For a pull request, also whether it was an edit. An edit reads the title and
+# body and no commits, so it must not cancel a run that is still reading a
+# push's commit messages: those would never be scanned. Every other pull
+# request run reads both in full.
 #
 # The thing, as narrowly as each run reads it. A newer run over a pull request
 # or an issue reads the whole of it again — the full body, the full
@@ -43,30 +46,30 @@ permissions: {}
 # `before..after`; nothing later covers either, so each gets a group of its own.
 # A review with several inline comments fires them all in the same second.
 concurrency:
-  group: leak-guard-${{ github.event_name }}-${{ github.event.comment.id || github.event.review.id || github.event.pull_request.number || github.event.issue.number || github.sha }}
+  group: leak-guard-${{ github.event_name == 'pull_request' && github.event.action == 'edited' && 'pull_request_edited' || github.event_name }}-${{ github.event.comment.id || github.event.review.id || github.event.pull_request.number || github.event.issue.number || github.sha }}
   cancel-in-progress: true
 
 jobs:
   # Titles, bodies, comments and reviews — the surfaces that leak.
   #
-  # On the `pull_request_target` trigger: ci.yml deliberately avoids it, and that
-  # reasoning still holds there, because ci.yml checks out and executes pull
-  # request code. This job does neither. It checks out main, never the head ref,
-  # never runs `npm ci` (the scanner has no dependencies), and reads nothing but
-  # the event payload. What it gains is the reason a guard needs it at all: a
-  # `pull_request` workflow runs in the version from the contributor's branch,
-  # so the person it is meant to check can edit or delete it. `pull_request_target`
-  # always runs the copy on main.
+  # A pull request's title and body come in on `pull_request`, on every action:
+  # a push may cancel the run of the opening (see concurrency above), so each
+  # run reads the text again. This was `pull_request_target`, which always runs
+  # main's copy of this file. Since 2 December 2026 GitHub blocks that trigger
+  # on public repositories unless an Actions policy allows it, and every run
+  # failed at startup; GitHub's advice is `pull_request` wherever the job does
+  # not need the other.
   #
-  # The two review triggers have no `_target` twin. GitHub runs them from the
-  # pull request's merge commit, so for them this file is the pull request's
-  # own copy, and on a pull request from a fork the token is read-only. The
-  # checkout below still takes main, so the scanner and the code that decides
-  # what to redact are main's on every trigger. What a fork's review run cannot
-  # do is write: it fails, and the redaction is left to a maintainer.
+  # What changes: `pull_request` and the two review triggers run the pull
+  # request's merge commit, so for them this file is the branch's own copy, and
+  # its author could edit it. The guard is there for a slip, not for someone who
+  # means to publish, so that is accepted. The checkout below still takes main,
+  # so the scanner and the code that decides what to redact are main's on every
+  # trigger. On a pull request from a fork the token is read-only: the run
+  # finds and fails, and the redaction is left to a maintainer.
   prose:
     if: >-
-      github.event_name == 'pull_request_target' ||
+      github.event_name == 'pull_request' ||
       github.event_name == 'issues' ||
       github.event_name == 'issue_comment' ||
       github.event_name == 'pull_request_review_comment' ||
@@ -100,8 +103,11 @@ jobs:
 
   # Files and commit messages. `npm test` covers the tree as well, on purpose —
   # this job repeats it so the guard still holds if that test is ever changed.
+  # On pull requests into main, as before; an edit brings no commits.
   content:
-    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    if: >-
+      github.event_name == 'push' ||
+      (github.event_name == 'pull_request' && github.event.action != 'edited' && github.base_ref == 'main')
     runs-on: ubuntu-latest
     permissions:
       contents: read

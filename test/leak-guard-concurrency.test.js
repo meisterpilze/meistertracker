@@ -4,10 +4,12 @@
 // the newer run reads everything the older one would have; otherwise a scan
 // simply never happens, and all that is left of it is a cancelled check.
 //
-// Opening a pull request fires `pull_request` (the commit messages) and
-// `pull_request_target` (the title and body) at the same moment. While the
-// group was named after the number alone, the later run cancelled the earlier,
-// and most pull requests lost one of their two scans that way.
+// A pull request's runs read its title and body and, except on an edit, its
+// commit messages. An edit that cancelled a run still reading a push's commits
+// would leave those commits unread, so an edit has a group of its own. (Before
+// the guard moved to `pull_request`, the title and body came in on
+// `pull_request_target` at the same moment as the commits, and while the group
+// was named after the number alone one of the two scans was lost that way.)
 //
 // These tests evaluate the real group expression from the workflow file against
 // the context each trigger delivers, and check the rule from both sides: runs
@@ -35,17 +37,35 @@ function concurrencyBlock() {
   return block;
 }
 
-// Just enough of the Actions expression language for this key: `github.*`
-// paths joined by `||`, which yields the first truthy operand. Anything else
-// fails here instead of being evaluated wrongly.
+// Just enough of the Actions expression language for this key, with its
+// meaning: `a || b` is the first truthy operand, `a && b` the first falsy one or
+// else the last, and `a == 'x'` a comparison. Operands are `github.*` paths and
+// 'quoted' strings; no parentheses. Anything else fails here instead of being
+// evaluated wrongly.
 function evaluate(expression, github) {
+  const term = (src) => {
+    const s = src.trim();
+    const eq = s.match(/^(\S+)\s*(==|!=)\s*(\S+)$/);
+    if (eq) return (term(eq[1]) === term(eq[3])) === (eq[2] === '==');
+    const lit = s.match(/^'([^']*)'$/);
+    if (lit) return lit[1];
+    assert.match(s, /^github(\.\w+)+$/, `cannot evaluate \`${s}\` here; extend evaluate()`);
+    return s
+      .split('.')
+      .slice(1)
+      .reduce((obj, key) => (obj == null ? undefined : obj[key]), github);
+  };
+  const and = (src) => {
+    let value;
+    for (const part of src.split('&&')) {
+      value = term(part);
+      if (!value) return value;
+    }
+    return value;
+  };
   return expression.replace(/\$\{\{(.*?)\}\}/g, (_, inner) => {
-    for (const operand of inner.split('||').map((s) => s.trim())) {
-      assert.match(operand, /^github(\.\w+)+$/, `cannot evaluate \`${operand}\` here; extend evaluate()`);
-      const value = operand
-        .split('.')
-        .slice(1)
-        .reduce((obj, key) => (obj == null ? undefined : obj[key]), github);
+    for (const operand of inner.split('||')) {
+      const value = and(operand);
       if (value) return String(value);
     }
     return '';
@@ -65,12 +85,6 @@ const on = {
     ref: `refs/pull/${number}/merge`,
     sha: `merge-${number}-${head}`,
     event: { action, number, pull_request: { number, head: { sha: head } } }
-  }),
-  pullRequestTarget: (number, action, body) => ({
-    event_name: 'pull_request_target',
-    ref: 'refs/heads/main',
-    sha: MAIN,
-    event: { action, number, pull_request: { number, body } }
   }),
   issue: (number, action, body) => ({
     event_name: 'issues',
@@ -105,8 +119,13 @@ const on = {
 };
 
 describe('leak-guard: which runs may cancel each other', () => {
-  it('keeps the two scans of a newly opened pull request apart', () => {
-    assert.notEqual(group(on.pullRequest(7, 'opened', 'aaa1')), group(on.pullRequestTarget(7, 'opened', 'body')));
+  it('keeps an edit of a pull request apart from the runs that read its commits', () => {
+    // The edit reads the title and body only. Had it cancelled the push's run,
+    // those commit messages would never have been read.
+    const edit = group(on.pullRequest(7, 'edited', 'bbb2'));
+    assert.notEqual(edit, group(on.pullRequest(7, 'synchronize', 'bbb2')));
+    assert.notEqual(edit, group(on.pullRequest(7, 'opened', 'aaa1')));
+    assert.notEqual(edit, group(on.pullRequest(7, 'reopened', 'bbb2')));
   });
 
   it('never puts two triggers in one group, even where their numbers coincide', () => {
@@ -114,7 +133,7 @@ describe('leak-guard: which runs may cancel each other', () => {
     // tells the two runs apart.
     const groups = [
       on.pullRequest(7, 'opened', 'aaa1'),
-      on.pullRequestTarget(7, 'opened', 'body'),
+      on.pullRequest(7, 'edited', 'aaa1'),
       on.issue(7, 'opened', 'body'),
       on.issueComment(7, 7),
       on.reviewComment(7, 7),
@@ -128,8 +147,9 @@ describe('leak-guard: which runs may cancel each other', () => {
     // Each of these re-reads the whole thing: the body as it is now, or all of
     // base..head, so the older run has nothing left to add.
     assert.equal(CANCEL, 'true');
-    assert.equal(group(on.pullRequestTarget(7, 'opened', 'first')), group(on.pullRequestTarget(7, 'edited', 'second')));
+    assert.equal(group(on.pullRequest(7, 'edited', 'aaa1')), group(on.pullRequest(7, 'edited', 'aaa1')));
     assert.equal(group(on.pullRequest(7, 'opened', 'aaa1')), group(on.pullRequest(7, 'synchronize', 'bbb2')));
+    assert.equal(group(on.pullRequest(7, 'synchronize', 'bbb2')), group(on.pullRequest(7, 'reopened', 'bbb2')));
     assert.equal(group(on.issue(8, 'opened', 'first')), group(on.issue(8, 'edited', 'second')));
     assert.equal(group(on.issueComment(7, 101)), group(on.issueComment(7, 101, 'edited')));
     assert.equal(group(on.review(7, 301)), group(on.review(7, 301, 'edited')));

@@ -29,7 +29,7 @@ const USER = { login: 'someone', type: 'User' };
 
 // The payload each trigger delivers, cut down to what the guard reads.
 const PAYLOADS = {
-  pull_request_target: (text) => ({ pull_request: { number: 7, title: 'A title', body: text } }),
+  pull_request: (text) => ({ pull_request: { number: 7, title: 'A title', body: text } }),
   issues: (text) => ({ issue: { number: 8, title: 'A title', body: text } }),
   issue_comment: (text) => ({ issue: { number: 7 }, comment: { id: 101, body: text, user: USER } }),
   pull_request_review_comment: (text) => ({
@@ -115,7 +115,7 @@ describe('leak-guard prose: a review', () => {
 describe('leak-guard prose: every surface', () => {
   it('writes each surface back through its own endpoint, then comments on its thread', async () => {
     const expected = {
-      pull_request_target: ['pulls.update', { pull_number: 7, title: 'A title', body: REDACTED }, 7],
+      pull_request: ['pulls.update', { pull_number: 7, title: 'A title', body: REDACTED }, 7],
       issues: ['issues.update', { issue_number: 8, title: 'A title', body: REDACTED }, 8],
       issue_comment: ['issues.updateComment', { comment_id: 101, body: REDACTED }, 7],
       pull_request_review_comment: ['pulls.updateReviewComment', { comment_id: 201, body: REDACTED }, 7],
@@ -157,7 +157,7 @@ describe('leak-guard prose: what the redaction left', () => {
   it('replaces a postal address, not only reports it', async () => {
     // scan() flagged addresses and redact() had no rule for them, so this wrote
     // the body back unchanged and commented that it had been replaced.
-    const { calls, log } = await run('pull_request_target', PAYLOADS.pull_request_target(ADDRESS));
+    const { calls, log } = await run('pull_request', PAYLOADS.pull_request(ADDRESS));
     assert.deepEqual(
       calls.map((c) => c.name),
       ['pulls.update', 'issues.createComment']
@@ -174,7 +174,7 @@ describe('leak-guard prose: what the redaction left', () => {
     leakScan.redact = (text) => text;
     let result;
     try {
-      result = await run('pull_request_target', PAYLOADS.pull_request_target(LEAK));
+      result = await run('pull_request', PAYLOADS.pull_request(LEAK));
     } finally {
       leakScan.redact = real;
     }
@@ -214,10 +214,27 @@ describe('leak-guard workflow: triggers and the prose job', () => {
   const accepts = (job) =>
     [...jobs[job].split(/^\s+runs-on:/m)[0].matchAll(/github\.event_name == '([a-z_]+)'/g)].map((m) => m[1]);
 
-  it('hands every trigger to exactly one job', () => {
-    // A trigger no job accepts runs, reads nothing, and passes.
+  it('hands every trigger to one job, and a pull request to both', () => {
+    // A trigger no job accepts runs, reads nothing, and passes. A pull request
+    // carries prose (its title and body) and content (its commits).
     const accepted = Object.keys(jobs).flatMap(accepts);
-    assert.deepEqual([...accepted].sort(), [...triggers].sort());
+    assert.deepEqual([...accepted].sort(), [...triggers, 'pull_request'].sort());
+    assert.deepEqual(
+      Object.keys(jobs).filter((job) => accepts(job).includes('pull_request')),
+      ['prose', 'content']
+    );
+  });
+
+  it('has no pull_request_target, which GitHub blocks on a public repository', () => {
+    // Since 2 December 2026 every run of it failed at startup, and no pull
+    // request's title or body was read.
+    assert.ok(!triggers.includes('pull_request_target'));
+    assert.ok(!Object.keys(jobs).flatMap(accepts).includes('pull_request_target'));
+  });
+
+  it('reads the commits of a pull request, but not on an edit, which brings none', () => {
+    assert.match(jobs.content, /github\.event\.action != 'edited'/);
+    assert.doesNotMatch(jobs.prose.split(/^\s+runs-on:/m)[0], /github\.event\.action/);
   });
 
   it('has an entry for every trigger the prose job is handed', () => {
