@@ -63,7 +63,7 @@ describe('Sorte aus und wieder an (Server)', () => {
   beforeEach(() => {
     ({ db: d, path: p } = tmpDb());
     sid = Number(db.createMushroomStrain(d, { name: 'Testpilz', kuerzel: 'TP', tentMaxDays: 20, incMaxDays: 30 }));
-    // Die Grenzen stehen schon lange: die Woche Schonfrist ist vorbei.
+    // Die Grenzen stehen schon lange: die Nachfrist ab dem Eintragen ist vorbei.
     d.prepare('UPDATE mushroom_strains SET limits_set = ? WHERE id = ?').run(ago(100), sid);
   });
   afterEach(() => {
@@ -91,14 +91,14 @@ describe('Sorte aus und wieder an (Server)', () => {
     assert.equal(db.autoBookOuts(d, NOW).length, 0, 'nicht sofort');
     const f = fristen();
     assert.equal(f.get(zelt[0]).limitAt, spaeter(14).getTime(), 'Fruchtzelt: zwei Wochen ab dem Anschalten');
-    // In der Inkubation zählt das Anschalten wie ein "Noch da": der nächste Check
-    // wird übersprungen. NOW ist Sonntag, der 1.3.2026, der letzte Tag der Woche ab
-    // dem 23.2.: gefragt am Montag, dem 9.3., ausgebucht ohne Antwort am 16.3., je um
-    // 0 Uhr Ortszeit.
-    assert.equal(f.get(inc[0]).askAt, new Date(2026, 2, 9).getTime(), 'gefragt im übernächsten Check');
-    assert.equal(f.get(inc[0]).outAt, new Date(2026, 2, 16).getTime(), 'ausgebucht eine Woche nach dem Check');
-    assert.equal(db.autoBookOuts(d, new Date(2026, 2, 15, 12)).length, 2, 'dann die beiden im Fruchtzelt');
-    assert.equal(db.autoBookOuts(d, new Date(f.get(inc[0]).outAt)).length, 1, 'und der in der Inkubation');
+    // In der Inkubation zählt das Anschalten wie ein "Noch da": zwei Wochen nicht
+    // über der Zeit, ausgebucht vier Wochen danach. Ohne das wäre der Beutel,
+    // seit 40 Tagen da bei 30 erlaubten, in 18 Tagen weg.
+    assert.equal(f.get(inc[0]).limitAt, spaeter(14).getTime(), 'Inkubation: zwei Wochen wie ein "Noch da"');
+    assert.equal(f.get(inc[0]).outAt, spaeter(42).getTime(), 'ausgebucht vier Wochen danach');
+    assert.equal(db.autoBookOuts(d, spaeter(14)).length, 2, 'dann die beiden im Fruchtzelt');
+    assert.equal(db.autoBookOuts(d, spaeter(41)).length, 0);
+    assert.equal(db.autoBookOuts(d, spaeter(42)).length, 1, 'und der in der Inkubation');
   });
 
   it('wieder an: ein Beutel, der noch länger Zeit hat, behält seine Frist', () => {

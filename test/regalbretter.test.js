@@ -265,24 +265,28 @@ describe('Regalbretter: was die App von selbst ausbucht', () => {
     assert.equal(db.autoBookOuts(d, NOW).length, 0);
   });
 
-  // NOW ist Sonntag, der 1.3.2026, 11 Uhr Ortszeit. Der Montags-Check ist der
-  // 2.3. um 0 Uhr Ortszeit, der nächste der 9.3.
-  const MONTAG = new Date(2026, 2, 2);
+  const tage = (n) => new Date(NOW.getTime() + n * DAY);
+  // NOW ist Sonntag, der 1.3.2026, 11 Uhr Ortszeit; der Montag danach der 2.3.,
+  // der nächste der 9.3.
   const MONTAG_DANACH = new Date(2026, 2, 9);
   const SONNTAG_SPAET = new Date(2026, 2, 8, 23);
 
-  it('in der Inkubation: gefragt am Montag danach, ausgebucht eine Woche später, ohne zweite Frage', () => {
+  // Ein langsamer Beutel bleibt oft zwei Wochen länger stehen. Vorher fragte
+  // ein Montags-Check "Noch da?" und buchte eine Woche später aus, ein bis zwei
+  // Wochen nach der Höchstzeit; die Liste arbeitete niemand ab.
+  it('in der Inkubation: vier Wochen nach der Hoechstzeit ausgebucht, ohne Frage', () => {
     const bags = charge(d, sid, 'TP-010126-01', 1, 34);
     stelle(d, bags, 'TP-010126-01', 'INC_R1:1', 34);
     const [f] = db.brettFristen(d);
     assert.equal(f.kind, 'inc');
     assert.equal(f.limitAt, NOW.getTime() - 4 * DAY, 'Hoechstzeit seit vier Tagen vorbei');
-    assert.equal(f.askAt, MONTAG.getTime(), 'gefragt wird im naechsten Montags-Check');
-    assert.equal(f.outAt, MONTAG_DANACH.getTime(), 'ausgebucht eine Woche nach dem Check');
+    assert.equal(f.outAt, NOW.getTime() + 24 * DAY, 'vier Wochen danach');
+    assert.equal(f.askAt, undefined, 'kein Montag, an dem jemand gefragt wird');
     assert.equal(db.autoBookOuts(d, NOW).length, 0);
-    assert.equal(db.autoBookOuts(d, SONNTAG_SPAET).length, 0, 'die ganze Woche des Checks nicht');
-    assert.equal(db.autoBookOuts(d, MONTAG_DANACH).length, 1);
-    assert.deepEqual(db.listAutoBookouts(d), [], 'die Frage war der Check, eine zweite gibt es nicht');
+    assert.equal(db.autoBookOuts(d, MONTAG_DANACH).length, 0, 'eine Woche danach steht er noch');
+    assert.equal(db.autoBookOuts(d, tage(23)).length, 0);
+    assert.equal(db.autoBookOuts(d, tage(24)).length, 1);
+    assert.deepEqual(db.listAutoBookouts(d), [], 'niemand wird danach gefragt');
     assert.equal(d.prepare('SELECT resolved FROM auto_bookouts').get().resolved, 'silent');
   });
 
@@ -291,17 +295,17 @@ describe('Regalbretter: was die App von selbst ausbucht', () => {
     stelle(d, bags, 'TP-010126-01', 'INC_R1:1', 90);
     d.prepare('UPDATE mushroom_strains SET limits_set = ?').run(NOW.toISOString());
     assert.equal(db.autoBookOuts(d, NOW).length, 0);
-    assert.equal(db.autoBookOuts(d, SONNTAG_SPAET).length, 0);
-    assert.equal(db.autoBookOuts(d, MONTAG_DANACH).length, 3);
+    assert.equal(db.autoBookOuts(d, tage(27)).length, 0);
+    assert.equal(db.autoBookOuts(d, tage(28)).length, 3);
   });
 
-  it('im Zelt: ohne Antwort gilt das Ausbuchen eine Woche nach dem Check als "Stimmt"', () => {
+  it('im Zelt: die Zeile bleibt eine Woche nach dem Montag danach offen, dann gilt sie als "Stimmt"', () => {
     const bags = charge(d, sid, 'TP-010126-01', 1, 60);
     stelle(d, bags, 'TP-010126-01', 'TENT1', 25);
     assert.equal(db.autoBookOuts(d, NOW).length, 1);
-    assert.equal(db.listAutoBookouts(d).length, 1, 'offen fuer den Check am Montag');
+    assert.equal(db.listAutoBookouts(d).length, 1, 'offen: Zelt zählen holt sie zuerst zurück');
     db.autoBookOuts(d, SONNTAG_SPAET);
-    assert.equal(db.listAutoBookouts(d).length, 1, 'die Woche des Checks lang');
+    assert.equal(db.listAutoBookouts(d).length, 1, 'die Woche ab dem Montag lang');
     assert.deepEqual(db.autoBookOuts(d, MONTAG_DANACH), [], 'nichts Neues ausgebucht');
     assert.equal(db.listAutoBookouts(d).length, 0);
     assert.equal(d.prepare('SELECT resolved FROM auto_bookouts').get().resolved, 'silent');
@@ -314,26 +318,15 @@ describe('Regalbretter: was die App von selbst ausbucht', () => {
     assert.equal(db.brettFristen(d)[0].limitAt, NOW.getTime() + 5 * DAY);
   });
 
-  it('"Noch da" ueberspringt einen Check: gefragt wird im uebernaechsten', () => {
+  it('"Noch da" in der Inkubation: zwei Wochen nicht mehr ueber der Zeit, ausgebucht vier Wochen danach', () => {
     const bags = charge(d, sid, 'TP-010126-01', 1, 34);
     stelle(d, bags, 'TP-010126-01', 'INC_R1:1', 34);
-    // NOW ist Sonntag, der 1.3., der letzte Tag der Woche ab Montag, dem 23.2.:
-    // zwei Wochen nach deren Anfang ist Montag, der 9.3.
     assert.equal(db.confirmStillThere(d, [bags[0], 'GIBTS-NICHT'], null, NOW), 1);
     const [f] = db.brettFristen(d);
-    assert.equal(f.limitAt, MONTAG_DANACH.getTime());
-    assert.equal(f.askAt, MONTAG_DANACH.getTime());
+    assert.equal(f.limitAt, NOW.getTime() + 14 * DAY);
+    assert.equal(f.outAt, NOW.getTime() + 42 * DAY);
     assert.deepEqual(Object.keys(db.listStillThere(d, NOW)), bags);
     assert.ok('stillThere' in db.readAll(d), '/api/data traegt die Bestaetigungen mit');
-  });
-
-  it('"Noch da" am Montag um 9 Uhr: wieder gefragt genau zwei Montage spaeter, nicht drei', () => {
-    const bags = charge(d, sid, 'TP-010126-01', 1, 34);
-    stelle(d, bags, 'TP-010126-01', 'INC_R1:1', 34);
-    db.confirmStillThere(d, bags, null, new Date(2026, 2, 2, 9));
-    const [f] = db.brettFristen(d);
-    assert.equal(f.askAt, new Date(2026, 2, 16).getTime());
-    assert.equal(f.outAt, new Date(2026, 2, 23).getTime());
   });
 
   it('kontaminierte Beutel und Arten ohne Zahl haben keine Frist', () => {
@@ -346,7 +339,7 @@ describe('Regalbretter: was die App von selbst ausbucht', () => {
   });
 
   it('"Stimmt" laesst sie draussen, "Noch da" stellt sie zurueck an ihren Platz', () => {
-    // Im Zelt: dort bucht die App ohne Frage aus, und der Check fragt danach.
+    // Im Zelt: dort bucht die App ohne Frage aus; Zelt zählen stellt so zurück.
     const bags = charge(d, sid, 'TP-010126-01', 2, 60);
     stelle(d, bags, 'TP-010126-01', 'TENT1', 25);
     const out = db.autoBookOuts(d, NOW);

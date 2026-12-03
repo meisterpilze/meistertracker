@@ -1789,15 +1789,16 @@ function checkLabFach() {
   }
 }
 // Regalbretter (v122): was laenger steht, als seine Art erlaubt, bucht die App
-// selbst aus (db.autoBookOuts) und zeigt es, bis jemand "Stimmt" oder "Noch da"
-// sagt. Laeuft mit den anderen Pruefungen; der naechste Lauf findet nichts
-// mehr, weil ein ausgebuchter Beutel keinen Platz mehr hat. Eine Worktree-Kopie
-// bucht nichts, wie dort.
+// selbst aus (db.autoBookOuts), ohne zu fragen: in der Inkubation vier Wochen
+// nach der Grenze, im Fruchtzelt am Ende der Zeit. Laeuft mit den anderen
+// Pruefungen; der naechste Lauf findet nichts mehr, weil ein ausgebuchter Beutel
+// keinen Platz mehr hat. Eine Worktree-Kopie bucht nichts, wie dort.
 function checkBrettFristen() {
   try {
     const out = db.autoBookOuts(database);
-    // Auch ein Lauf, der nur Zeilen geschlossen hat (Montags-Check: eine Woche
-    // ohne Antwort), ändert, was die Telefone zeigen: also Bescheid geben.
+    // Auch ein Lauf, der nur Zeilen geschlossen hat (eine Ausbuchung im
+    // Fruchtzelt, eine Woche nach ihrem Montag), ändert, was die Telefone
+    // haben: also Bescheid geben.
     const geschlossen = out.geschlossen || 0;
     if (!out.length && !geschlossen) return;
     log('info', 'Bags booked out after their time', { bags: out.length, closed: geschlossen });

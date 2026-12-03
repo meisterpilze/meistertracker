@@ -13658,22 +13658,9 @@ button.wk-an-zeile:active {
 .wk-bretter-h:first-child {
   margin-top: 0;
 }
-.wk-bretter-hint {
-  margin: -2px 0 6px;
-}
-/* Montags-Check (renderMontagsCheck): einmal die Woche, über "Regale und
-   Fruchtzelt". Gelb und umrandet, weil es die eine Stelle ist, die nach einer
-   Antwort fragt — und weil sie nicht jeden Tag dasteht, darf sie auffallen. */
-.wk-teil-montag {
-  margin: 24px 0;
-  padding: 14px 16px;
-  border: 2px solid var(--c-amber-border);
-  border-radius: 14px;
-  background: var(--c-amber-light);
-}
 /* Charge prüfen (renderChargePruefen, v129): rot umrandet, weil ein
-   kontaminierter Beutel die Nachbarn angesteckt haben kann und das nicht bis
-   Montag wartet. Je Platz eine Zeile: wo, und wie viele. */
+   kontaminierter Beutel die Nachbarn angesteckt haben kann. Je Platz eine
+   Zeile: wo, und wie viele. */
 .wk-teil-charge {
   margin: 24px 0;
   padding: 14px 16px;
@@ -13705,10 +13692,7 @@ button.wk-an-zeile:active {
   color: var(--c-text);
   font-variant-numeric: tabular-nums;
 }
-.wk-teil-montag .wk-teil-kopf {
-  margin-bottom: 4px;
-}
-.wk-montag-hilfe {
+.wk-teil-hilfe {
   margin: 0 0 10px;
   color: var(--c-text-sec);
 }

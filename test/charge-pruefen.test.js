@@ -261,10 +261,10 @@ describe('Charge prüfen: die Karte', () => {
     ]);
   });
 
-  it('die Karte steht auf der Arbeit-Seite über dem Montags-Check, und die Glocke führt dahin', () => {
+  it('die Karte steht auf der Arbeit-Seite über Regale und Zelt, und die Glocke führt dahin', () => {
     const HTML = quelle('index.html');
     assert.ok(HTML.indexOf('id="wk-charge"') > 0);
-    assert.ok(HTML.indexOf('id="wk-charge"') < HTML.indexOf('id="wk-montag"'));
+    assert.ok(HTML.indexOf('id="wk-charge"') < HTML.indexOf('id="wk-bretter"'));
     assert.match(APP, /linkType === 'batch_check'/);
     for (const lang of ['de', 'en', 'pt']) {
       const L = quelle('lang/' + lang + '.js');

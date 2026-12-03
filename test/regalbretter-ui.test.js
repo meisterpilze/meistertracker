@@ -1,7 +1,7 @@
 'use strict';
 // Regalbretter im Browser (v122): was die App aus dem Stand rechnet und wie sie
 // es zeigt. Die Fristen muss der Browser genauso rechnen wie der Server, sonst
-// fragt er "Noch da?" an einem anderen Tag, als der Server ausbucht.
+// zeigt er "Noch da?" oder den Tag des Ausbuchens anders, als der Server bucht.
 //
 // Alle Zahlen hier sind erfunden: Testarten mit runden Tagen, keine aus dem Labor.
 const { describe, it } = require('node:test');
@@ -16,13 +16,9 @@ const DB_SRC = fs.readFileSync(path.join(ROOT, 'db.js'), 'utf8');
 const DAY = 86400000;
 const NOW = Date.parse('2026-03-01T10:00:00.000Z');
 const ago = (d) => new Date(NOW - d * DAY).toISOString();
-const RULES = { confirmDays: 14, checkDay: 1 };
+const RULES = { confirmDays: 14, checkDay: 1, graceDays: 28 };
 
-const brettFristVon = new Function(
-  ['brettCheckAb', 'brettWocheSpaeter', 'brettWochenAnfang', 'brettFristVon']
-    .map((n) => hebeFunktion(n, SRC))
-    .join('\n') + '; return brettFristVon;'
-)();
+const brettFristVon = new Function(hebeFunktion('brettFristVon', SRC) + '; return brettFristVon;')();
 const zeltPlanVon = new Function(hebeFunktion('zeltPlanVon', SRC) + '; return zeltPlanVon;')();
 
 describe('Regalbretter im Browser: die Fristen', () => {
@@ -30,21 +26,22 @@ describe('Regalbretter im Browser: die Fristen', () => {
   const frist = (p) => brettFristVon(Object.assign({ s, rules: RULES, confirmed: null, limitsSet: ago(100) }, p));
 
   it('rechnet mit denselben Tagen wie der Server', () => {
-    const m = DB_SRC.match(/const BRETT_CONFIRM_DAYS = (\d+);[\s\S]*?const BRETT_CHECK_DAY = (\d+);/);
+    const m = DB_SRC.match(
+      /const BRETT_CONFIRM_DAYS = (\d+);[\s\S]*?const BRETT_NACHFRIST_DAYS = (\d+);[\s\S]*?const BRETT_CHECK_DAY = (\d+);/
+    );
     assert.ok(m, 'die Fristen in db.js sind nicht mehr dort');
     assert.equal(Number(m[1]), RULES.confirmDays);
-    assert.equal(Number(m[2]), RULES.checkDay);
-    assert.match(SRC, /let brettRules = \{ confirmDays: 14, checkDay: 1 \};/, 'Vorgabe im Browser wie im Server');
-  });
-
-  it('der Montag des Checks: dieselbe Rechnung im Browser und im Server', () => {
-    // Bis auf die Vorgabe des Wochentags wortgleich, damit beide denselben Montag nehmen.
-    const rumpf = (name, src) =>
-      hebeFunktion(name, src)
-        .replace(/tag = [A-Za-z_.]+\)/, 'tag)')
-        .replace(/^\s*\/\/.*$/gm, '');
-    for (const name of ['brettCheckAb', 'brettWocheSpaeter', 'brettWochenAnfang'])
-      assert.equal(rumpf(name, SRC), rumpf(name, DB_SRC), name);
+    assert.equal(Number(m[2]), RULES.graceDays);
+    assert.equal(Number(m[3]), RULES.checkDay);
+    assert.match(
+      SRC,
+      /let brettRules = \{ confirmDays: 14, checkDay: 1, graceDays: 28 \};/,
+      'Vorgabe im Browser wie im Server'
+    );
+    assert.match(
+      DB_SRC,
+      /brettRules: \{ confirmDays: BRETT_CONFIRM_DAYS, checkDay: BRETT_CHECK_DAY, graceDays: BRETT_NACHFRIST_DAYS \}/
+    );
   });
 
   it('im Zelt: die Zeltzeit ab dem Tag, an dem der Block hereinkam', () => {
@@ -59,26 +56,22 @@ describe('Regalbretter im Browser: die Fristen', () => {
     assert.equal(f.limitAt, NOW + 14 * DAY);
   });
 
-  // NOW ist Sonntag, der 1.3.2026. Der nächste Montags-Check ist der 2.3. um 0 Uhr
-  // Ortszeit, der danach der 9.3.
-  const MONTAG = new Date(2026, 2, 2).getTime();
-  const MONTAG_DANACH = new Date(2026, 2, 9).getTime();
-
-  it('in der Inkubation: ab dem Tag der Charge, gefragt am nächsten Montag, ausgebucht eine Woche später', () => {
+  it('in der Inkubation: über der Zeit ab dem Tag der Charge, ausgebucht vier Wochen danach', () => {
     const f = frist({ role: 'incubation', batchType: 'block', made: ago(34), since: ago(34) });
     assert.equal(f.limitAt, NOW - 4 * DAY);
-    assert.equal(f.askAt, MONTAG);
-    assert.equal(f.outAt, MONTAG_DANACH);
+    assert.equal(f.outAt, NOW + 24 * DAY);
+    assert.equal(f.askAt, undefined, 'kein Montag, an dem jemand gefragt wird');
   });
 
-  it('eine frisch eingetragene Zahl fragt erst am Montag danach und bucht eine Woche später aus', () => {
+  it('eine frisch eingetragene Zahl bucht erst vier Wochen danach aus', () => {
     const f = frist({ role: 'incubation', batchType: 'block', made: ago(90), since: ago(90), limitsSet: ago(0) });
-    assert.equal(f.askAt, MONTAG);
-    assert.equal(f.outAt, MONTAG_DANACH);
+    assert.equal(f.outAt, NOW + 28 * DAY);
   });
 
-  it('im Zelt fragt die App nicht vorher: kein Montag', () => {
-    assert.equal(frist({ role: 'fruiting', batchType: 'block', made: ago(60), since: ago(25) }).askAt, null);
+  it('in der Inkubation: ein "Noch da" gibt zwei Wochen, und ausgebucht wird vier Wochen danach', () => {
+    const f = frist({ role: 'incubation', batchType: 'block', made: ago(34), since: ago(34), confirmed: ago(0) });
+    assert.equal(f.limitAt, NOW + 14 * DAY);
+    assert.equal(f.outAt, NOW + 42 * DAY);
   });
 
   it('Körnerbrut hat ihre eigene Zahl, auch in einem Raum der Inkubation', () => {
