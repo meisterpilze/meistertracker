@@ -5262,6 +5262,31 @@ button.lb-st {
   color: var(--c-red-dark);
   font-weight: 600;
 }
+/* On a desk the bands stand side by side. One card across a page of 1400px put
+   a row's name at one edge and its button at the other, with nothing between.
+   Two columns from 900px of content, three from 1200px when there are three
+   bands; a band alone keeps the width of a column. Asked of the content, not
+   the window (container inhalt, .main): the sidebar takes 240px of it. A phone
+   has the bands one under the other, as before. */
+@container inhalt (min-width: 900px) {
+  #bd-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  #bd-list > .card {
+    margin-bottom: 0;
+  }
+  #bd-list:not(:has(> .bd-band + .bd-band)) {
+    grid-template-columns: minmax(0, 720px);
+  }
+}
+@container inhalt (min-width: 1200px) {
+  #bd-list:has(> .bd-band + .bd-band + .bd-band) {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
 
 /* The species sheet (m-lb). */
 .lb-prog {
