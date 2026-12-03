@@ -437,12 +437,12 @@ describe('Kulturen prüfen: ein Fach vom Laborbestand', () => {
 // Slants haben kein Fach: ein Tipp auf ihre Zahl öffnet das Blatt der Art. Dort
 // steht ihre Kamera, an der Zeile der Slants, und öffnet dieselbe Prüfung.
 describe('Kulturen prüfen: die Slants vom Blatt der Art', () => {
-  it('die Zeile der Slants hat die Kamera, die anderen Zeilen nicht', () => {
-    assert.match(
-      APP,
-      /const kamera =\s*sp && i\.key === 'MC'\s*\?\s*`<button type="button" class="lb-cam" data-lb-scan="MC" aria-label="\$\{esc\(t\('lf\.scan'\)\)\}"/
-    );
-    assert.match(APP, /\$\{soll\}\$\{weg\}\$\{kamera\}<\/div>\$\{make\}/);
+  it('eine Kamera über dem Laborteil prüft alle Kulturen der Sorte; an den Zeilen steht keine mehr', () => {
+    // Erst stand sie an der Zeile der Slants und prüfte nur die. Gewünscht war
+    // eine für die ganze Sorte (test/sorte-labor.test.js lässt das laufen).
+    assert.match(APP, /`<button type="button" class="btn btn-sm lb-pruefen-knopf" data-lb-scan="alle"/);
+    assert.match(APP, /const _lbZeilenHtml = \(sp, ort\) => _lbPruefenHtml\(\) \+ sp\.items/);
+    assert.match(APP, /`\$\{soll\}\$\{weg\}<\/div>\$\{make\}<\/div>`/);
   });
   it('die Kamera ist die vom Scan-Knopf, ohne Wort', () => {
     const svg = /^const KAMERA_SVG =([\s\S]*?);$/m.exec(APP);
@@ -460,7 +460,7 @@ describe('Kulturen prüfen: die Slants vom Blatt der Art', () => {
       /function lbScannen\(kind, ort\) \{[^}]*lbSheetClose\(\);\s*openLabCheck\(\{ strainId: sp\.strainId, name: sp\.name, kind \}\);/
     );
     const CSS = quelle('styles.css');
-    assert.match(CSS, /\.lb-cam \{[^}]*min-height: var\(--tap-sm\)/);
+    assert.match(CSS, /\.lb-pruefen-knopf \{[^}]*min-height: var\(--tap-sm\)/);
   });
   it('die Prüfung kennt die Slants: Titel und Liste nur dieser Art', () => {
     const a = baue({ cultures: BESTAND().map((c) => ({ ...c, strainId: 1 })) });
@@ -470,6 +470,24 @@ describe('Kulturen prüfen: die Slants vom Blatt der Art', () => {
       ['MC-TA-171126-01']
     );
     assert.match(a.welt.els['zc-title'].textContent, /Testart Alpha · kind:MC/);
+  });
+  it('die Kamera der Sorte prüft alles von ihr, in jedem Gefäß, und nur von ihr', () => {
+    const a = baue({
+      cultures: BESTAND()
+        .map((c) => ({ ...c, strainId: 1 }))
+        .concat([{ ...kultur('PD-TB-171126-01', 'PD'), strainId: 2 }])
+    });
+    a.openLabCheck({ strainId: 1, name: 'Testart Alpha', kind: 'alle' });
+    assert.deepEqual(
+      a
+        ._zcExpected()
+        .map(([id]) => id)
+        .sort(),
+      ['LC-TA-171126-02', 'MC-TA-171126-01', 'PD-TA-171126-01', 'PD-TA-171126-02', 'SY-TA-171126-01']
+    );
+    // Der Titel nennt die Sorte, kein Gefäß.
+    assert.doesNotMatch(a.welt.els['zc-title'].textContent, /kind:/);
+    assert.match(a.welt.els['zc-title'].textContent, /Testart Alpha/);
   });
 });
 

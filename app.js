@@ -10014,9 +10014,23 @@ function lbScannen(kind, ort) {
   lbSheetClose();
   openLabCheck({ strainId: sp.strainId, name: sp.name, kind });
 }
+// Bestand und was wächst, groß in der Zeile, die Zahl zuerst. Sie standen klein
+// und grau in einem Satz mit allem Übrigen, und gerade sie sucht man im Blatt.
+function _lbZahlenHtml(i) {
+  const datum = i.readyAt ? fmtDtShort(i.readyAt) : '–';
+  return (
+    '<div class="lb-zahlen">' +
+    `<span class="lb-da${i.have ? '' : ' lb-null'}"><b>${esc(_lbZahl(i, i.have))}</b> ${esc(t('lb.haveWord'))}</span>` +
+    (i.growing
+      ? `<span class="lb-waechst"><b>+${esc(_lbZahl(i, i.growing))}</b> ${esc(t('lb.growingWord', { date: datum }))}</span>`
+      : '') +
+    '</div>'
+  );
+}
+// Was sonst noch zu einem Feld gehört, klein darunter: bestellt, und was der
+// Shop zuletzt gemeldet bekam.
 function _lbSub(i) {
-  const teile = [t('lb.have', { n: _lbZahl(i, i.have) })];
-  if (i.growing) teile.push(t('lb.growing', { n: _lbZahl(i, i.growing), date: i.readyAt ? fmtDtShort(i.readyAt) : '–' }));
+  const teile = [];
   if (i.ordered) teile.push(t('vb.ordered', { n: i.ordered }));
   if (i.shop) {
     if (i.shop.lastError) teile.push(t('vb.notSent'));
@@ -10061,7 +10075,14 @@ function lbSheetRender() {
       : _lbChargenHtml(g, key);
   lbSheetKnopf(sp);
 }
-const _lbZeilenHtml = (sp, ort) => sp.items.map((i) => _lbSheetZeile(i, sp, ort)).join('');
+// Über den Zeilen eine Kamera für die ganze Sorte: sie prüft, was von ihr da
+// ist, in allen Gefäßen zugleich (die Kulturen-Prüfung, Art 'alle'). Vorher
+// stand eine Kamera nur an der Zeile der Slants und prüfte nur die.
+const _lbPruefenHtml = () =>
+  '<div class="lb-pruefen">' +
+  `<button type="button" class="btn btn-sm lb-pruefen-knopf" data-lb-scan="alle" title="${esc(t('lb.checkAllHint'))}">` +
+  `${KAMERA_SVG}<span>${esc(t('lb.checkAll'))}</span></button></div>`;
+const _lbZeilenHtml = (sp, ort) => _lbPruefenHtml() + sp.items.map((i) => _lbSheetZeile(i, sp, ort)).join('');
 // Der Teil Labor der offenen Sorte auf Chargen: dieselben Zeilen.
 // SL_CHARGEN.statt setzt ihn statt der Chargen ein.
 function lbNebenHtml(sp) {
@@ -10124,22 +10145,18 @@ function _lbSheetZeile(i, sp, ort) {
       `<button type="button" class="btn" data-lb-make="1" data-lb-key="${k}" aria-label="${esc(t('lb.makeMore'))}">+</button></div>`
     : '';
   const wegOffen = st.wegOffen === i.key;
+  const sub = _lbSub(i);
   const weg =
     sp && i.have > 0 && _lbWegTyp(i.key)
       ? `<button type="button" class="lb-soll-btn lb-weg-btn" data-lb-weg="${k}" aria-expanded="${wegOffen}">` +
         `${esc(t('lb.delete'))} <span aria-hidden="true">${wegOffen ? '‹' : '›'}</span></button>`
       : '';
-  // Slants haben kein Fach und damit kein eigenes Blatt: ihre Kamera steht hier,
-  // neben Soll und Löschen. Dieselbe Prüfung wie im Blatt eines Fachs; auch bei
-  // 0, denn ein Scan holt eine abgeschriebene Kultur zurück.
-  const kamera =
-    sp && i.key === 'MC'
-      ? `<button type="button" class="lb-cam" data-lb-scan="MC" aria-label="${esc(t('lf.scan'))}" title="${esc(t('lf.scan'))}">${KAMERA_SVG}</button>`
-      : '';
   return (
     `<div class="lb-line${i.urgency === 'now' ? ' lb-now' : i.make > 0 ? ' lb-under' : ''}">` +
     `<div class="lb-line-l"><b>${esc(_lbLang(i))}</b>${i.shop ? ` <small class="lb-shop">${esc(t('lb.shop'))}</small>` : ''}` +
-    `<small class="lb-info">${esc(_lbSub(i))}</small>${soll}${weg}${kamera}</div>${make}</div>` +
+    _lbZahlenHtml(i) +
+    (sub ? `<small class="lb-info">${esc(sub)}</small>` : '') +
+    `${soll}${weg}</div>${make}</div>` +
     (wegOffen && sp ? _lbWegListe(sp, i.key, ort) : '')
   );
 }
@@ -12123,9 +12140,12 @@ const _lcRevived = new Map();
 // zusammen, unter dem einen Etikett der Art. Die Wahl der Gefäße oben bleibt,
 // wie sie war; sie gehört zur Inventur des ganzen Regals.
 let _lcFach = null; // { strainId, name, kind }
+// Art 'alle': jede Kultur der Sorte, in jedem Gefäß (die Kamera über dem
+// Laborteil ihres Blatts).
 function _lcImFach(c) {
   const f = _lcFach;
-  return c.type === f.kind && (c.strainId === f.strainId || (!c.strainId && c.species === f.name));
+  const art = f.kind === 'alle' ? LC_KINDS.includes(c.type) : c.type === f.kind;
+  return art && (c.strainId === f.strainId || (!c.strainId && c.species === f.name));
 }
 // Was Ausbuchen und Von vorn anfassen: bei einem Fach nur dessen Haken. Wer die
 // Kiste einer Art durchscannt, hat die der nächsten vielleicht schon mit drin.
@@ -12230,6 +12250,7 @@ function _lcKindsHtml() {
 }
 // Das Fach, wie es im Titel und in der Rückfrage steht: "Testart · Petri".
 function _lcFachName() {
+  if (_lcFach.kind === 'alle') return _lcFach.name;
   return _lcFach.name + ' · ' + _lcKindName(_lcFach.kind);
 }
 function _lcKindsText() {
@@ -15066,7 +15087,8 @@ const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 // steht; in zeile() ein `unten`, dann ist ein Eintrag ein Etikett mit einer
 // zweiten Zeile; fuss [{ key, text(), tun(id), zeigen(id)? }], die Knöpfe
 // unter den Einträgen, einer mit zeigen() nur für die Einträge, für die es
-// passt; seitenfuss(g, archiv), was unter diesen Knöpfen steht; kopfTun
+// passt; seitenfuss(g, archiv), was unter den Einträgen steht und mit ihnen
+// rollt; kopfTun
 // { name: (sorteKey) => … }, für Knöpfe in seitenkopf und seitenfuss mit
 // data-sl-kopf-tun="name" und data-sl-key; statt(g, archiv), das, wenn es
 // nicht null gibt, an Stelle der Einträge, ihrer Knöpfe und des seitenfuss
@@ -15202,6 +15224,10 @@ function _slSorteHtml(spec, g, offen) {
             _slTeile(spec, g, archiv)
               .map((teil) => _slTeilHtml(spec, g, teil))
               .join('') +
+            // Was unter den Einträgen steht, rollt mit ihnen; fest unten stehen
+            // nur die Knöpfe für den gewählten. Fest standen die Stichproben
+            // und ließen der Liste auf einem Laptop kaum Platz.
+            (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '') +
             '</div>' +
             (_slWaehlt(spec)
               ? '<div class="sl-fuss">' +
@@ -15210,8 +15236,7 @@ function _slSorteHtml(spec, g, offen) {
                   .map((f) => `<button type="button" class="btn" data-sl-tun="${esc(f.key)}">${esc(f.text())}</button>`)
                   .join('') +
                 '</div>'
-              : '') +
-            (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '')) +
+              : '')) +
         '</div>'
       : '') +
     '</div>'
