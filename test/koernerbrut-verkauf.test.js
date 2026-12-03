@@ -25,20 +25,27 @@ function freshDb() {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'kbv-'));
   return { d: db.openDb(path.join(dir, 'test.db')), dir };
 }
+// Mit wem sie angelegt hat, wie die App jede Charge anlegt (v132): ein Beutel
+// ohne Platz zählt nur für eine Charge von nach #887.
 function charge(d, batchId, strainId, due, bags) {
-  db.insertBatch(d, {
-    batchId,
-    strainId,
-    qty: bags.length,
-    days: 14,
-    substrate: {},
-    bagKg: 1,
-    batchType: 'grain',
-    notes: '',
-    created: '2026-10-06T08:00:00.000Z',
-    due,
-    bags
-  });
+  db.insertBatch(
+    d,
+    {
+      batchId,
+      strainId,
+      qty: bags.length,
+      days: 14,
+      substrate: {},
+      bagKg: 1,
+      batchType: 'grain',
+      notes: '',
+      created: '2026-10-06T08:00:00.000Z',
+      due,
+      bags
+    },
+    null,
+    7
+  );
 }
 let uhr = 0;
 function scan(d, action, bag, to) {

@@ -5024,9 +5024,19 @@ function getStockBagZoneMap(db) {
  * shelf. It stands in no zone, so getStockBagZoneMap does not know it, but it
  * is there: a count of stock includes it, as _grainKgOf in app.js does, and a
  * count per zone or rack has nowhere to put it. An SQL condition on a row of
- * `bags` named b, answered per bag through idx_scanlog_bag. */
-const SQL_OHNE_PLATZ = `NOT EXISTS (SELECT 1 FROM scan_log s WHERE s.bag = b.bag_id
-   AND s.action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE'))`;
+ * `bags` named b, answered per bag through idx_scanlog_bag.
+ *
+ * Only for a batch from after that change (OHNE_PLATZ_AB), or one whose
+ * creator is known (created_by, v132: written since, also on a batch dated
+ * back). Before it, a new batch got its place when its labels printed, so an
+ * older bag without one is a bag nobody scanned in or out: used, sold or
+ * thrown away long ago, and counted as stock it went to the shop as for
+ * sale and reopened old batches as new. Mirrored in app.js. */
+const OHNE_PLATZ_AB = '2026-12-01';
+const SQL_OHNE_PLATZ = `(NOT EXISTS (SELECT 1 FROM scan_log s WHERE s.bag = b.bag_id
+   AND s.action IN ('ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE'))
+   AND EXISTS (SELECT 1 FROM batches nb WHERE nb.batch_id = b.batch_id
+   AND (nb.created >= '${OHNE_PLATZ_AB}' OR nb.created_by IS NOT NULL)))`;
 
 /** Apply a single scan_log entry to the cache (incremental update path).
  * Called from every write site that inserts into scan_log so consumers

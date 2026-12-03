@@ -127,6 +127,8 @@ describe('Der Bestand an Körnerbrut', () => {
   function bestand(chargen, kulturen = []) {
     const code = [
       hebeKonstante('ARCHIVED_STATUSES'),
+      SRC.match(/^const OHNE_PLATZ_AB = .*;$/m)[0],
+      hebeFunktion('ohnePlatzZaehlt'),
       hebeFunktion('_grainKgOf'),
       hebeFunktion('getLabStockCounts')
     ].join('\n');
@@ -151,6 +153,8 @@ describe('Der Bestand an Körnerbrut', () => {
     return {
       batchId: 'SH-G1',
       batchType: 'grain',
+      // Angelegt in der App, die sich den Ersteller merkt (v132).
+      createdBy: 'erika',
       qty: 20,
       bagKg: 3,
       bags,

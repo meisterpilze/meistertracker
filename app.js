@@ -4245,6 +4245,15 @@ function _statusFromCounts(c, hasScans, batchType, neu = 0) {
   }
   return { c, total, status, action, neu };
 }
+// Ab wann ein Beutel ohne Platz dasteht (db.js OHNE_PLATZ_AB, dort steht
+// warum): eine Charge von nach #887, oder eine, deren Ersteller bekannt ist
+// (createdBy, seit v132, auch bei einer zurückdatierten). Vorher bekam jede
+// neue Charge beim Drucken ihren Platz; ein älterer Beutel ohne einen ist
+// einer, den niemand ein- oder ausgescannt hat.
+const OHNE_PLATZ_AB = '2026-12-01';
+function ohnePlatzZaehlt(b) {
+  return !!b && (String(b.created || '') >= OHNE_PLATZ_AB || !!b.createdBy);
+}
 function _buildStatusByBatch() {
   // For each batch, find the last scan-log event per bag. Pre-bucket by
   // batch so we never iterate scanLog more than once. scanLog is ordered
@@ -4270,10 +4279,13 @@ function _buildStatusByBatch() {
   // batch -> type, so stageOf() can tell grain from a block without a lookup
   // inside the per-zone loop.
   const typeById = new Map();
-  // And how many of its bags never had a place.
+  // And how many of its bags never had a place: only for a batch from after
+  // #887 (ohnePlatzZaehlt), so an old batch whose bags nobody scanned stays in
+  // the archive.
   const neuById = new Map();
   for (const b of batches) {
     typeById.set(b.batchId, b.batchType);
+    if (!ohnePlatzZaehlt(b)) continue;
     const neu = (b.bags || []).filter((bag) => !gestellt.has(String(bag).toUpperCase())).length;
     if (neu) neuById.set(b.batchId, neu);
   }
@@ -4488,8 +4500,11 @@ function _grainKgOf(b) {
   // Ohne Glasliste bleibt nur die Angabe der Charge selbst.
   if (!glaeser) return (b.qty || 0) * (Number.isFinite(b.bagKg) ? b.bagKg : ERSATZ_KG);
   let kg = 0;
+  const ohnePlatz = ohnePlatzZaehlt(b);
   for (const bag of glaeser) {
     const letzter = platz.get(String(bag).toUpperCase());
+    // Nie gescannt: steht da, wenn die Charge von nach #887 ist (ohnePlatzZaehlt).
+    if (!letzter && !ohnePlatz) continue;
     if (letzter && letzter.action === 'REMOVE') continue;
     if (letzter && letzter.to) {
       const z = ZONE_BY_ID[toZone(letzter.to)];

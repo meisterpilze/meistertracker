@@ -120,6 +120,8 @@ function lauf(ausdruck, chargen, sorten) {
     hebeFunktion('sorteName'),
     hebeFunktion('_stageBagsOf'),
     hebeKonstante('ARCHIVED_STATUSES'),
+    SRC.match(/^const OHNE_PLATZ_AB = .*;$/m)[0],
+    hebeFunktion('ohnePlatzZaehlt'),
     hebeFunktion('_grainKgOf'),
     hebeFunktion('sorteRollup'),
     hebeFunktion('buildSupplyTasks')
