@@ -10229,6 +10229,42 @@ button.wk-an-zeile:active {
 .wk-due-p.rot {
   background: var(--c-red-strong);
 }
+/* The figure opens the rows it counts (wkDueOpen): a pill with an arrow, and a
+   tap on it does not start the job around it. */
+.wk-due {
+  cursor: pointer;
+}
+.wk-due-p {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.wk-due-chev {
+  flex: none;
+  margin-right: -3px;
+}
+
+/* What a figure counts, in the flow dialog: the rows of "Was ansteht". */
+.wk-due-liste {
+  max-height: 60dvh;
+  overflow-y: auto;
+}
+/* Grain spawn to use: one row per Sorte, the place to take it from, and the
+   word of what the tap does at the end of the row. */
+.wk-kb-zeile {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.wk-kb-los {
+  padding: 6px 12px;
+  border: 1px solid var(--c-line-strong);
+  border-radius: var(--r-btn);
+  font-size: var(--fs-sm);
+  font-weight: 600;
+  white-space: nowrap;
+}
+button.wk-kb-zeile:active .wk-kb-los {
+  background: var(--c-surface);
+}
 @media (max-width: 768px) {
   .wk-tile {
     grid-template-columns: 40px minmax(0, 1fr) auto;

@@ -137,8 +137,9 @@ describe('Startseite — Was ansteht, nach Arbeit', () => {
     '_wkNoticeRowsHtml',
     '_wkAnOffen',
     // The figures on the jobs (renderWorkTileDue) are counted in the same pass and
-    // have a test of their own, test/heute-faellig.test.js.
-    `const WK_AN_CHEV = '<svg/>';\nconst renderWorkTileDue = () => {};\n${decl[0]}\n${lift('_wkAnGruppeHtml')}\n${lift('renderWorkDue')}\nreturn renderWorkDue;`
+    // have a test of their own, test/heute-faellig.test.js; so do the grain rows
+    // (test/koernerbrut-verwenden.test.js), stood in for here by the items.
+    `const WK_AN_CHEV = '<svg/>';\nconst renderWorkTileDue = () => {};\nconst wkDueRender = () => {};\nconst wkKornZeilen = (items) => items;\nconst _wkKornZeileHtml = (it) => '<korn ' + it.label + '>';\n${decl[0]}\n${lift('_wkAnGruppeHtml')}\n${lift('renderWorkDue')}\nreturn renderWorkDue;`
   )(
     { getElementById: () => box, querySelector: () => null },
     [],

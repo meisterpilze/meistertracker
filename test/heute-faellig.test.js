@@ -35,7 +35,7 @@ function konst(name) {
   return m[0];
 }
 
-const ZAEHLEN = [konst('_labRows'), konst('WK_DUE_TILE'), hebe('wkTileDue')].join('\n');
+const ZAEHLEN = [konst('_labRows'), konst('WK_DUE_TILE'), hebe('wkDueTile'), hebe('wkTileDue')].join('\n');
 const zaehle = (open, labGroupOpen = false) =>
   new Function('dashLabGroupOpen', ZAEHLEN + '\nreturn wkTileDue;')(labGroupOpen)(open);
 
@@ -85,7 +85,8 @@ describe('Heute: which job a row of the day list belongs to', () => {
 });
 
 describe('Heute: the figure on the job', () => {
-  function zeichne(open) {
+  // The arrow behind the words is a stand-in here: '>' says "tap me".
+  function zeichne(open, kornZeilen = () => []) {
     const els = {};
     const el = (id) => (els[id] = els[id] || { hidden: true, innerHTML: '' });
     new Function(
@@ -93,12 +94,16 @@ describe('Heute: the figure on the job', () => {
       'tp',
       'esc',
       'dashLabGroupOpen',
-      ZAEHLEN + '\n' + hebe('renderWorkTileDue') + '\nreturn renderWorkTileDue;'
+      'WK_DUE_CHEV',
+      'wkKornZeilen',
+      'let _wkDueOffen;\n' + ZAEHLEN + '\n' + hebe('renderWorkTileDue') + '\nreturn renderWorkTileDue;'
     )(
       { getElementById: el },
       (k, n) => k + ':' + n,
       (x) => String(x),
-      false
+      false,
+      '>',
+      kornZeilen
     )(open);
     return els;
   }
@@ -109,16 +114,32 @@ describe('Heute: the figure on the job', () => {
     assert.equal(els['wk-due-harvest'].hidden, false);
     assert.equal(
       els['wk-due-harvest'].innerHTML,
-      '<span class="wk-due-p rot">work.grp.late:1</span><span class="wk-due-p">work.dueN:2</span>'
+      '<span class="wk-due-p rot">work.grp.late:1</span><span class="wk-due-p">work.dueN:2></span>'
     );
   });
 
-  it('shows only the one that applies', () => {
-    assert.equal(zeichne([{ kind: 'fruiting' }])['wk-due-move'].innerHTML, '<span class="wk-due-p">work.dueN:1</span>');
+  it('shows only the one that applies, with the arrow on the last', () => {
+    assert.equal(
+      zeichne([{ kind: 'fruiting' }])['wk-due-move'].innerHTML,
+      '<span class="wk-due-p">work.dueN:1></span>'
+    );
     assert.equal(
       zeichne([{ kind: 'fruiting', overdue: true }])['wk-due-move'].innerHTML,
-      '<span class="wk-due-p rot">work.grp.late:1</span>'
+      '<span class="wk-due-p rot">work.grp.late:1></span>'
     );
+  });
+
+  it('says on "Beutel beimpfen" for how many Sorten grain spawn is ready, never "überfällig"', () => {
+    // Grain that is through is stock waiting to be used, not a mistake.
+    const open = [{ kind: 'grain', overdue: true }, { kind: 'grain', overdue: true }, { kind: 'harvest' }];
+    let gezaehlt = null;
+    const els = zeichne(open, (items) => {
+      gezaehlt = items;
+      return [{}, {}];
+    });
+    assert.equal(els['wk-due-batch'].innerHTML, '<span class="wk-due-p">work.kbFor:2></span>');
+    assert.deepEqual(gezaehlt, open.slice(0, 2), 'counted from the rows of its own job only');
+    assert.equal(zeichne([{ kind: 'grain' }], () => [])['wk-due-batch'].hidden, true, 'no Sorte, no figure');
   });
 
   it('hides the figure of a job with nothing due, and takes an old one away', () => {
