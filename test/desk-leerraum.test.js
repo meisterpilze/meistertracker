@@ -127,12 +127,8 @@ describe('Desk: no list across the full width', () => {
     assert.match(regel(b, '#orders-unmapped-banner'), /justify-content: flex-start;/);
   });
 
-  it('lays the harvest totals and the good blocks side by side', () => {
+  it('lays the good blocks side by side', () => {
     const b = block(900);
-    assert.match(
-      regel(b, '#harvest-totals'),
-      /display: grid;\s*grid-template-columns: repeat\(auto-fill, minmax\(300px, 1fr\)\);/
-    );
     // .sp.active shows a part as a block: the id is what outweighs it.
     assert.match(
       regel(b, '#sp-dash-blocks.active'),

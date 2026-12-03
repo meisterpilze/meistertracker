@@ -9,8 +9,9 @@
 // were not about doing anything.
 //
 // Now the Dashboard is called Zahlen and has its views: Übersicht (what is in
-// stock, see zahlen-bestand.test.js), Ernten, Gute Blöcke and the scan log. Chargen keeps the views that
-// work on batches. This file holds that split, as text and with openStab()
+// stock, see zahlen-bestand.test.js), Gute Blöcke and the scan log. Chargen
+// keeps the views that work on batches. Ernten went with the booking of
+// harvests (12/2026). This file holds that split, as text and with openStab()
 // lifted out of app.js and run against stand-ins. No browser.
 
 const { describe, it } = require('node:test');
@@ -37,8 +38,8 @@ const DASH = seite('dash');
 const BATCH = seite('batch');
 
 describe('Zahlen holds the figures', () => {
-  it('has its four views, Übersicht first', () => {
-    assert.deepEqual(reiter(DASH), ['st-dash-overview', 'st-dash-harvest', 'st-dash-blocks', 'st-dash-log']);
+  it('has its three views, Übersicht first', () => {
+    assert.deepEqual(reiter(DASH), ['st-dash-overview', 'st-dash-blocks', 'st-dash-log']);
     assert.match(DASH, /<button class="stab active" id="st-dash-overview"/, 'the page does not open on Übersicht');
   });
 
@@ -53,7 +54,7 @@ describe('Zahlen holds the figures', () => {
   it('carries what each view draws into', () => {
     // openStab() only shows a panel; the lists and canvases are found by id, and
     // a panel left behind on another page would be drawn into behind display:none.
-    for (const id of ['zl-jetzt', 'zl-verlauf', 'harvest-metrics', 'harvest-body', 'bb-summary', 'bb-good']) {
+    for (const id of ['zl-jetzt', 'zl-verlauf', 'bb-summary', 'bb-good']) {
       assert.ok(DASH.includes('id="' + id + '"'), `#${id} is not on Zahlen`);
     }
   });
@@ -96,7 +97,6 @@ describe('opening a view of Zahlen', () => {
       'zurueckMerk',
       'setPageTitle',
       'renderZahlen',
-      'renderHarvests',
       'renderBlockBook',
       'loadBlockBook',
       src[0] + '\nreturn openStab;'
@@ -105,7 +105,6 @@ describe('opening a view of Zahlen', () => {
       () => {},
       () => {},
       note('zahlen'),
-      note('harvests'),
       note('blocks'),
       note('blocks-load')
     );
@@ -117,8 +116,9 @@ describe('opening a view of Zahlen', () => {
     assert.deepEqual(oeffne('overview'), ['zahlen']);
   });
 
-  it('draws Ernten', () => {
-    assert.deepEqual(oeffne('harvest'), ['harvests']);
+  it('has no Ernten any more', () => {
+    assert.deepEqual(oeffne('harvest'), []);
+    assert.doesNotMatch(src[0], /page === 'dash' && sub === 'harvest'|renderHarvests/);
   });
 
   it('draws Gute Blöcke and asks the server for them', () => {
@@ -146,7 +146,7 @@ describe('arriving on Zahlen', () => {
 
   it('opens the view that was showing, by its own tab', () => {
     // One wiring per view: the tab knows what its panel needs. go() drawing the
-    // Übersicht itself would draw it behind Ernten.
+    // Übersicht itself would draw it behind Gute Blöcke.
     assert.ok(go, 'go() not found');
     assert.match(
       go[0],

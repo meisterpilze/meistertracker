@@ -533,7 +533,6 @@ describe('Sortenliste: das Blatt einer Sorte (Option C, Phase 1)', () => {
     'TA-051026-01': { fruiting: 15 },
     'TB-011026-01': { incubation: 20 }
   };
-  const ernte = (time, batch, bag, flush, grams) => ({ time, batch, bag, flush, grams });
   const offen = (o = {}) => {
     const w = welt({ batches: CHARGEN, status: STATUS, beutel: BEUTEL, ...o });
     w.klick('ch', 'sl-sorte', o.sorte || 'id:1');
@@ -569,60 +568,19 @@ describe('Sortenliste: das Blatt einer Sorte (Option C, Phase 1)', () => {
     assert.deepEqual(w.geoeffnet, ['charge-neu:1', 'charge-neu']);
   });
 
-  it('bietet "Ernte erfassen" nur an, wenn die gewählte Charge im Zelt steht', () => {
+  it('bietet keine Ernte mehr an, auch nicht für eine Charge im Zelt', () => {
+    // Ernten bucht die App nicht mehr (12/2026).
     const w = offen();
-    // Gewählt ist die fälligste, und die steht noch in der Inkubation.
-    assert.doesNotMatch(w.html('ch'), /data-sl-tun="harvest"/);
     w.klick('ch', 'sl-id', 'TA-051026-01');
-    assert.match(w.html('ch'), /data-sl-tun="move">.*data-sl-tun="harvest">harvest\.logHarvest<.*data-sl-tun="bags">/);
-    w.klick('ch', 'sl-tun', 'harvest');
-    assert.deepEqual(w.geoeffnet, ['ablauf:harvest', 'ablauf-charge:TA-051026-01']);
-  });
-
-  it('lässt die Stichproben mit den Chargen rollen; fest unten stehen nur die Knöpfe', () => {
-    // Fest standen sie unter den Knöpfen und ließen der Liste auf einem Laptop
-    // kaum Platz (Rückmeldung nach Phase 4).
-    const h = offen().html('ch');
-    assert.match(h, /<div class="sl-teile">.*<div class="sl-proben">.*<\/div><\/div><div class="sl-fuss">/);
-    assert.doesNotMatch(h, /<div class="sl-fuss">.*<div class="sl-proben">/);
-  });
-
-  it('zeigt die letzten drei gewogenen Beutel der Sorte, den jüngsten zuerst, und keine Summe', () => {
-    const w = offen({
-      ernten: [
-        ernte(vor(30), 'TA-051026-01', 'TA-051026-01-01', 1, 1200),
-        ernte(vor(10), 'TA-051026-01', 'TA-051026-01-02', 1, 1500),
-        ernte(vor(2), 'TA-051026-01', 'TA-051026-01-03', 2, 900),
-        ernte(vor(5), 'TA-101026-01', 'TA-101026-01-01', 1, 1100),
-        ernte(vor(1), 'TB-011026-01', 'TB-011026-01-01', 1, 3000)
-      ]
-    });
     const h = w.html('ch');
-    const reihe = [...h.matchAll(/<span class="sl-id">([^<]+)<\/span>/g)]
-      .map((m) => m[1])
-      .filter((x) => x.split('-').length === 4);
-    assert.deepEqual(
-      reihe,
-      ['TA-051026-01-03', 'TA-101026-01-01', 'TA-051026-01-02'],
-      'die jüngsten drei dieser Sorte'
-    );
-    assert.doesNotMatch(h, /TB-011026-01-01/, 'eine andere Sorte steht nicht darin');
-    assert.match(h, /sl\.ch\.flushN\{"n":2\}/);
-    assert.match(h, /<b>900 g<\/b>/);
-    assert.doesNotMatch(h, /4\.?700/, 'keine Summe');
-    assert.match(h, /sl\.ch\.samplesNote/);
+    assert.match(h, /data-sl-tun="move">.*data-sl-tun="bags">/);
+    assert.doesNotMatch(h, /data-sl-tun="harvest"/);
   });
 
-  it('sagt, wenn noch kein Beutel gewogen ist, und führt zu allen Ernten', () => {
+  it('zeigt keine gewogenen Beutel mehr unter den Chargen', () => {
     const h = offen().html('ch');
-    assert.match(h, /class="sl-proben-leer">sl\.ch\.samplesNone</);
-    assert.match(h, /data-sl-kopf-tun="ernten"[^>]*>sl\.ch\.samplesAll</);
-    const ziel = _hf('_chStichproben', APP);
-    assert.ok(ziel);
-    assert.match(
-      APP,
-      /ernten: \(\) => \{\s*document\.getElementById\('n-dash'\)\.click\(\);\s*document\.getElementById\('st-dash-harvest'\)\.click\(\);/
-    );
+    assert.doesNotMatch(h, /<div class="sl-proben">|data-sl-kopf-tun="ernten"/);
+    assert.doesNotMatch(APP, /_chStichproben|st-dash-harvest/);
   });
 
   it('lässt im Archiv Fehlendes, "+ Charge" und Stichproben weg', () => {
@@ -732,14 +690,12 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihrem Labor (Option C, Phase 2
   });
 
   it('zeigt im Blatt über der Seite die Chargen der Sorte, ohne Knöpfe, ohne Auswahl und ohne Kennung zum Finden', () => {
-    const ernte = { time: vor(2), batch: 'TA-101026-01', bag: 'TA-101026-01-01', flush: 1, grams: 900 };
     // Ein Filter auf Chargen gilt der Seite, nicht dem Blatt.
     const w = welt({
       batches: CHARGEN,
       status: STATUS,
       beutel: BEUTEL,
       labor: LABOR,
-      ernten: [ernte],
       filter: { pred: () => false }
     });
     const g = w._lbChargenGruppe(1);
@@ -748,14 +704,10 @@ describe('Sortenliste: das Blatt einer Sorte, mit ihrem Labor (Option C, Phase 2
     assert.match(h, /^<div class="sl-teile">.*data-sl-id="TA-101026-01"/);
     for (const weg of [/data-find=/, /aria-pressed/, /data-sl-tun=/, /TA-010926-01/, /TB-011026-01/])
       assert.doesNotMatch(h, weg);
-    assert.match(h, /<div class="sl-proben">.*TA-101026-01-01.*data-sl-kopf-tun="ernten"/);
-    // Ohne Chargen: ein Satz, und die Stichproben trotzdem.
+    // Ohne Chargen: ein Satz.
     const leer = welt({ labor: LABOR });
     assert.equal(leer._lbChargenGruppe(1), null);
-    assert.match(
-      leer._lbChargenHtml(null, 'id:1'),
-      /^<p class="sl-proben-leer">sl\.ch\.noneRunning<\/p><div class="sl-proben">/
-    );
+    assert.match(leer._lbChargenHtml(null, 'id:1'), /^<p class="sl-proben-leer">sl\.ch\.noneRunning<\/p>$/);
   });
 });
 

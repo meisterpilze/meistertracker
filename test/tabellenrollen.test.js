@@ -23,9 +23,10 @@ const kartentabellen = [...html.matchAll(/<table id="([\w-]+)" class="t-cards"([
 
 describe('die feste Hälfte: der Kopf steht im Markup', () => {
   it('findet die Kartentabellen überhaupt', () => {
-    // Acht: Kulturen, Körnerbrut und Chargen sind Listen je Sorte, und die Tabelle
-    // von "Was muss ich machen" ging mit ihrer Ansicht.
-    assert.ok(kartentabellen.length >= 8, `nur ${kartentabellen.length} Kartentabellen gefunden`);
+    // Sieben: Kulturen, Körnerbrut und Chargen sind Listen je Sorte, die Tabelle
+    // von "Was muss ich machen" ging mit ihrer Ansicht, und die der Ernten mit
+    // dem Buchen von Ernten (12/2026).
+    assert.ok(kartentabellen.length >= 7, `nur ${kartentabellen.length} Kartentabellen gefunden`);
   });
 
   it('gibt jeder von ihnen die Tabellenrolle', () => {

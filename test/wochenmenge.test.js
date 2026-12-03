@@ -448,9 +448,9 @@ describe('Was eine Spalte zählt', () => {
   });
 
   it('nimmt für alles andere weiter eine Zeile als eine Arbeit', () => {
-    const r = zaehle([{ kind: 'supply' }, { kind: 'supply' }, { kind: 'harvest', overdue: true }]);
+    const r = zaehle([{ kind: 'supply' }, { kind: 'supply' }, { kind: 'fruiting', overdue: true }]);
     assert.equal(r.counts.create, 2);
-    assert.equal(r.counts.harvest, 1);
+    assert.equal(r.counts.move, 1);
     assert.equal(r.overdue, 1);
   });
 

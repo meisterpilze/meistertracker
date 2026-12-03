@@ -170,7 +170,7 @@ function loadLang(code) {
 // ─── CONSTANTS ───────────────────────────────────────────────
 // USED gibt es nur auf dem Telefon und auf dem gedruckten Etikett: gebucht wird
 // ein REMOVE mit dem Grund "spawn" (siehe verbrauchtScan).
-const ACTIONS = ['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'HARVEST', 'CONTAM', 'USED'];
+const ACTIONS = ['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'CONTAM', 'USED'];
 // The colour a zone falls back to when its row carries none, the shade the role
 // picker suggests, and the default in the new-zone form — one table instead of
 // the three separate literals these used to be, which is how the KPI strip and
@@ -345,7 +345,7 @@ function rebuildZoneConstants() {
   REF_GROUPS = [
     {
       g: 'print.refActions',
-      items: ['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'HARVEST', 'CONTAM'].map((a) => ({ val: a, label: a }))
+      items: ['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'CONTAM'].map((a) => ({ val: a, label: a }))
     }
   ];
   REF_GROUPS.push({
@@ -429,7 +429,7 @@ let brettFragen = new Map();
 let appUsers = [];
 let calEvSelectedAssignees = [];
 let calTaskSelectedAssignees = [];
-let scan = { action: null, from: null, to: null, count: 0, harvestBag: null };
+let scan = { action: null, from: null, to: null, count: 0 };
 let confirmCb = null,
   noteId = null,
   saving = false,
@@ -1492,8 +1492,6 @@ function reloadIsSafe() {
   if (document.querySelector('.modal-bg.open')) return false;
   const huelle = document.getElementById('scan-overlay');
   if (huelle && huelle.classList.contains('open')) return false;
-  const ernte = document.getElementById('harvest-panel');
-  if (ernte && ernte.style.display === 'block') return false;
   const fokus = document.activeElement;
   if (fokus && (/^(INPUT|TEXTAREA|SELECT)$/.test(fokus.tagName) || fokus.isContentEditable)) return false;
   return !pageHasTypedText();
@@ -1820,6 +1818,25 @@ const PAGES = {
   orders: 'n-orders',
   pickups: 'n-pickups'
 };
+// ─── AUS DEM BLICK ───────────────────────────────────────────
+// Was die App kann, aber gerade niemand braucht, steht hier an einer Stelle
+// (12/2026): der Kalender, Admin › Kamera (es hängt keine Kamera), Gute Blöcke
+// unter Zahlen samt dem Knopf im Beutel-Fenster, und die leeren Vorhaben-Reiter
+// Produkte und Bau. Der Code dahinter bleibt. Ein Eintrag auf false holt das
+// Stück zurück, ohne sonst etwas anzufassen.
+//
+// Im Markup trägt jedes Stück data-aus mit seinem Schlüssel. Verborgen wird es
+// mit style.display, denn daran lesen Seitenleiste, Mehr-Blatt und Suche ab,
+// was sie anbieten (sbSubInit, mehrListe, gsPageIndex) — dieselbe Sperre wie
+// für die Rollen. Darum läuft ausblendenInit() vor sbSubInit(). Kamera hat kein
+// data-aus: der Reiter ist ohnehin verborgen, bis showCameraTab() ihn einem
+// Admin zeigt, und dort steht die Abfrage.
+const AUSGEBLENDET = { kalender: true, kamera: true, guteBloecke: true, produkteBau: true };
+function ausblendenInit() {
+  document.querySelectorAll('[data-aus]').forEach((el) => {
+    if (AUSGEBLENDET[el.dataset.aus]) el.style.display = 'none';
+  });
+}
 // ─── UNSAVED WORK ────────────────────────────────────────────────────────────
 //
 // Most of this application writes as it goes: a scan is a scan, a move is a
@@ -2042,7 +2059,6 @@ function openStab(page, sub) {
   if (page === 'batch' && sub === 'new') nbEnsureReady();
   if (page === 'batch' && sub === 'substrate') renderSubstrateTab();
   if (page === 'dash' && sub === 'overview') renderZahlen();
-  if (page === 'dash' && sub === 'harvest') renderHarvests();
   if (page === 'dash' && sub === 'blocks') {
     renderBlockBook();
     loadBlockBook();
@@ -2393,8 +2409,7 @@ function refresh() {
   }
   // Von Zahlen nur die Übersicht, und nur wenn sie offen ist: ihr Verlauf
   // spielt den Scan-Log neunmal nach, hinter display:none Arbeit für nichts.
-  // Die Ernten zeichnet ihr Reiter beim Öffnen und confirmHarvest() nach jeder
-  // Ernte; das Blockbuch lädt sich selbst nach (_bbOpen).
+  // Das Blockbuch lädt sich selbst nach (_bbOpen).
   if (id === 'dash' && dashUebersichtOffen()) renderZahlen();
   // Der Scan-Log zeigt, was eben gescannt wurde, auch von anderen: er folgt dem
   // Abgleich. Nur die Zeilen werden ersetzt, Suche und Filter bleiben stehen.
@@ -4303,9 +4318,6 @@ function getStatus(id) {
 const getHarvested = (id) => harvests.filter((h) => h.batch === id).reduce((s, h) => s + (h.grams || 0), 0);
 
 // ─── DASHBOARD ───────────────────────────────────────────────
-let batchYieldInst = null,
-  timelineInst = null;
-
 // True iff the batch's due date is strictly before today (local-midnight comparison).
 // Both sides are normalized to local midnight so the answer doesn't flip partway
 // through the day in non-UTC timezones — b.due is stored as toISOString() (UTC),
@@ -4920,7 +4932,7 @@ function rackLabel(id) {
 
 // ─── WORK LIST (pick / walk sheet) ──────────────────────────
 // Tapping a summary chip opens a findable, printable list of the batches that
-// need moving / harvesting, grouped by their CURRENT location so a worker can
+// need moving, grouped by their CURRENT location so a worker can
 // walk zone by zone. Print goes to a normal browser printer (e.g. a Canon),
 // separate from the Zebra label printer.
 let _workListData = null;
@@ -4964,12 +4976,10 @@ function buildWorkList(kind) {
         const b = batches.find((x) => x.batchId === tk.batchId);
         pushRows(tk.batchId, b && b.species, b && (b.strainText || b.strain), tk.detail);
       });
-  } else if (kind === 'harvest') {
-    buildHarvestTasks().forEach((tk) => pushRows(tk.batchId, tk.species, tk.strain, tp('harvest.daysFruiting', tk.daysFruiting)));
   }
   return {
     kind,
-    title: kind === 'move' ? t('dash.sumMove') : t('dash.sumHarvest'),
+    title: t('dash.sumMove'),
     rows,
     total: new Set(rows.map((r) => r.batchId)).size
   };
@@ -6134,24 +6144,6 @@ function buildWeekPlan() {
       task: tk
     });
   }
-  for (const h of buildHarvestTasks()) {
-    // remaining > 0 means it is still filling out; anything at or past its target
-    // is work for today. No target at all means judge it by eye, so it is listed.
-    const off = h.remaining == null ? 0 : Math.max(0, h.remaining);
-    if (off > 6) continue;
-    put(off, {
-      kind: 'harvest',
-      batchId: h.batchId,
-      species: h.species,
-      label: h.batchId,
-      detail: h.target ? t('todo.dueIn', { n: Math.max(0, h.remaining) }) : '',
-      bags: h.bagsInTent,
-      zone: (h.zoneIds && h.zoneIds[0]) || '',
-      overdue: h.target ? h.remaining < 0 : false,
-      ready: true,
-      task: h
-    });
-  }
   // Bags a split left a stage behind: not dated, but they are not going to fix
   // themselves either, so they belong in today's work rather than nowhere.
   for (const r of _dashLeftBehindRows(getSplitBatches(lastByBag))) {
@@ -7141,7 +7133,7 @@ function _wkNoticeRowsHtml() {
 }
 // What is due today, by job: one row per kind of work, with how many there are
 // and how many of them are late, in the order of the chain above it (Labor,
-// Körnerbrut, Beimpfen, Umziehen, Ernte). A tap opens the job's own rows under
+// Körnerbrut, Beimpfen, Umziehen). A tap opens the job's own rows under
 // it, and they stay open through the 30-second refresh. A job with a single
 // piece of work, and a chore that is ticked off on its own, stand as their row.
 //
@@ -7153,7 +7145,6 @@ const WK_AN_GRUPPEN = [
   { key: 'supply', kinds: ['supply'], label: 'work.grp.supply', names: true },
   { key: 'grain', kinds: ['grain'], label: 'work.grp.grain', today: true },
   { key: 'move', kinds: ['fruiting'], label: 'work.grp.move', today: true },
-  { key: 'harvest', kinds: ['harvest'], label: 'work.grp.harvest', today: true },
   { key: 'left', kinds: ['left'], label: 'work.grp.left' },
   { key: 'manual', kinds: ['manual'], label: 'work.grp.manual', today: true },
   { key: 'chore', kinds: ['chore'], label: null },
@@ -7214,7 +7205,7 @@ function _wkAnGruppeHtml(g, items) {
 // Substrat und Kontamination haben keine Zahl: nichts im Plan verlangt sie.
 // 'grain' heißt im Plan: durchgewachsene Körnerbrut wartet darauf, verwendet zu
 // werden, also auf Beutel.
-const WK_DUE_TILE = { fruiting: 'move', harvest: 'harvest', labmin: 'lab', labgroup: 'lab', grain: 'batch' };
+const WK_DUE_TILE = { fruiting: 'move', labmin: 'lab', labgroup: 'lab', grain: 'batch' };
 // Der Arbeitsgang einer Zeile. Eine Sorte, bei der nichts nachkommt: Körner
 // zuerst, sonst die Beutel.
 function wkDueTile(it) {
@@ -7249,7 +7240,7 @@ const WK_DUE_CHEV =
 function renderWorkTileDue(open) {
   _wkDueOffen = open;
   const due = wkTileDue(open);
-  for (const tile of ['lab', 'grain', 'batch', 'move', 'harvest']) {
+  for (const tile of ['lab', 'grain', 'batch', 'move']) {
     const el = document.getElementById('wk-due-' + tile);
     if (!el) continue;
     const d = due[tile];
@@ -7262,7 +7253,7 @@ function renderWorkTileDue(open) {
     if (taste) taste.hidden = el.hidden;
     if (el.hidden) continue;
     // In Worten, nicht als bloße Zahl: "2 überfällig" in Rot, "3 fällig"
-    // dunkel. Eine rote 2 neben "Ernte erfassen" sagte niemandem, was sie
+    // dunkel. Eine rote 2 neben "Umziehen" sagte niemandem, was sie
     // zählt. Dieselben Worte wie in "Was ansteht" darunter, und ein
     // Bildschirmleser liest sie mit, weil sie Text sind.
     const rest = d.n - d.late;
@@ -7730,13 +7721,12 @@ function _weekColBodyHtml(d, off, sel) {
 //
 // Koernerbrut bleibt bei den Chargen, nicht beim Labor: sie ist eine Charge
 // (batchType 'grain'), und wer Bloecke ansetzt, setzt auch die Koerner an.
-const PLAN_CATS = ['alert', 'lab', 'create', 'move', 'harvest', 'chore', 'other'];
+const PLAN_CATS = ['alert', 'lab', 'create', 'move', 'chore', 'other'];
 const PLAN_CAT_LABEL = {
   alert: 'cat.alert',
   lab: 'cat.lab',
   create: 'cat.create',
   move: 'cat.move',
-  harvest: 'cat.harvest',
   chore: 'recur.cat',
   other: 'rhythm.other'
 };
@@ -7745,7 +7735,6 @@ const PLAN_CAT_COLOR = {
   lab: 'var(--c-teal-dark)',
   create: 'var(--c-accent)',
   move: 'var(--c-blue-dark, var(--c-accent))',
-  harvest: 'var(--c-amber-dark)',
   chore: 'var(--c-purple-dark)',
   other: 'var(--c-text-muted)'
 };
@@ -7799,7 +7788,6 @@ const PLAN_KINDS = {
   },
   grain: { cat: 'create', rank: null, counts: true, btn: 'task' },
   fruiting: { cat: 'move', rank: null, counts: true, btn: 'task' },
-  harvest: { cat: 'harvest', rank: null, counts: true, btn: 'harvest' },
   manual: { cat: 'other', rank: null, counts: true, btn: 'manual' },
   // Eine eigene Aufgabe der Anlage.
   //
@@ -8496,15 +8484,6 @@ const PLAN_BTNS = {
     );
   },
   task: (it) => (it.task ? dashTaskBtn(it.task) : ''),
-  // Die Zeile sagt "Ernte erfassen", also erfasst der Knopf eine Ernte. Vorher
-  // sprang er nur zur Charge -- eine Stelle, an der Knopf und Arbeit
-  // auseinanderliefen.
-  harvest: (it) =>
-    '<button class="btn btn-sm fs-xs" data-action="harvest-batch" data-batch="' +
-    esc(it.batchId || '') +
-    '" style="padding:3px 10px;flex-shrink:0;background:var(--c-amber-light);color:var(--c-amber-dark);border-color:var(--c-amber-border)">' +
-    esc(t('harvest.logHarvest')) +
-    '</button>',
   manual: (it) =>
     '<button class="btn btn-sm fs-xs" data-action="toggle-task" data-id="' +
     esc(String(it.taskId || '')) +
@@ -8715,84 +8694,6 @@ function goToBatch(batchId) {
       setTimeout(() => row.classList.remove('batch-row-flash'), 1500);
     }
   }, 80);
-}
-
-// ─── DASHBOARD READY-TO-HARVEST ─────────────────────────────
-// Fruiting batches live here (not in Batch tasks) so they don't crowd out
-// Move/Discard urgency — fruiting can stretch over weeks/flushes.
-function buildHarvestTasks() {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  // Placement entries only (ADD/MOVE/REMOVE): a HARVEST entry must not be read
-  // as "this bag left the tent" \u2014 logging a flush does not move anything.
-  const lastByBag = buildLastPlacementByBag();
-  const isFruitingZone = (loc) => {
-    const z = ZONE_BY_ID[toZone(loc)];
-    return !!(z && z.role === 'fruiting');
-  };
-  return batches
-    .filter((b) => getStatus(b.batchId).status === 'FRUITING')
-    .map((b) => {
-      const zoneCounts = {};
-      let activeBags = 0,
-        bagsInTent = 0,
-        enteredTent = null;
-      b.bags.forEach((bag) => {
-        const last = lastByBag.get(bag.toUpperCase());
-        if (!last || last.action === 'REMOVE' || !last.to || isContamLoc(last.to)) return;
-        activeBags++;
-        const z = toZone(last.to);
-        zoneCounts[z] = (zoneCounts[z] || 0) + 1;
-        if (!isFruitingZone(last.to)) return;
-        bagsInTent++;
-        // The placement entry that put this bag where it now is IS its arrival
-        // in the tent. The oldest such arrival is when this batch started
-        // fruiting \u2014 which is what "days in the tent" should mean. The previous
-        // code used the incubation due date instead, so the figure drifted by
-        // however early or late the move happened (which can be days either way)
-        // and clamped to 0 for anything moved in ahead of its due date.
-        if (!enteredTent || last.time < enteredTent) enteredTent = last.time;
-      });
-      const zoneIds = Object.keys(zoneCounts).sort((a, z) => zoneCounts[z] - zoneCounts[a]);
-      const zoneLabel = zoneIds.length ? zoneIds.map((z) => zoneDisplayName(z)).join(', ') : '\u2014';
-      const harvTotal = harvests.filter((h) => h.batch === b.batchId).reduce((s, h) => s + (h.grams || 0), 0);
-      let daysInTent = 0;
-      if (enteredTent) {
-        const t0 = new Date(enteredTent);
-        t0.setHours(0, 0, 0, 0);
-        daysInTent = Math.max(0, Math.round((today - t0) / 864e5));
-      }
-      // Expected tent time comes from the Sorte's recipe, read live rather than
-      // frozen onto the batch, so batches already fruiting get a target too.
-      // 0 / no recipe \u2192 no target, just show the elapsed days.
-      const ms = b.strainId ? mushroomStrains.find((x) => x.id === b.strainId) : null;
-      const target = ms && ms.recFruitDays > 0 ? ms.recFruitDays : 0;
-      return {
-        batchId: b.batchId,
-        species: b.species,
-        strain: b.strain,
-        activeBags,
-        bagsInTent,
-        elsewhere: activeBags - bagsInTent,
-        zoneLabel,
-        // Already computed for the label; exposed so the day plan can group a
-        // harvest under the room you actually walk to rather than re-deriving it.
-        zoneIds,
-        daysInTent,
-        target,
-        remaining: target ? target - daysInTent : null,
-        harvTotal
-      };
-    })
-    .filter((t) => t.bagsInTent > 0)
-    .sort((a, z) => {
-      // Most overdue first; batches without a target fall to the end, oldest
-      // first, so they still read as a sensible list rather than random order.
-      if (a.target && z.target) return a.remaining - z.remaining;
-      if (a.target) return -1;
-      if (z.target) return 1;
-      return z.daysInTent - a.daysInTent;
-    });
 }
 
 // ─── DASHBOARD LAB STOCK ────────────────────────────────────
@@ -11469,7 +11370,6 @@ function zoneCheckStartScan() {
   scan.action = null;
   scan.to = null;
   scan.from = null;
-  scan.harvestBag = null;
   updateSD();
   openCamScan();
 }
@@ -14410,68 +14310,6 @@ function openMoveBatchModal(batchId) {
   });
 }
 
-// Persisted so a chosen column/direction survives a reload instead of
-// resetting every time the batches (or cultures) list is reopened.
-// Every sortable table, and the tbody its rows land in. Adding a table here plus
-// data-sort on its headers is the whole job — the click wiring, the arrows and
-// the persistence are shared rather than copied per table, which is how batches
-// and cultures ended up with two near-identical listeners.
-const SORT_TABLES = { harvests: 'harvest-body' };
-const tableSort = (() => {
-  const empty = {};
-  for (const k in SORT_TABLES) empty[k] = null;
-  try {
-    const s = JSON.parse(localStorage.getItem('mp-table-sort') || 'null');
-    // Keep whatever was stored for a table still known; ignore the rest, so a
-    // renamed or removed table cannot resurrect a sort nothing can clear.
-    if (s && typeof s === 'object') for (const k in SORT_TABLES) empty[k] = s[k] || null;
-  } catch (e) {
-    /* storage disabled — fall back to no saved sort */
-  }
-  return empty;
-})();
-function sortCmp(a, b) {
-  if (a == null && b == null) return 0;
-  if (a == null) return 1;
-  if (b == null) return -1;
-  if (typeof a === 'number' && typeof b === 'number') return a - b;
-  return String(a).localeCompare(String(b), undefined, { numeric: true, sensitivity: 'base' });
-}
-function applyTableSort(rows, state, keyFn) {
-  if (!state) return rows;
-  const sign = state.dir === 'desc' ? -1 : 1;
-  return [...rows].sort((a, b) => sign * sortCmp(keyFn(a, state.key), keyFn(b, state.key)));
-}
-function cycleTableSort(table, key) {
-  const cur = tableSort[table];
-  tableSort[table] = !cur || cur.key !== key ? { key, dir: 'asc' } : cur.dir === 'asc' ? { key, dir: 'desc' } : null;
-  try {
-    localStorage.setItem('mp-table-sort', JSON.stringify(tableSort));
-  } catch (e) {
-    /* storage disabled — sort still works for this session */
-  }
-}
-function updateSortIndicators(table, activeState) {
-  // Was a two-way ternary, so any third table silently got the cultures header
-  // row and wrote its arrows into the wrong table.
-  const bodyId = SORT_TABLES[table];
-  if (!bodyId) return;
-  const body = document.getElementById(bodyId);
-  if (!body) return;
-  const thead = body.closest('table').tHead;
-  if (!thead) return;
-  thead.querySelectorAll('th[data-sort]').forEach((th) => {
-    const active = activeState && activeState.key === th.dataset.sort;
-    th.classList.toggle('active', !!active);
-    let arrow = th.querySelector('.arrow');
-    if (!arrow) {
-      arrow = document.createElement('span');
-      arrow.className = 'arrow';
-      th.appendChild(arrow);
-    }
-    arrow.textContent = active ? (activeState.dir === 'asc' ? ' \u25B2' : ' \u25BC') : ' \u21C5';
-  });
-}
 // Archived = terminal/wrapped-up states. CONTAM lands here once bags are moved
 // to the contam zone (worker has acted; resolution is tracked in Contamination
 // reports). DONE/EMPTY = no active bags left. Pipeline KPIs still count these
@@ -14932,16 +14770,6 @@ function _chBeutel(g) {
 // Nur was noch im Zelt steht; eine aufgebrauchte Körnerbrut-Charge gehört ins
 // Archiv unter Labor › Körnerbrut, nicht zwischen die fertigen Blöcke.
 const CH_KORN = 'KORN';
-// Die letzten gewogenen Beutel einer Sorte, der jüngste zuerst. Eine Ernte
-// gehört zur Sorte ihrer Charge; eine ohne Charge (gelöscht) zu keiner.
-const CH_PROBEN = 3;
-function _chStichproben(key) {
-  const sorteVon = new Map(batches.map((b) => [b.batchId, sorteKey(b)]));
-  return harvests
-    .filter((h) => sorteVon.get(h.batch) === key)
-    .sort((a, b) => String(b.time).localeCompare(String(a.time)))
-    .slice(0, CH_PROBEN);
-}
 // ── Das Blatt einer Sorte (Option C) ──
 // Es steht an zwei Orten mit denselben Teilen: neben der Liste auf Chargen (am
 // Telefon als Blatt von unten) und über jeder anderen Seite (#m-lb), wenn man
@@ -15120,51 +14948,14 @@ const SL_CHARGEN = {
           '</div>')
     );
   },
-  // Unter den Chargen der offenen Sorte, für die gewählte: umziehen; eine Ernte
-  // wiegen, wenn sie im Zelt steht; ihr Fenster mit den Beuteln und allem
-  // Übrigen (mehr Beutel, pH, löschen); ihre Notiz. Die Ernte ist ein Knopf wie
-  // die anderen: gewogen wird hier und da, als Stichprobe, nicht jede Ernte.
+  // Unter den Chargen der offenen Sorte, für die gewählte: umziehen; ihr
+  // Fenster mit den Beuteln und allem Übrigen (mehr Beutel, pH, löschen); ihre
+  // Notiz.
   fuss: [
     { key: 'move', text: () => t('work.move'), tun: (id) => openMoveBatchModal(id) },
-    {
-      key: 'harvest',
-      text: () => t('harvest.logHarvest'),
-      zeigen: (id) => {
-        const b = batches.find((x) => x.batchId === id);
-        return !!b && b.batchType !== 'grain' && _chStatus(b) === 'FRUITING';
-      },
-      tun: (id) => {
-        wkfOpen('harvest');
-        wkfPickBatch(id);
-      }
-    },
     { key: 'bags', text: () => t('ch.bagsBtn'), tun: (id) => SL_CHARGEN.oeffnen(id) },
     { key: 'note', text: () => t('ch.noteBtn'), tun: (id) => openNote(id) }
   ],
-  // Unter den Knöpfen: die letzten gewogenen Beutel der Sorte. Keine Summe und
-  // kein Verlauf: gewogen wird als Stichprobe, und eine Summe aus Stichproben
-  // sähe aus wie die Ernte und wäre es nicht. Alle stehen unter Zahlen › Ernten.
-  seitenfuss: (g, archiv) => {
-    if (archiv) return '';
-    const proben = _chStichproben(g.key);
-    return (
-      '<div class="sl-proben">' +
-      `<div class="sl-seite-zeile"><span>${esc(t('sl.ch.samples'))}</span><small>${esc(t('sl.ch.samplesNote'))}</small></div>` +
-      (proben.length
-        ? '<div class="sl-proben-liste">' +
-          proben
-            .map(
-              (h) =>
-                `<span>${esc(fmtDtShort(h.time))}</span><span class="sl-id">${esc(h.bag || h.batch || '')}</span>` +
-                `<span>${esc(t('sl.ch.flushN', { n: h.flush || 1 }))}</span><b>${esc(Number(h.grams || 0).toLocaleString(loc()))} g</b>`
-            )
-            .join('') +
-          '</div>'
-        : `<div class="sl-proben-leer">${esc(t('sl.ch.samplesNone'))}</div>`) +
-      `<button type="button" class="sl-link" data-sl-kopf-tun="ernten" data-sl-key="${esc(g.key)}">${esc(t('sl.ch.samplesAll'))}</button>` +
-      '</div>'
-    );
-  },
   kopfTun: {
     // Wie der Knopf der Tagesliste (supply-make-grain): Körnerbrut für die Sorte.
     korn: (key) => {
@@ -15179,11 +14970,6 @@ const SL_CHARGEN = {
       const ms = _strainByKey(key);
       if (ms) msQuickCharge(ms.id);
       else wkbOpen();
-    },
-    // Wie ein Mensch dorthin käme: über den Eintrag und den Reiter.
-    ernten: () => {
-      document.getElementById('n-dash').click();
-      document.getElementById('st-dash-harvest').click();
     }
   },
   // Mit dem Teil Labor offen steht er statt der Chargen da: dieselben Zeilen
@@ -15266,8 +15052,7 @@ function _lbChargenHtml(g, key) {
           .map((teil) => _slTeilHtml(SL_CHARGEN_BLATT, g, teil))
           .join('') +
         '</div>'
-      : `<p class="sl-proben-leer">${esc(t('sl.ch.noneRunning'))}</p>`) +
-    SL_CHARGEN.seitenfuss({ key }, false)
+      : `<p class="sl-proben-leer">${esc(t('sl.ch.noneRunning'))}</p>`)
   );
 }
 function renderBatches() {
@@ -15760,307 +15545,6 @@ function delBatch(id) {
     harvests = harvests.filter((x) => x.batch !== id);
     renderBatches();
   });
-}
-
-// ─── HARVESTS ────────────────────────────────────────────────
-// Kam der Beutel aus der Kamera? Dann geht es nach dem Speichern dorthin zurück,
-// mit Ernten noch an — der nächste Beutel liegt schon in der Hand. Vorher
-// öffnete "Speichern & weiter" die grüne Scan-Hülle für den Handscanner, und am
-// Telefon hieß das: für jeden Beutel die Kamera neu aufmachen.
-let _hpFromCam = false;
-function showHarvestPanel(bagId, batchId) {
-  _hpFromCam = document.getElementById('m-camscan').classList.contains('open');
-  const b = batches.find((x) => x.batchId === batchId);
-  scan.harvestBag = { bagId, batchId, species: b?.species, strain: b?.strain };
-  document.getElementById('hp-lbl').textContent = t('harvest.logHarvest') + ' \u2014 ' + bagId;
-  document.getElementById('hp-bag').value = bagId;
-  document.getElementById('hp-grams').value = '';
-  // Never carried over from the last bag. A weight gets re-typed every time, but
-  // a release that looks already-filled gets confirmed by reflex — and that sets
-  // the same produce aside twice.
-  document.getElementById('hp-release').value = '';
-  // Die Notiz gehört zu diesem Block, nie zum vorigen.
-  document.getElementById('hp-note').value = '';
-  renderBlockGoodButtons();
-  // Hidden unless the feed actually reports releases. A field that takes a number
-  // and does nothing with it is worse than no field: the crate gets packed and
-  // nothing publishes it.
-  document.getElementById('hp-release-wrap').style.display = harvestRelease.on ? '' : 'none';
-  closeCamScan();
-  closeScanModal();
-  document.getElementById('harvest-panel').style.display = 'block';
-  setTimeout(() => document.getElementById('hp-grams').focus(), 80);
-  setFb('harvest', t('harvest.bagScanned', { bag: bagId }), { noModal: true });
-}
-function confirmHarvest(keepScanning) {
-  const g = parseDecimal(document.getElementById('hp-grams').value),
-    f = parseInt(document.getElementById('hp-flush').value) || 1;
-  if (!g || g <= 0) {
-    fieldError('hp-grams', t('harvest.enterWeight'));
-    return;
-  }
-  // Only when the field is on screen. Reading it regardless would send whatever
-  // a previous session left in the DOM.
-  const rel = harvestRelease.on ? parseDecimal(document.getElementById('hp-release').value) || 0 : 0;
-  // Caught here as well as on the server, because here it is still fixable: the
-  // panel stays open with the number in it. The server rejecting it after the
-  // scan modal has moved on is a message about a bag that is already back on the
-  // shelf.
-  if (rel > g) {
-    fieldError('hp-release', t('harvest.releaseTooHigh'));
-    return;
-  }
-  const p = scan.harvestBag;
-  const tempId = 's' + ++_scanTempIdCounter;
-  const hEntry = {
-    time: new Date().toISOString(),
-    batch: p.batchId,
-    bag: p.bagId,
-    species: p.species,
-    strain: p.strain,
-    grams: g,
-    flush: f
-  };
-  harvests.push(hEntry);
-  // Die Notiz geht als eigener Eintrag ins Blockbuch, mit der Welle, in der sie
-  // geschrieben wurde. Schlägt sie fehl, sagt setFb das; die Ernte bleibt.
-  const noteEl = document.getElementById('hp-note');
-  const note = noteEl ? noteEl.value.trim() : '';
-  if (noteEl) noteEl.value = '';
-  if (note) addBlockComment(p.bagId, p.batchId, note, f);
-  // `release` travels in the request but not in `hEntry`: the local array mirrors
-  // the harvests table, and a field that exists on the client's copy and not in
-  // the database is how the two quietly drift apart.
-  apiPost('/api/harvests', rel > 0 ? { ...hEntry, release: rel } : hEntry).then((r) => {
-    if (r && r.error) {
-      // Roll back local state so user sees accurate harvest totals
-      const i = harvests.lastIndexOf(hEntry);
-      if (i >= 0) harvests.splice(i, 1);
-      setFb('err', t('common.error') + ': ' + r.error);
-      renderHarvests();
-      updateSD();
-      return;
-    }
-    // The harvest is stored either way — only the release failed. Saying so
-    // matters because the crate is already packed: without this the produce sits
-    // there and the shop never hears about it.
-    //
-    // `noModal: true` on both, like the five other call sites that fire from a
-    // callback. Without it setFb() runs openScanModal(), and by the time this
-    // resolves the worker has usually scanned the next bag — so the overlay would
-    // reopen over a panel already being typed into, and on a phone it would leave
-    // body.overflow pinned to hidden.
-    //
-    // The message names the bag and calls the figure a total, because the number
-    // that comes back is the whole crate and not this bag's contribution: 500 g on
-    // top of 2 kg answers "2.5 kg", and read as "just released" that looks like a
-    // slipped comma.
-    if (r && r.releaseError)
-      setFb('err', t('harvest.releaseFailed', { bag: p.bagId }) + ': ' + r.releaseError, { noModal: true });
-    else if (r && r.released)
-      setFb('ok', t('harvest.releasedTotal', { bag: p.bagId, kg: (r.released.grams / 1000).toFixed(2) }), {
-        noModal: true
-      });
-  });
-  // Track in sessionEntries so session summary counts HARVEST and it appears in the log
-  const sEntry = {
-    time: hEntry.time,
-    action: 'HARVEST',
-    batch: p.batchId,
-    bag: p.bagId,
-    from: null,
-    to: null,
-    species: p.species,
-    strain: p.strain,
-    grams: g,
-    flush: f,
-    _tempId: tempId
-  };
-  if (!sessionStartTime) sessionStartTime = Date.now();
-  sessionEntries.push(sEntry);
-  scan.harvestBag = null;
-  scan.count++;
-  // Mitgezählt für den Ernten-Knopf, solange Ernten an ist.
-  if (scan.action === 'HARVEST') modeRunTally('HARVEST', null, sEntry);
-  document.getElementById('harvest-panel').style.display = 'none';
-  // Zurück in die Kamera, wenn sie der Weg hierher war: das zählt für Enter wie
-  // für beide Knöpfe. Synchron, noch im Tipp — iOS gibt die Kamera sonst nicht.
-  const zurueck = _hpFromCam;
-  _hpFromCam = false;
-  if (zurueck) openCamScan();
-  setFb('ok', t('harvest.logged', { bag: p.bagId, g: g, f: f }), sEntry);
-  updateSD();
-  // Chain: reopen the scanner so the next bag flows straight into a fresh
-  // harvest panel (scan.action stays HARVEST) instead of ejecting the worker
-  // and making them re-open the scanner between every bag.
-  if (keepScanning && !zurueck) openScanModal();
-}
-function cancelHarvest() {
-  scan.harvestBag = null;
-  document.getElementById('harvest-panel').style.display = 'none';
-  // Diesen Beutel nicht — aber Ernten bleibt an, und aus der Kamera geht es
-  // dorthin zurück.
-  const zurueck = _hpFromCam;
-  _hpFromCam = false;
-  if (zurueck) openCamScan();
-  setFb('info', t('harvest.cancelled'));
-}
-document.getElementById('hp-grams').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') confirmHarvest();
-});
-function renderHarvests() {
-  const q = (document.getElementById('harvest-q').value || '').toLowerCase(),
-    body = document.getElementById('harvest-body');
-  // P-02: Chart.js is lazy-loaded. If it isn't ready yet, defer the entire
-  // render until it is. The user briefly sees the previous tab render until
-  // the lib finishes loading; in practice this is sub-100ms because either
-  // the SW pre-cache has the lib, or the idle preload kicked off long ago.
-  if (typeof Chart === 'undefined') {
-    loadVendorLibs().then(() => renderHarvests());
-    return;
-  }
-  // Newest first by default; a chosen column overrides it. The 200-row cap is
-  // applied AFTER sorting, so sorting by grams shows the biggest harvests rather
-  // than the biggest of the 200 most recent.
-  const matching = [...harvests]
-    .reverse()
-    .filter((h) => !q || h.batch.toLowerCase().includes(q) || (h.species || '').toLowerCase().includes(q));
-  updateSortIndicators('harvests', tableSort.harvests);
-  const items = applyTableSort(matching, tableSort.harvests, (h, k) => {
-    if (k === 'grams' || k === 'flush') return Number(h[k]) || 0;
-    return h[k];
-  }).slice(0, 200);
-  body.innerHTML = items.length
-    ? items
-        .map(
-          (h) =>
-            `<tr><td data-mlabel="${esc(t('th.date'))}" class="hv-date fs-micro" style="color:var(--c-text-muted)">${fmtDtTime(h.time)}</td><td class="fs-micro" data-mlabel="${esc(t('th.batch'))}" style="font-family:monospace">${esc(h.batch) || '\u2014'}</td><td class="fs-micro" data-mlabel="${esc(t('th.bag'))}" style="font-family:monospace">${esc(h.bag) || '\u2014'}</td><td data-mlabel="${esc(t('th.species'))}">${h.species ? spDot(h.species) + esc(h.species) : '\u2014'}</td><td data-mlabel="${esc(t('th.strain'))}">${esc(h.strain) || '\u2014'}</td><td data-mlabel="${esc(t('th.flush'))}">${h.flush || 1}</td><td data-mlabel="${esc(t('th.grams'))}" class="hv-grams" style="font-weight:500;color:var(--c-amber-dark)">${h.grams}g</td></tr>`
-        )
-        .join('')
-    : '<tr><td colspan="7" class="empty">' + t('harvest.noHarvests') + '</td></tr>';
-
-  const byBatch = {};
-  harvests.forEach((h) => {
-    if (!byBatch[h.batch]) byBatch[h.batch] = { total: 0, flushes: {}, species: h.species };
-    byBatch[h.batch].total += h.grams;
-    byBatch[h.batch].flushes[h.flush] = (byBatch[h.batch].flushes[h.flush] || 0) + h.grams;
-  });
-  const ids = Object.keys(byBatch).sort((a, b) => byBatch[b].total - byBatch[a].total);
-  const tot = harvests.reduce((s, h) => s + h.grams, 0);
-  document.getElementById('harvest-metrics').innerHTML = ids.length
-    ? [
-        [t('harvest.totalHarvested'), tot >= 1000 ? (tot / 1000).toFixed(1) + 'kg' : tot + 'g'],
-        [t('harvest.batchesWithYield'), ids.length],
-        [t('harvest.topBatch'), ids[0] ? byBatch[ids[0]].total + 'g' : '\u2014']
-      ]
-        .map(
-          ([l, v]) =>
-            `<div class="met"><div class="met-l">${l}</div><div class="met-v fs-floor" style="--fs-own:1rem;color:var(--c-amber-dark)">${v}</div></div>`
-        )
-        .join('')
-    : '';
-
-  if (!ids.length) {
-    document.getElementById('harvest-totals').innerHTML = '<div class="empty">' + t('harvest.noData') + '</div>';
-    return;
-  }
-
-  // Bar chart: yield per batch
-  const batchYieldCanvas = document.getElementById('batch-yield-chart');
-  if (batchYieldCanvas) {
-    if (batchYieldInst) {
-      batchYieldInst.destroy();
-      batchYieldInst = null;
-    }
-    batchYieldInst = new Chart(batchYieldCanvas, {
-      type: 'bar',
-      data: {
-        labels: ids.slice(0, 12),
-        datasets: [
-          {
-            label: 'Grams',
-            data: ids.slice(0, 12).map((id) => byBatch[id].total),
-            backgroundColor: ids.slice(0, 12).map((id) => spColor(byBatch[id].species)),
-            borderRadius: 5,
-            borderSkipped: false
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => c.parsed.y + 'g' } } },
-        scales: {
-          y: { ticks: { callback: (v) => v + 'g' }, grid: { color: '#f0ede8' } },
-          x: { ticks: { font: { size: 9 } }, grid: { display: false } }
-        }
-      }
-    });
-  }
-
-  // Line chart: harvest over time by week
-  const byWeek = {};
-  harvests.forEach((h) => {
-    const d = new Date(h.time);
-    const mon = new Date(d);
-    // (getDay()+6)%7 puts Monday at offset 0 … Sunday at 6; the old
-    // `- getDay() + 1` bucketed Sunday into the *next* week. Key by the local
-    // date, not toISOString() (which shifts a local-midnight Monday to Sunday
-    // in CEST and splits one local week across two buckets).
-    mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-    const key = localDateStr(mon);
-    byWeek[key] = (byWeek[key] || 0) + h.grams;
-  });
-  const weekKeys = Object.keys(byWeek).sort();
-  const timelineCanvas = document.getElementById('harvest-timeline-chart');
-  if (timelineCanvas) {
-    if (timelineInst) {
-      timelineInst.destroy();
-      timelineInst = null;
-    }
-    timelineInst = new Chart(timelineCanvas, {
-      type: 'line',
-      data: {
-        labels: weekKeys.map((k) => {
-          const d = new Date(k);
-          return fmtDtShort(d);
-        }),
-        datasets: [
-          {
-            label: 'g/week',
-            data: weekKeys.map((k) => byWeek[k]),
-            fill: true,
-            borderColor: '#f59e0b',
-            backgroundColor: 'rgba(245,158,11,.12)',
-            tension: 0.4,
-            pointRadius: 3,
-            pointBackgroundColor: '#f59e0b'
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => c.parsed.y + 'g' } } },
-        scales: {
-          y: { ticks: { callback: (v) => v + 'g' }, grid: { color: '#f0ede8' } },
-          x: { ticks: { font: { size: 9 }, maxRotation: 0 }, grid: { display: false } }
-        }
-      }
-    });
-  }
-
-  // Per-batch totals with flush breakdown
-  const max = byBatch[ids[0]].total;
-  document.getElementById('harvest-totals').innerHTML = ids
-    .map((id) => {
-      const d = byBatch[id],
-        pct = Math.round((d.total / max) * 100);
-      return `<div style="margin-bottom:10px"><div style="display:flex;justify-content:space-between;align-items:baseline;margin-bottom:3px"><span class="fs-meta" style="font-weight:500">${spDot(d.species)}${esc(id)}</span><span class="fs-sm" style="font-weight:600;color:var(--c-amber-dark)">${d.total}g</span></div><div class="harvest-bar"><div class="harvest-bar-fill" style="width:${pct}%"></div></div><div class="fs-micro" style="color:var(--c-text-muted);margin-top:2px">${Object.entries(
-        d.flushes
-      )
-        .map(([f, g]) => `Flush ${f}: ${g}g`)
-        .join(' · ')}</div></div>`;
-    })
-    .join('');
 }
 
 // ─── TO-DO ───────────────────────────────────────────────────
@@ -17631,6 +17115,7 @@ const CAM_CALIB_FIELDS = [
 ];
 
 function showCameraTab() {
+  if (AUSGEBLENDET.kamera) return;
   showAdminSubTab('camera');
 }
 
@@ -28762,8 +28247,6 @@ function renderBiActions() {
     html += `<button type="button" data-bi="used" class="fs-floor" style="--fs-own:1.0625rem;${big};background:var(--c-purple-dark);color:#fff">✓ ${esc(t('bagInfo.used'))}</button>`;
   } else if (!cur.removed && (role === 'incubation' || role === 'spawn') && hasFruiting) {
     html += `<button type="button" data-bi="fruchtung" class="fs-floor" style="--fs-own:1.0625rem;${big};background:var(--c-primary);color:#fff">→ ${esc(t('dash.toFruiting'))}</button>`;
-  } else if (!cur.removed && role === 'fruiting') {
-    html += `<button type="button" data-bi="harvest" class="fs-floor" style="--fs-own:1.0625rem;${big};background:var(--c-amber-dark);color:#fff">✂ ${esc(t('bagInfo.harvest'))}</button>`;
   }
   const sec =
     'flex:1;display:flex;align-items:center;justify-content:center;gap:6px;padding:13px;border-radius:10px;cursor:pointer;background:var(--c-surface);border:1px solid var(--c-border)';
@@ -28869,21 +28352,9 @@ function biRearmScanner() {
   scan.action = null;
   scan.to = null;
   scan.from = null;
-  scan.harvestBag = null;
   updateSD();
   openCamScan();
 }
-function biOpenHarvest() {
-  if (!biBagId || !biBatchId) return;
-  document.getElementById('m-baginfo').classList.remove('open');
-  scan.action = 'HARVEST';
-  scan.from = null;
-  scan.to = null;
-  scan.harvestBag = null;
-  updateSD();
-  showHarvestPanel(biBagId, biBatchId);
-}
-
 // Log a REMOVE entry after the confirmation dialog was accepted.
 function biPerformRemove() {
   if (!biBagId) return;
@@ -28971,8 +28442,8 @@ function biIsBlock() {
   const b = batches.find((x) => x.batchId && x.batchId.toUpperCase() === (biBatchId || '').toUpperCase());
   return !!b && b.batchType !== 'grain';
 }
-// Beide Gut-Knöpfe, im Beutel-Fenster und in der Ernte-Leiste, zeigen den Stand
-// des Beutels, um den es dort gerade geht.
+// Der Gut-Knopf im Beutel-Fenster zeigt den Stand des Beutels, um den es dort
+// gerade geht.
 function renderBlockGoodButtons() {
   const set = (id, bagId, show) => {
     const btn = document.getElementById(id);
@@ -28981,8 +28452,8 @@ function renderBlockGoodButtons() {
     const on = !!(bagId && blockNoteOf(bagId)?.good);
     btn.setAttribute('aria-pressed', on ? 'true' : 'false');
   };
-  set('bi-good', biBagId, !!biBagId && biIsBlock());
-  set('hp-good', scan.harvestBag && scan.harvestBag.bagId, !!scan.harvestBag);
+  // Ohne die Ansicht Gute Blöcke sähe niemand, was der Knopf markiert.
+  set('bi-good', biBagId, !!biBagId && biIsBlock() && !AUSGEBLENDET.guteBloecke);
 }
 async function setBlockGoodFor(bagId, batchId, on, withUndo) {
   const n = _bbNoteFor(bagId, batchId);
@@ -29251,12 +28722,6 @@ function renderBlockBook() {
 }
 
 document.getElementById('bi-good').addEventListener('click', () => toggleBlockGood(biBagId, biBatchId));
-document.getElementById('hp-good').addEventListener('click', () => {
-  if (scan.harvestBag) toggleBlockGood(scan.harvestBag.bagId, scan.harvestBag.batchId);
-});
-document.getElementById('hp-note').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') confirmHarvest();
-});
 document.getElementById('bi-notes').addEventListener('click', (e) => {
   if (e.target.closest('#bi-note-save')) return biSaveNote();
   const del = e.target.closest('[data-bb-del]');
@@ -32191,9 +31656,6 @@ function armScanAction(val, opts) {
   scan.action = val;
   scan.from = null;
   scan.to = keepTo ? scan.to : null;
-  scan.harvestBag = null;
-  const hp = document.getElementById('harvest-panel');
-  if (hp) hp.style.display = 'none';
   _pendingDupe = null;
   clearTimeout(_pendingDupeTimer);
   updateSD();
@@ -32204,7 +31666,6 @@ function armScanAction(val, opts) {
       MOVE: t('scanFb.actionMove'),
       MOVE_BATCH: 'MOVE BATCH — Ziel scannen',
       REMOVE: t('scanFb.actionRemove'),
-      HARVEST: t('scanFb.actionHarvest'),
       CONTAM: t('scanFb.actionContam')
     }[val],
     opts && opts.noModal ? { noModal: true } : undefined
@@ -32254,11 +31715,11 @@ function updateCamContamBtn() {
   );
 }
 
-// ── Vorgänge in Serie: Umziehen, Ernten, Kontamination, Entsorgen, Verbraucht ─
+// ── Vorgänge in Serie: Umziehen, Kontamination, Entsorgen, Verbraucht ─
 // Ein Knopf, dann Beutel für Beutel scannen, bis der Knopf wieder aus ist. So
 // einfach muss es sein, sonst benutzt es niemand. Der Scanner konnte das schon
 // (ein gesetzter Vorgang bleibt stehen), nur lag die Tür dazu hinter gedruckten
-// Etiketten (MOVE, HARVEST, REMOVE) oder dem kleinen "Nach"-Feld, dessen Liste
+// Etiketten (MOVE, REMOVE) oder dem kleinen "Nach"-Feld, dessen Liste
 // hinter der Kamera aufging. Am Telefon blieb so nur der Umweg über das
 // Beutel-Fenster — für jeden Beutel von vorn.
 //
@@ -32267,7 +31728,7 @@ function updateCamContamBtn() {
 // NICHT hier, sondern in scan — ein MOVE mit Ziel ist ein Umzug, egal durch
 // welche Tür er kam. Die Kontamination zählt ihre Beutel selbst (_crTargets).
 let _modeRun = null;
-// Wie lange ein Umzug oder eine Ernte die geschlossene Kamera überlebt. Ein
+// Wie lange ein Umzug die geschlossene Kamera überlebt. Ein
 // Anruf, die Bildschirmsperre oder ein Tipp neben das Bild schließen sie mitten
 // in der Reihe; wer gleich weitermacht, soll nicht wieder bei null anfangen. Wer
 // erst nach einer Pause wiederkommt, bekommt den neutralen Scanner wie bisher.
@@ -32287,11 +31748,10 @@ function toggleMoveScan() {
   _openZonePicker(t('cam.movePick'), armMoveRun);
 }
 
-// Ernten, Entsorgen und Verbraucht: ein Tipp stellt den Vorgang scharf, der
+// Entsorgen und Verbraucht: ein Tipp stellt den Vorgang scharf, der
 // zweite nimmt ihn zurück — wie beim Umziehen, nur ohne Ziel.
 function toggleModeScan(action) {
   const [an, aus] = {
-    HARVEST: ['cam.harvestArmed', 'cam.harvestEnded'],
     REMOVE: ['cam.trashArmed', 'cam.trashEnded']
   }[action];
   if (scan.action === action) {
@@ -32317,7 +31777,6 @@ function endModeRun() {
   scan.action = null;
   scan.to = null;
   scan.from = null;
-  scan.harvestBag = null;
   _modeRun = null;
   updateSD();
 }
@@ -32332,9 +31791,6 @@ function armMode(action, to) {
   scan.action = action;
   scan.to = to;
   scan.from = null;
-  scan.harvestBag = null;
-  const hp = document.getElementById('harvest-panel');
-  if (hp) hp.style.display = 'none';
   _pendingDupe = null;
   _pendingPlace = null;
   clearTimeout(_pendingDupeTimer);
@@ -32374,8 +31830,8 @@ function modeRunUntally(entry) {
 // Darf der Scannen-Knopf den Vorgang stehen lassen, statt neutral aufzumachen?
 function modeRunResumable() {
   if (!_modeRun || scan.action !== _modeRun.action) return false;
-  if (_modeRun.action !== 'MOVE' && _modeRun.action !== 'HARVEST') return false;
-  if (_modeRun.action === 'MOVE' && (!scan.to || scan.to !== _modeRun.to)) return false;
+  if (_modeRun.action !== 'MOVE') return false;
+  if (!scan.to || scan.to !== _modeRun.to) return false;
   return Date.now() - _modeRun.at < MODE_RUN_KEEP_MS;
 }
 
@@ -32387,7 +31843,6 @@ function updateCamModeBtns() {
   const loc = moveOn ? zoneDisplayName(scan.to) : '';
   const knoepfe = [
     ['move', moveOn, moveOn ? t('cam.moveOnAria', { loc: loc }) : t('cam.moveAria'), modeRunCount('MOVE', scan.to)],
-    ['harvest', scan.action === 'HARVEST', t('cam.harvestAria'), modeRunCount('HARVEST', null)],
     ['trash', scan.action === 'REMOVE', t('cam.trashAria'), modeRunCount('REMOVE', null)]
   ];
   for (const [name, on, aria, zahl] of knoepfe) {
@@ -32478,7 +31933,7 @@ function scanPickDestination() {
   });
 }
 function resetScan() {
-  scan = { action: null, from: null, to: null, count: scan.count, harvestBag: null };
+  scan = { action: null, from: null, to: null, count: scan.count };
   // Zurücksetzen heißt auch: die gesammelten Beutel sind weg. Sie hier stehen
   // zu lassen hieße, sie zu einem späteren Bericht mitzunehmen, den niemand
   // über sie schreiben wollte.
@@ -32491,7 +31946,6 @@ function resetScan() {
   // HUD — so without this the CONTAM toggle beside it stayed lit and pressed
   // over a disarmed scanner, and the next bad bag got the neutral sheet.
   updateCamContamBtn();
-  document.getElementById('harvest-panel').style.display = 'none';
   _pendingDupe = null;
   _pendingPlace = null;
   clearTimeout(_pendingDupeTimer);
@@ -33014,7 +32468,7 @@ function processScan(raw, opts) {
       );
       return;
     }
-    // Ernten, Entfernen, Kontamination: da gibt es keinen Platz zu wählen.
+    // Entfernen, Kontamination: da gibt es keinen Platz zu wählen.
     setFb('err', t('scanFb.locNotNeeded', { loc: zoneDisplayName(val), action: scanActionName(scan.action) }));
     return;
   }
@@ -33210,10 +32664,6 @@ function processScan(raw, opts) {
     }
     if (!scan.action) {
       openBagInfo(val, batchId, batch);
-      return;
-    }
-    if (scan.action === 'HARVEST') {
-      showHarvestPanel(isBag ? val : batchId, batchId);
       return;
     }
     if (scan.action === 'CONTAM') {
@@ -33473,7 +32923,7 @@ function processScan(raw, opts) {
   setFb('err', t('scanFb.unknown', { val: val }));
 }
 
-// Der Vorgang in Worten, für Meldungen. Die Kürzel (MOVE, HARVEST …) stehen auf
+// Der Vorgang in Worten, für Meldungen. Die Kürzel (MOVE, REMOVE …) stehen auf
 // den gedruckten Etiketten und im Log; wer eine Meldung liest, braucht das Wort.
 function scanActionName(a) {
   const s = t('scanAct.' + a);
@@ -38828,7 +38278,6 @@ function initEventListeners() {
     if (a.startsWith('ci-')) return ciAction(a);
     if (a.startsWith('ch-')) return chAction(a);
     if (!biBatchId) return;
-    if (a === 'harvest') return biOpenHarvest();
     if (a === 'contam') return biReportContam();
     if (a === 'remove') return biConfirmRemove();
     if (a === 'used') return biMarkUsed();
@@ -38955,7 +38404,6 @@ function initEventListeners() {
   }
   for (const [id, fn] of [
     ['btn-cam-move', toggleMoveScan],
-    ['btn-cam-harvest', () => toggleModeScan('HARVEST')],
     ['btn-cam-trash', () => toggleModeScan('REMOVE')]
   ]) {
     const knopf = $(id);
@@ -39247,13 +38695,8 @@ function initEventListeners() {
     });
   });
 
-  // Harvest panel
-  $('act-21').addEventListener('click', () => confirmHarvest(false));
-  $('hp-next').addEventListener('click', () => confirmHarvest(true));
-  $('btn-22').addEventListener('click', cancelHarvest);
-
   // Dashboard
-  // Delegated clicks for Batch tasks + Ready-to-harvest cards
+  // Delegated clicks for Batch tasks
   function dashTaskCardClick(e) {
     const el = e.target.closest('[data-action]');
     if (!el) return;
@@ -39344,13 +38787,6 @@ function initEventListeners() {
     const batch = el.dataset.batch;
     if (!batch) return;
     switch (action) {
-      // Der Knopf heißt „Ernte erfassen", also erfasst er eine Ernte. Vorher
-      // sprang er nur zur Charge, und nach dem Umbau lag sein Fall im
-      // Verteiler der Chargenliste — er tat gar nichts mehr.
-      case 'harvest-batch':
-        wkfOpen('harvest');
-        wkfPickBatch(batch);
-        break;
       case 'go-to-batch':
         goToBatch(batch);
         break;
@@ -39443,7 +38879,6 @@ function initEventListeners() {
   $('btn-sub-new').addEventListener('click', wkmOpen);
   // Ernten und Gute Blöcke sind Ansichten von Zahlen: gelesen, nicht bearbeitet.
   $('st-dash-overview').addEventListener('click', () => openStab('dash', 'overview'));
-  $('st-dash-harvest').addEventListener('click', () => openStab('dash', 'harvest'));
   $('st-dash-blocks').addEventListener('click', () => openStab('dash', 'blocks'));
   $('st-dash-log').addEventListener('click', () => openStab('dash', 'log'));
   // The lab cards are rebuilt wholesale on every sync, so their buttons are
@@ -39504,21 +38939,6 @@ function initEventListeners() {
   // Welche Sorten im Programm sind: die Knöpfe oben auf der Seite Pilzsorten
   // (renderSortenSchalter), der eine Schalter dafür.
   $('ms-schalter').addEventListener('click', msSchalterKlick);
-  // One listener per registered sortable table, wired the same way, so a new
-  // table needs only its entry in SORT_TABLES and data-sort on its headers.
-  const SORT_RERENDER = { harvests: renderHarvests };
-  for (const table in SORT_TABLES) {
-    const body = document.getElementById(SORT_TABLES[table]);
-    const thead = body && body.closest('table') ? body.closest('table').tHead : null;
-    if (!thead) continue;
-    thead.addEventListener('click', (e) => {
-      const th = e.target.closest('th[data-sort]');
-      if (!th) return;
-      cycleTableSort(table, th.dataset.sort);
-      const redraw = SORT_RERENDER[table];
-      if (redraw) redraw();
-    });
-  }
   // Ein Zuhörer auf der Reihe statt einer Zeile je Knopf: ein weiteres Gewicht
   // ist dann eine Zeile in index.html und sonst nichts.
   const _wrow = $('nb-weight-btns');
@@ -39599,7 +39019,6 @@ function initEventListeners() {
   document.getElementById('m-culture-print').addEventListener('click', (e) => {
     if (e.target.id === 'm-culture-print') cprClose();
   });
-  $('harvest-q').addEventListener('input', renderHarvests);
 
   // Lab
   $('st-lab-stock').addEventListener('click', () => {
@@ -40045,7 +39464,7 @@ document.addEventListener('DOMContentLoaded', function () {
       // Front-door scan: always start neutral so scanning a bag opens its
       // action sheet, never a leftover armed mode from an earlier session.
       //
-      // Bis auf einen Umzug oder eine Ernte, die eben noch liefen: ein Anruf,
+      // Bis auf einen Umzug, der eben noch lief: ein Anruf,
       // die Sperre oder ein Tipp neben das Bild schließen die Kamera mitten in
       // der Reihe, und wer gleich weitermacht, soll nicht wieder von vorn
       // anfangen. Was "eben" heißt und warum Entsorgen nie dazugehört, steht an
@@ -40056,16 +39475,12 @@ document.addEventListener('DOMContentLoaded', function () {
         scan.action = null;
         scan.to = null;
         scan.from = null;
-        scan.harvestBag = null;
         _modeRun = null;
       }
       updateSD();
       openCamScan();
       if (weiter) {
-        _showCamHudToast(
-          'info',
-          scan.action === 'MOVE' ? t('cam.moveResumed', { loc: zoneDisplayName(scan.to) }) : t('cam.harvestResumed')
-        );
+        _showCamHudToast('info', t('cam.moveResumed', { loc: zoneDisplayName(scan.to) }));
       }
     });
 
@@ -40077,7 +39492,9 @@ document.addEventListener('DOMContentLoaded', function () {
 
   // Back rows for the sub-tab strips. Here rather than in initEventListeners()
   // for the same reason as the FAB above: this inserts elements, and doing that
-  // once the document is settled keeps it off the critical path.
+  // once the document is settled keeps it off the critical path. What is out of
+  // sight goes first, so that none of the lists below copies it (AUSGEBLENDET).
+  ausblendenInit();
   stabDrillInit();
   sbSubInit();
   mehrInit();
@@ -40122,18 +39539,12 @@ document.addEventListener('DOMContentLoaded', function () {
 // tablet; it is no longer the only door.
 //
 // One modal shell (#m-work-flow) carries all of them, so picking a batch looks
-// the same whether you are harvesting, moving or reporting a contamination.
+// the same whether you are moving or reporting a contamination.
 
 const WKF = {
-  kind: null, // 'harvest' | 'move' | 'contam'
-  step: null, // 'pick' | 'detail' | 'done'
+  kind: null, // 'move' | 'contam', or a flow with its own renderer ('due', 'batch', 'mix')
+  step: null,
   batchId: null,
-  grams: {}, // bagId -> raw input string (harvest)
-  // Leer: jeder Beutel bekommt seinen eigenen nächsten Flush. Eine Zahl gilt
-  // für alle Beutel dieses Durchgangs — für Wellen, die über mehrere Tage
-  // gepflückt werden und trotzdem eine Welle sind.
-  flushOverride: null,
-  releaseAll: false,
   receipt: null
 };
 
@@ -40149,37 +39560,8 @@ function wkBagZone(lastByBag, bagId) {
   return toZone(last.to);
 }
 
-// What a bag has already yielded. Shown in the harvest list so a second flush
-// starts from what the first one brought instead of looking like a fresh bag.
-function wkBagHarvested(bagId) {
-  const k = String(bagId).toUpperCase();
-  let grams = 0;
-  let lastFlush = 0;
-  for (const h of harvests) {
-    if (String(h.bag || '').toUpperCase() !== k) continue;
-    grams += Number(h.grams) || 0;
-    lastFlush = Math.max(lastFlush, Number(h.flush) || 1);
-  }
-  return { grams, lastFlush };
-}
-
-// Der nächste Flush dieses Beutels. Ein Beutel, der noch nie geerntet wurde,
-// liefert Flush 1 — unabhängig davon, wie oft seine Nachbarn schon dran waren.
-function wkBagFlush(bag) {
-  return (wkBagHarvested(bag).lastFlush || 0) + 1;
-}
-
-// Der Flush, der für diesen Beutel gebucht wird. `lastFlush` reicht wkLiveBags()
-// schon herum — ohne das Argument liest diese Funktion alle Ernten noch einmal,
-// und das je Zeile der Liste.
-function wkfBagFlush(bag, lastFlush) {
-  if (WKF.flushOverride) return WKF.flushOverride;
-  return lastFlush != null ? lastFlush + 1 : wkBagFlush(bag);
-}
-
-// Batches that still have bags standing somewhere, newest first. `roles` limits
-// it to zone roles that make sense for the job (harvest only offers fruiting).
-function wkLiveBatches(roles) {
+// Batches that still have bags standing somewhere, newest first.
+function wkLiveBatches() {
   const lastByBag = buildLastScanByBag();
   const out = [];
   for (const b of batches) {
@@ -40190,8 +39572,6 @@ function wkLiveBatches(roles) {
     for (const bag of bags) {
       const z = wkBagZone(lastByBag, bag);
       if (!z) continue;
-      const role = (ZONE_BY_ID[z] || {}).role;
-      if (roles && roles.indexOf(role) === -1) continue;
       perZone[z] = (perZone[z] || 0) + 1;
       live++;
     }
@@ -40203,31 +39583,12 @@ function wkLiveBatches(roles) {
   return out;
 }
 
-// Bags of one batch that are still standing, with their zone and history.
-function wkLiveBags(batchId, roles) {
-  const b = batches.find((x) => x.batchId === batchId);
-  if (!b) return [];
-  const lastByBag = buildLastScanByBag();
-  const out = [];
-  for (const bag of b.bags || []) {
-    const z = wkBagZone(lastByBag, bag);
-    if (!z) continue;
-    const role = (ZONE_BY_ID[z] || {}).role;
-    if (roles && roles.indexOf(role) === -1) continue;
-    out.push({ bag, zoneId: z, zoneName: (ZONE_BY_ID[z] || {}).name || z, ...wkBagHarvested(bag) });
-  }
-  return out;
-}
-
 // ─── Modal shell ─────────────────────────────────────────────────────────────
 
 function wkfOpen(kind) {
   WKF.kind = kind;
   WKF.step = 'pick';
   WKF.batchId = null;
-  WKF.grams = {};
-  WKF.flushOverride = null;
-  WKF.releaseAll = false;
   WKF.receipt = null;
   wkf('m-work-flow').classList.add('open');
   wkfRender();
@@ -40249,81 +39610,45 @@ function wkfClose() {
 // und konnte von dort einen echten Umzug buchen.
 function wkfBackDispatch() {
   if (WKF.kind === 'batch') return wkbBack();
-  if (WKF.kind === 'mix') return wkfClose();
-  wkfBack();
-}
-function wkfBack() {
-  if (WKF.step === 'detail') {
-    WKF.step = 'pick';
-    WKF.batchId = null;
-    wkfRender();
-    return;
-  }
   wkfClose();
 }
-
 function wkfTitle() {
-  if (WKF.step === 'done') return t('work.receiptTitle');
-  if (WKF.kind === 'harvest') return t('work.harvest');
   if (WKF.kind === 'move') return t('work.move');
   if (WKF.kind === 'contam') return t('work.contam');
   return '';
 }
 
 // Step chips. They exist so a worker can see how far along the job is and that
-// it will end — a two-step form with no end in sight is where people bail out.
+// it will end. This shell only ever shows the first: once the batch is picked,
+// wkfPickBatch() hands over to the dialog that does the second.
 function wkfStepChips() {
-  const labels =
-    WKF.kind === 'harvest'
-      ? [t('work.stepBatch'), t('work.stepGrams'), t('work.stepBooked')]
-      : WKF.kind === 'move'
-        ? [t('work.stepBatch'), t('work.stepTarget')]
-        : [t('work.stepBatch'), t('work.stepReport')];
-  const at = WKF.step === 'pick' ? 0 : WKF.step === 'detail' ? 1 : 2;
+  const labels = [t('work.stepBatch'), WKF.kind === 'move' ? t('work.stepTarget') : t('work.stepReport')];
   return (
     '<div class="wkf-chips">' +
-    labels
-      .map((l, i) => {
-        const cls = i < at ? 'wkf-chip done' : i === at ? 'wkf-chip now' : 'wkf-chip';
-        return `<span class="${cls}">${i < at ? '&#10003; ' : ''}${esc(l)}</span>`;
-      })
-      .join('') +
+    labels.map((l, i) => `<span class="${i === 0 ? 'wkf-chip now' : 'wkf-chip'}">${esc(l)}</span>`).join('') +
     '</div>'
   );
 }
 
 function wkfRender() {
-  // Nur die drei Abläufe, die diese Hülle selbst zeichnet. Der Assistent und
+  // Nur die zwei Abläufe, die diese Hülle selbst zeichnet. Der Assistent und
   // das Mischen bringen ihre eigenen Renderer mit — ein später Rückruf darf
   // deren Bildschirm nicht durch einen Umzugsbildschirm ersetzen.
   if (WKF.kind === 'due') return wkDueRender();
-  if (WKF.kind !== 'harvest' && WKF.kind !== 'move' && WKF.kind !== 'contam') return;
+  if (WKF.kind !== 'move' && WKF.kind !== 'contam') return;
   wkf('wkf-title').textContent = wkfTitle();
-  wkf('wkf-back').hidden = WKF.step !== 'detail';
-  wkf('wkf-steps').innerHTML = WKF.step === 'done' ? '' : wkfStepChips();
-  if (WKF.step === 'pick') return wkfRenderPick();
-  // Nur die Ernte hat einen zweiten Schritt hier; Umziehen und Kontamination
-  // übergeben nach der Wahl der Charge (wkfPickBatch).
-  if (WKF.step === 'detail') return wkfRenderHarvest();
-  if (WKF.step === 'done') return wkfRenderReceipt();
+  wkf('wkf-back').hidden = true;
+  wkf('wkf-steps').innerHTML = wkfStepChips();
+  wkfRenderPick();
 }
 
 // ─── Step 1: which batch ─────────────────────────────────────────────────────
 
 function wkfRenderPick() {
-  const roles = WKF.kind === 'harvest' ? ['fruiting'] : null;
-  const rows = wkLiveBatches(roles);
-  const hint =
-    WKF.kind === 'harvest'
-      ? t('work.pickHarvestHint')
-      : WKF.kind === 'move'
-        ? t('work.pickMoveHint')
-        : t('work.pickContamHint');
+  const rows = wkLiveBatches();
+  const hint = WKF.kind === 'move' ? t('work.pickMoveHint') : t('work.pickContamHint');
   if (!rows.length) {
-    wkf('wkf-body').innerHTML =
-      '<div class="wkf-empty">' +
-      esc(WKF.kind === 'harvest' ? t('work.noFruiting') : t('work.noBatches')) +
-      '</div>';
+    wkf('wkf-body').innerHTML = '<div class="wkf-empty">' + esc(t('work.noBatches')) + '</div>';
     wkf('wkf-foot').innerHTML = `<button class="btn" onclick="wkfClose()">${esc(t('work.close'))}</button>`;
     return;
   }
@@ -40332,7 +39657,7 @@ function wkfRenderPick() {
     '<div class="wkf-list">' +
     rows
       .map(
-        (r) => `<button type="button" class="wkf-row" onclick="wkfPickBatch('${escJs(r.batch.batchId)}')">
+        (r) => `<button type="button" class="wkf-row" data-wk="pick" data-batch="${esc(r.batch.batchId)}">
         <span class="wkf-row-id">${esc(r.batch.batchId)}</span>
         <span class="wkf-row-meta">${esc(r.batch.species || '')} &middot; ${r.live} ${esc(t('work.bags'))}</span>
         <span class="wkf-row-zone">${esc(r.zoneName)}</span>
@@ -40360,260 +39685,7 @@ function wkfPickBatch(batchId) {
   if (WKF.kind === 'contam') {
     wkfClose();
     openContamReport(null, batchId, null);
-    return;
   }
-  if (WKF.kind === 'harvest') {
-    // Kein gemeinsamer Flush mehr: jeder Beutel bringt seinen eigenen mit,
-    // siehe wkBagFlush(). Ein Durchgang kann Erst- und Zweiternte mischen,
-    // und genau das kam vorher falsch heraus.
-    WKF.grams = {};
-    // Übersteuerung und Freigabe gelten für die Charge, für die sie gewählt
-    // wurden. „Alle freigeben" hat vorher jede weitere Charge mit abgeräumt.
-    WKF.flushOverride = null;
-    WKF.releaseAll = false;
-  }
-  WKF.step = 'detail';
-  wkfRender();
-}
-
-// ─── Step 2a: harvest — one row per bag ──────────────────────────────────────
-
-function wkfRenderHarvest() {
-  const bags = wkLiveBags(WKF.batchId, ['fruiting']);
-  const b = batches.find((x) => x.batchId === WKF.batchId);
-  if (!bags.length) {
-    wkf('wkf-body').innerHTML = `<div class="wkf-empty">${esc(t('work.noBagsInZone'))}</div>`;
-    wkf('wkf-foot').innerHTML = `<button class="btn" data-wk="back">${esc(t('work.back'))}</button>`;
-    return;
-  }
-  const relRow = harvestRelease.on
-    ? `<label class="wkf-check"><input type="checkbox" id="wkf-release-all" ${WKF.releaseAll ? 'checked' : ''}
-         onchange="WKF.releaseAll = this.checked" /> <span>${esc(t('work.releaseAll'))}</span></label>`
-    : '';
-  wkf('wkf-body').innerHTML =
-    `<div class="wkf-hint">${esc(t('work.gramsHint'))}</div>
-     <div class="wkf-bar">
-       <label for="wkf-flush">${esc(t('harvest.flush'))}</label>
-       <input type="number" id="wkf-flush" min="1" inputmode="numeric"
-              value="${WKF.flushOverride || ''}" placeholder="${esc(t('work.flushAuto'))}"
-              onchange="WKF.flushOverride = Math.max(0, parseInt(this.value, 10) || 0) || null; wkfRender()" />
-       <span class="wkf-bar-sp">${esc(b ? b.species || '' : '')}</span>
-     </div>
-     ${relRow}
-     <div class="wkf-bags">` +
-    bags
-      .map((x) => {
-        // Was der Beutel bisher brachte, und welcher Flush jetzt gebucht wird —
-        // beides an der Zeile, weil beides je Beutel verschieden sein kann.
-        const fl = esc(t('work.flushN', { n: wkfBagFlush(x.bag, x.lastFlush) }));
-        const prev = x.grams
-          ? `<span class="wkf-prev">${esc(t('work.already', { g: Math.round(x.grams) }))} · ${fl}</span>`
-          : `<span class="wkf-prev">${fl}</span>`;
-        const val = WKF.grams[x.bag] != null ? esc(String(WKF.grams[x.bag])) : '';
-        return `<div class="wkf-bag">
-          <span class="wkf-bag-id">${esc(x.bag)}</span>
-          ${prev}
-          <input type="text" inputmode="decimal" class="wkf-g" data-bag="${esc(x.bag)}" value="${val}"
-                 placeholder="0" aria-label="${esc(t('harvest.grams'))} ${esc(x.bag)}" />
-          <span class="wkf-unit">g</span>
-        </div>`;
-      })
-      .join('') +
-    '</div>' +
-    `<div class="wkf-sum"><b id="wkf-total">0</b> <span id="wkf-total-sub">${esc(t('work.sumEmpty'))}</span></div>`;
-  wkf('wkf-foot').innerHTML =
-    `<button class="btn" data-wk="back">${esc(t('work.back'))}</button>` +
-    `<button class="btn btn-p" id="wkf-book" data-wk="book-harvest">${esc(t('work.book'))}</button>`;
-  wkfUpdateTotal();
-}
-
-function wkfGramsInput(el) {
-  WKF.grams[el.dataset.bag] = el.value;
-  wkfUpdateTotal();
-}
-
-// Live total. Bags left empty are not booked at all — that is what makes the
-// list safe to walk down: you fill in the ones you actually picked.
-function wkfUpdateTotal() {
-  let total = 0;
-  let n = 0;
-  for (const k of Object.keys(WKF.grams)) {
-    const g = parseDecimal(WKF.grams[k]);
-    if (g && g > 0) {
-      total += g;
-      n++;
-    }
-  }
-  const el = wkf('wkf-total');
-  if (!el) return;
-  el.textContent = total ? (total >= 1000 ? (total / 1000).toFixed(2) + ' kg' : Math.round(total) + ' g') : '0';
-  wkf('wkf-total-sub').textContent = n ? t('work.sumFrom', { n }) : t('work.sumEmpty');
-  const book = wkf('wkf-book');
-  if (book) book.disabled = n === 0;
-}
-
-function wkfBookHarvest() {
-  const b = batches.find((x) => x.batchId === WKF.batchId);
-  if (!b) return;
-  const picked = [];
-  for (const bag of Object.keys(WKF.grams)) {
-    const g = parseDecimal(WKF.grams[bag]);
-    if (g && g > 0) picked.push({ bag, grams: g });
-  }
-  if (!picked.length) return;
-  // Einmal lesen, zweimal benutzen: für den Flush je Beutel und für die Frage,
-  // was nach diesem Durchgang noch steht. Sonst läuft wkBagHarvested() je Beutel
-  // noch einmal durch alle Ernten.
-  const standing = wkLiveBags(WKF.batchId, ['fruiting']);
-  const lastFlushByBag = {};
-  for (const x of standing) lastFlushByBag[x.bag] = x.lastFlush;
-  const time = new Date().toISOString();
-  let total = 0;
-  const entries = picked.map((p) => {
-    total += p.grams;
-    return {
-      time,
-      batch: b.batchId,
-      bag: p.bag,
-      species: b.species,
-      strain: b.strain,
-      grams: p.grams,
-      flush: wkfBagFlush(p.bag, lastFlushByBag[p.bag])
-    };
-  });
-  const left = standing.filter((x) => !WKF.grams[x.bag] || !parseDecimal(WKF.grams[x.bag]));
-  // Zuerst der Zettel, dann die Buchungen: so hat jede Antwort einen festen
-  // Adressaten für ihren Fehler, auch wenn der Arbeiter inzwischen weiter ist.
-  const receipt = {
-    batchId: b.batchId,
-    species: b.species || '',
-    by: (currentUser && currentUser.username) || '—',
-    grams: total,
-    bags: picked.length,
-    bagsTotal: (b.bags || []).length,
-    released: WKF.releaseAll,
-    releaseFailed: 0,
-    next: left.length ? { label: t('work.nextHarvest', { n: left.length }), action: 'harvest-again' } : null
-  };
-  wkfHarvestReceiptText(receipt);
-  WKF.receipt = receipt;
-  WKF.step = 'done';
-  wkfRender();
-  // Mirror the single-bag panel: push locally so the totals update at once, and
-  // roll the entry back if the server refuses it.
-  entries.forEach((e) => {
-    harvests.push(e);
-    const body = WKF.releaseAll ? { ...e, release: e.grams } : e;
-    apiPost('/api/harvests', body).then((r) => {
-      if (r && r.error) {
-        const i = harvests.lastIndexOf(e);
-        if (i >= 0) harvests.splice(i, 1);
-        // Die Kopfzeile darf die abgelehnten Gramm nicht weiter mitzählen.
-        receipt.grams -= e.grams;
-        receipt.bags--;
-        wkfHarvestReceiptText(receipt);
-        wkfReceiptProblem(t('work.bookFailed', { bag: e.bag, err: r.error }), receipt);
-        if (typeof renderHarvests === 'function') renderHarvests();
-        return;
-      }
-      if (r && r.releaseError) {
-        // Freigegeben stimmt dann nur noch für einen Teil.
-        receipt.releaseFailed++;
-        wkfHarvestReceiptText(receipt);
-        wkfReceiptProblem(t('harvest.releaseFailed', { bag: e.bag }) + ': ' + r.releaseError, receipt);
-      }
-    });
-    const sEntry = {
-      time,
-      action: 'HARVEST',
-      batch: b.batchId,
-      bag: e.bag,
-      from: null,
-      to: null,
-      species: b.species,
-      strain: b.strain,
-      grams: e.grams,
-      // Der Flush steht am Eintrag selbst, seit er je Beutel bestimmt wird.
-      flush: e.flush,
-      _tempId: 's' + ++_scanTempIdCounter
-    };
-    if (!sessionStartTime) sessionStartTime = Date.now();
-    sessionEntries.push(sEntry);
-  });
-  if (typeof renderHarvests === 'function') renderHarvests();
-  if (typeof updateSD === 'function') updateSD();
-  if (typeof renderBatches === 'function') renderBatches();
-}
-
-// ─── Step 3: the receipt ─────────────────────────────────────────────────────
-// Shown after every flow. A worker who is new needs to see that something was
-// booked, what it changed, and what the obvious next move is — otherwise the
-// only feedback is a form that closed.
-
-// Kopfzeile und Beutelzeile der Ernte-Quittung, gerechnet aus den Zahlen, die
-// wirklich gebucht sind. Lehnt der Server hinterher eine Zeile ab, wird das hier
-// noch einmal aufgerufen — vorher blieb die Kopfzeile auf dem Wunschwert stehen.
-function wkfHarvestReceiptText(r) {
-  r.headline = t('work.receiptHarvest', {
-    kg: r.grams >= 1000 ? (r.grams / 1000).toFixed(2) + ' kg' : Math.round(r.grams) + ' g',
-    species: r.species
-  });
-  r.lines = [
-    [t('work.rBatch'), r.batchId],
-    [t('work.rBags'), t('work.rBagsVal2', { n: r.bags, total: r.bagsTotal })],
-    [
-      t('work.rReleased'),
-      !r.released
-        ? t('work.rReleasedNo')
-        : r.releaseFailed
-          ? t('work.rReleasedPartial', { n: r.releaseFailed })
-          : t('work.rReleasedYes')
-    ],
-    [t('work.rBy'), r.by]
-  ];
-}
-
-// Ein Fehler, der eintrifft, nachdem die Quittung schon steht. Er geht immer
-// durch setFb — das zählt ihn mit, schreibt ihn ins Scan-Protokoll und piept —
-// und zusätzlich auf seinen Zettel. Vorher ging er restlos verloren, sobald der
-// Arbeiter die Quittung geschlossen oder die nächste Ernte begonnen hatte.
-// `owner` ist der Zettel, zu dem die Buchung gehört: ohne ihn hängt eine späte
-// Meldung an der Quittung eines ganz anderen Durchgangs.
-function wkfReceiptProblem(msg, owner) {
-  setFb('err', msg, { noModal: true });
-  const r = owner || WKF.receipt;
-  if (!r) return;
-  r.problems = (r.problems || []).concat(msg);
-  if (WKF.receipt === r && WKF.step === 'done') wkfRenderReceipt();
-}
-
-function wkfRenderReceipt() {
-  const r = WKF.receipt;
-  if (!r) return wkfClose();
-  wkf('wkf-body').innerHTML =
-    `<div class="wkf-receipt">
-       <div class="wkf-r-head"><span class="wkf-r-tick">&#10003;</span><b>${esc(r.headline)}</b></div>
-       <div class="wkf-r-lines">` +
-    r.lines.map((l) => `<div><span class="wkf-r-k">${esc(l[0])}</span><span>${esc(l[1])}</span></div>`).join('') +
-    '</div>' +
-    (r.problems && r.problems.length
-      ? '<div class="wkf-note bad" style="margin:10px 0 0">' + r.problems.map((x) => esc(x)).join('<br>') + '</div>'
-      : '') +
-    '</div>';
-  wkf('wkf-foot').innerHTML =
-    (r.next ? `<button class="btn btn-p" data-wk="receipt-next">${esc(r.next.label)}</button>` : '') +
-    `<button class="btn" onclick="wkfClose()">${esc(t('work.done'))}</button>`;
-}
-
-function wkfReceiptNext() {
-  const r = WKF.receipt;
-  if (r && r.next && r.next.action === 'harvest-again') {
-    const batchId = WKF.batchId;
-    wkfOpen('harvest');
-    wkfPickBatch(batchId);
-    return;
-  }
-  wkfClose();
 }
 
 // ─── Launcher wiring ─────────────────────────────────────────────────────────
@@ -40680,14 +39752,13 @@ window.addEventListener('appinstalled', () => {
 });
 
 // Die Reihenfolge der Arbeitsgänge in der Hand. Sie steht fest: was täglich
-// anfällt zuerst, Kontamination zuletzt, alle sieben auf einem Schirm. Wer sie
+// anfällt zuerst, Kontamination zuletzt, alle sechs auf einem Schirm. Wer sie
 // sich früher selbst umgestellt hat, behält seine Reihenfolge: sie liegt am
 // Benutzer auf dem Server (/api/auth/me bringt sie mit) und als Kopie auf dem
 // Gerät für den Start ohne Netz. Den Schalter dafür gibt es auf der Startseite
 // nicht mehr; /api/me/tile-order nimmt weiterhin eine Reihenfolge an.
 const WK_TILES = {
   move: 'work.move',
-  harvest: 'work.harvest',
   batch: 'work.tileBatch',
   lab: 'work.lab',
   grain: 'work.grain',
@@ -40762,7 +39833,6 @@ function applyWkTileOrder() {
     ['wk-t-batch', wkbOpen],
     ['wk-t-sub', wkmOpen],
     ['wk-t-move', () => wkfOpen('move')],
-    ['wk-t-harvest', () => wkfOpen('harvest')],
     ['wk-t-contam', () => wkfOpen('contam')]
   ];
   tiles.forEach(([id, fn]) => {
@@ -40801,12 +39871,7 @@ function applyWkTileOrder() {
       const act = e.target.closest('[data-wk]');
       if (!act) return;
       if (act.dataset.wk === 'back') wkfBackDispatch();
-      else if (act.dataset.wk === 'book-harvest') wkfBookHarvest();
-      else if (act.dataset.wk === 'receipt-next') wkfReceiptNext();
-    });
-    bg.addEventListener('input', (e) => {
-      const g = e.target.closest('.wkf-g');
-      if (g) wkfGramsInput(g);
+      else if (act.dataset.wk === 'pick') wkfPickBatch(act.dataset.batch);
     });
   }
 })();

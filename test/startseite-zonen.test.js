@@ -21,7 +21,7 @@ describe('Startseite — Kacheln', () => {
   it('has one grid, daily jobs first and Kontamination last', () => {
     assert.equal((HTML.match(/class="wk-tiles/g) || []).length, 1);
     const ids = [...HTML.matchAll(/id="wk-t-(\w+)"/g)].map((m) => m[1]);
-    assert.deepEqual(ids, ['move', 'harvest', 'batch', 'lab', 'grain', 'sub', 'contam']);
+    assert.deepEqual(ids, ['move', 'batch', 'lab', 'grain', 'sub', 'contam']);
   });
 
   it('has every new text in all three languages', () => {
@@ -162,13 +162,13 @@ describe('Startseite — Was ansteht, nach Arbeit', () => {
         { kind: 'fruiting', label: 'C1', overdue: true },
         { kind: 'fruiting', label: 'C2', overdue: false },
         { kind: 'fruiting', label: 'C3', overdue: true },
-        { kind: 'harvest', label: 'H1', overdue: false },
-        { kind: 'harvest', label: 'H2', overdue: false }
+        { kind: 'manual', label: 'M1', overdue: false },
+        { kind: 'manual', label: 'M2', overdue: false }
       ])
     );
     const h = box.innerHTML;
-    assert.ok(h.indexOf('data-wk-gruppe="move"') < h.indexOf('data-wk-gruppe="harvest"'));
-    assert.ok(h.indexOf('data-wk-gruppe="harvest"') < h.indexOf('data-wk-gruppe="alert"'));
+    assert.ok(h.indexOf('data-wk-gruppe="move"') < h.indexOf('data-wk-gruppe="manual"'));
+    assert.ok(h.indexOf('data-wk-gruppe="manual"') < h.indexOf('data-wk-gruppe="alert"'));
     assert.match(
       h,
       /data-wk-gruppe="move" aria-expanded="false"><span class="wk-an-was">work\.grp\.move<span class="wk-an-wer"><span class="rot">work\.grp\.late:2<\/span> · work\.grp\.today:1<\/span><\/span><span class="wk-an-zahl">3<\/span>/
@@ -183,15 +183,15 @@ describe('Startseite — Was ansteht, nach Arbeit', () => {
       day([
         { kind: 'fruiting', label: 'C1', overdue: true },
         { kind: 'fruiting', label: 'C2' },
-        { kind: 'harvest', label: 'H1' }
+        { kind: 'manual', label: 'M1' }
       ])
     );
     assert.match(
       box.innerHTML,
       /aria-expanded="true">[^]*?<div class="wk-an-teil"><row fruiting C1><row fruiting C2><\/div>/
     );
-    assert.match(box.innerHTML, /<row harvest H1>/);
-    assert.doesNotMatch(box.innerHTML, /data-wk-gruppe="harvest"/);
+    assert.match(box.innerHTML, /<row manual M1>/);
+    assert.doesNotMatch(box.innerHTML, /data-wk-gruppe="manual"/);
     offen.clear();
   });
 
@@ -364,7 +364,7 @@ describe('Startseite — eigene Reihenfolge', () => {
   it('takes the order stored on the server over the copy on the phone', () => {
     const o = load(JSON.stringify(['lab']), 'max', ['grain', 'contam']).wkTileOrder();
     assert.deepEqual(o.slice(0, 2), ['grain', 'contam']);
-    assert.equal(o.length, 7);
+    assert.equal(o.length, 6);
   });
 
   it('falls back to the phone copy while the server has none', () => {
@@ -374,12 +374,12 @@ describe('Startseite — eigene Reihenfolge', () => {
   it('starts from the default order with Kontamination last', () => {
     const o = load(null, 'max').wkTileOrder();
     assert.equal(o[o.length - 1], 'contam');
-    assert.equal(o.length, 7);
+    assert.equal(o.length, 6);
   });
 
   it('keeps each user their own order', () => {
-    const mine = JSON.stringify(['lab', 'harvest', 'move']);
-    assert.deepEqual(load(mine, 'max').wkTileOrder().slice(0, 3), ['lab', 'harvest', 'move']);
+    const mine = JSON.stringify(['lab', 'sub', 'move']);
+    assert.deepEqual(load(mine, 'max').wkTileOrder().slice(0, 3), ['lab', 'sub', 'move']);
     // Max's order is stored under his name; Erika on the same phone has none.
     const store = new Map([['mp-tile-order:max', mine]]);
     const ls = { getItem: (k) => (store.has(k) ? store.get(k) : null), setItem: () => {} };
@@ -394,14 +394,16 @@ describe('Startseite — eigene Reihenfolge', () => {
   });
 
   it('drops unknown and duplicate tiles and appends missing ones', () => {
-    const o = load(JSON.stringify(['old', 'harvest', 'harvest']), 'max').wkTileOrder();
-    assert.equal(o[0], 'harvest');
-    assert.equal(o.length, 7);
+    // 'harvest' was a tile until 12/2026: an order saved before then still names it.
+    const o = load(JSON.stringify(['old', 'harvest', 'sub', 'sub']), 'max').wkTileOrder();
+    assert.equal(o[0], 'sub');
+    assert.equal(o.length, 6);
     assert.ok(!o.includes('old'));
+    assert.ok(!o.includes('harvest'));
   });
 
   it('survives garbage in storage', () => {
-    assert.equal(load('{not json', 'max').wkTileOrder().length, 7);
-    assert.equal(load('{"a":1}', 'max').wkTileOrder().length, 7);
+    assert.equal(load('{not json', 'max').wkTileOrder().length, 6);
+    assert.equal(load('{"a":1}', 'max').wkTileOrder().length, 6);
   });
 });
