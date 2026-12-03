@@ -4944,14 +4944,14 @@ function readAll(db, opts = {}) {
     // Ob ein Block gut ist und was zu ihm notiert wurde: das Beutel-Fenster
     // braucht es beim Scannen sofort.
     blockNotes: listBlockNotes(db),
-    // Regalbretter (v122): was die App von selbst ausgebucht hat und noch keiner
-    // beantwortet hat, wer wann "Noch da" gesagt hat, und die Fristen, nach denen
-    // der Server rechnet — der Browser rechnet dieselben, um "Noch da?" zu fragen.
+    // Regalbretter (v122): was die App im Fruchtzelt von selbst ausgebucht hat
+    // (Zelt zählen holt es zuerst zurück), wer wann "Noch da" gesagt hat, und die
+    // Fristen, nach denen der Server rechnet — der Browser rechnet dieselben, um
+    // einen Beutel über seiner Zeit auf seinem Brett mit "Noch da?" zu zeigen.
     autoBookouts: listAutoBookouts(db),
     stillThere: listStillThere(db),
-    brettRules: { confirmDays: BRETT_CONFIRM_DAYS, checkDay: BRETT_CHECK_DAY },
-    // Wann der Montags-Check nach welchem Beutel fragt, in der Zeitzone des
-    // Servers gerechnet (brettFragen).
+    brettRules: { confirmDays: BRETT_CONFIRM_DAYS, checkDay: BRETT_CHECK_DAY, graceDays: BRETT_NACHFRIST_DAYS },
+    // Wann der Server welchen Beutel über seiner Zeit ausbucht (brettFragen).
     brettFragen: brettFragen(db),
     // Chargen, die jemand ansehen soll, weil ein Beutel daraus kontaminiert war
     // (v129). Bis "Geprueft" stehen sie auf der Arbeit-Seite.
@@ -12338,11 +12338,16 @@ function setZoneCapacity(db, id, cap) {
 // Bewegt wird ueber /api/scan-log wie jeder Umzug; hier stehen nur die Dinge,
 // die kein Umzug sind: wie viele Bretter, "Noch da", und was die App nach der
 // Hoechstzeit einer Art selbst ausbucht.
-const BRETT_CONFIRM_DAYS = 14; // "Noch da" schiebt die Frage so lange auf
-// Der Montags-Check: an diesem Wochentag (1 = Montag) fragt die App, was über
-// seiner Zeit ist, und eine Woche später, am nächsten, bucht sie aus, was
-// niemand beantwortet hat. Eine Warnung, die jeden Tag dasteht, liest niemand
-// mehr; einmal die Woche ist ein Termin.
+const BRETT_CONFIRM_DAYS = 14; // "Noch da" schiebt die Grenze so lange auf
+// Inkubation und Körnerbrut: so lange nach seiner Grenze bucht die App einen
+// Beutel aus, ohne zu fragen. Ein langsamer Beutel bleibt oft zwei Wochen länger
+// stehen; vier Wochen lassen ihm das. Vorher fragte ein Montags-Check jede
+// Woche "Noch da?" und buchte eine Woche später aus: eine Liste, die niemand
+// abarbeitet, und ein Beutel war nach ein bis zwei Wochen weg.
+const BRETT_NACHFRIST_DAYS = 28;
+// Der Wochentag (1 = Montag), an dem "Was ansteht" zeigt, was nur knapp ist
+// (checkSpalte in app.js), und an dem die Woche einer Ausbuchung im Fruchtzelt
+// beginnt (listAutoBookouts).
 const BRETT_CHECK_DAY = 1;
 const DAY_MS = 86400000;
 const BRETT_MAX_LEVELS = 20;
@@ -12379,11 +12384,6 @@ function brettWochenAnfang(ms, tag = BRETT_CHECK_DAY) {
   const d = new Date(c);
   return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7).getTime();
 }
-// Bis wann ein Bucher spätestens laufen muss, damit sein Ausbuchen noch "still"
-// sein darf: läuft der Server zur Zeit nicht (aus, abgestürzt, die Uhr sprang),
-// hat ihn auch kein Check gezeigt, und dann zeigt ihn der nächste.
-const BRETT_PUENKTLICH_MS = DAY_MS;
-
 // Where every bag stands now: the latest ADD/MOVE/MOVE_BATCH with a place,
 // with that row's time and reason. A REMOVE takes the bag out. The same replay
 // as getBagZoneMap, but keeping the exact place (shelf), not only the zone.
@@ -12460,22 +12460,20 @@ function setRackShelves(db, rackId, { levels, strainId } = {}) {
   });
 }
 
-// When each placed bag runs past the time its Sorte allows, and when the app
-// books it out by itself. The client computes the same (brettFristen in
-// app.js) to show "Noch da?"; both follow these rules:
+// When each placed bag runs past the time its Sorte allows (limitAt), and when
+// the app books it out by itself (outAt). The client computes the same
+// (brettFristVon in app.js) to mark a bag "Noch da?" on its shelf; both follow
+// these rules:
 // - In a fruiting zone: tent_max_days after the bag came in. A "Noch da" given
 //   after it came in counts BRETT_CONFIRM_DAYS from then instead. Booked out
 //   when that time is reached.
 // - In an incubation or spawn zone: inc_max_days (blocks) or grain_max_days
-//   (grain spawn) after the batch was made. A "Noch da" skips one check: the
-//   app asks again on the check day two weeks after the check week in which it
-//   was given. The app asks on the first check day (Montags-Check,
-//   BRETT_CHECK_DAY) after the limit, never before the first check day after
-//   the limit was set, and never before the first check day after the bag came
-//   into incubation or spawn (askAt: a bag put back or moved in has been seen,
-//   and is not booked out the moment it arrives). It books out a week after
-//   that check if nobody answered (outAt), so entering a limit never empties a
-//   room.
+//   (grain spawn) after the batch was made; a "Noch da" moves that to at least
+//   BRETT_CONFIRM_DAYS after it was given. Booked out BRETT_NACHFRIST_DAYS
+//   after the limit, without asking — and never sooner than that after the
+//   limit was set, or after the bag came into incubation or spawn (a bag put
+//   back or moved in has been seen, and is not booked out the moment it
+//   arrives), so entering a limit never empties a room.
 // Contaminated bags, and Sorten without a limit, have no time. The times are
 // absolute (ms), so the caller compares them with whatever "now" it has.
 function brettFristen(db) {
@@ -12531,7 +12529,6 @@ function brettFristen(db) {
     const conf = confirmed.get(bag);
     let kind;
     let limitAt;
-    let askAt = null;
     let outAt;
     if (role === 'fruiting') {
       if (!(s.tent_max_days > 0)) continue;
@@ -12544,14 +12541,10 @@ function brettFristen(db) {
       if (!(max > 0)) continue;
       kind = 'inc';
       limitAt = Date.parse(b.created) + max * DAY_MS;
-      // "Noch da": der Check-Tag zwei Wochen nach dem Anfang der Woche, in der es
-      // gesagt wurde. Mit conf + 14 Tagen zur selben Uhrzeit landete ein Montag
-      // 9 Uhr gegebenes "Noch da" erst einen Check später, nach drei Wochen.
-      if (conf) limitAt = Math.max(limitAt, brettWocheSpaeter(brettWocheSpaeter(brettWochenAnfang(conf))));
+      if (conf) limitAt = Math.max(limitAt, conf + BRETT_CONFIRM_DAYS * DAY_MS);
       const start = s.limits_set ? Date.parse(s.limits_set) : 0;
       const seit = at.seit ? Date.parse(at.seit) : 0;
-      askAt = brettCheckAb(Math.max(limitAt, start, Number.isFinite(seit) ? seit : 0));
-      outAt = brettWocheSpaeter(askAt);
+      outAt = Math.max(limitAt, start, Number.isFinite(seit) ? seit : 0) + BRETT_NACHFRIST_DAYS * DAY_MS;
     } else continue;
     if (!Number.isFinite(limitAt) || !Number.isFinite(outAt)) continue;
     out.push({
@@ -12560,7 +12553,6 @@ function brettFristen(db) {
       loc: at.loc,
       kind,
       limitAt,
-      askAt,
       outAt,
       species: b.species || null,
       strain: b.strain || null,
@@ -12572,8 +12564,8 @@ function brettFristen(db) {
 
 // Eine Sorte wird wieder angeschaltet. Solange sie aus war, lief für ihre Beutel
 // keine Frist (brettFristen überspringt sie), und ohne mehr buchte der nächste
-// Lauf alles aus, was in der Zeit fällig wurde, ohne je zu fragen: in der
-// Inkubation ohne die Woche "Noch da?", im Fruchtzelt sofort. Darum zählt das
+// Lauf alles aus, was in der Zeit fällig wurde: in der Inkubation, was länger
+// als die vier Wochen Nachfrist über der Grenze war, im Fruchtzelt sofort. Darum zählt das
 // Anschalten wie ein "Noch da" für jeden Beutel der Sorte, dessen Frist schon
 // vorbei ist oder in den nächsten zwei Wochen fällt: er bekommt die zwei Wochen,
 // die ein "Noch da" gibt. Ein Beutel, der noch länger Zeit hat, behält seine
@@ -12591,18 +12583,11 @@ function _programmWiederAn(db, strainId, now) {
 // auto_bookouts. Runs with the other periodic checks; a second run books
 // nothing twice, because a booked-out bag has no place any more.
 //
-// Montags-Check: a bag from incubation or spawn only goes after a check day
-// showed it and a week passed without an answer. That was the question, so its
-// row is closed at once ("silent") and nobody is asked a second time — but only
-// when this run is on time (within BRETT_PUENKTLICH_MS of outAt): a run that
-// comes late (server off, clock jump) cannot know a check ever showed the bag,
-// so its row stays open like a tent row. askAt is never before the first check
-// after the bag came into incubation (brettFristen), so a bag put back is not
-// booked out again the moment it arrives. A tent bag goes when its time is up
-// without being asked; its row stays open for the next check day to show
-// ("Stimmt" / "Noch da"), and if a week passes after that check without an
-// answer, it is closed as "silent" too. So the check never grows into a list
-// that is always there.
+// Nobody is asked. A bag from incubation or spawn goes four weeks after its
+// limit (brettFristen), and its row is closed at once ("silent"). A tent bag
+// goes when its time is up; its row stays open until a week after the check
+// day that follows, so counting the tent can take it back first (brettZaehle
+// in app.js), and is then closed as "silent" too.
 //
 // Returns the bags booked out; `.geschlossen` (not enumerable) says how many
 // open rows this run closed, so the caller knows the data changed even when
@@ -12643,8 +12628,8 @@ function autoBookOuts(db, now = new Date()) {
       'INSERT OR IGNORE INTO auto_bookouts(scan_log_id, bag_id, loc, created, resolved, resolved_at) VALUES(?,?,?,?,?,?)'
     );
     faellig.forEach((f, i) => {
-      const gefragt = f.kind === 'inc' && now.getTime() - f.outAt < BRETT_PUENKTLICH_MS;
-      if (ids[i]) ins.run(ids[i], f.bag, f.loc, nowIso, gefragt ? 'silent' : null, gefragt ? nowIso : null);
+      const still = f.kind === 'inc';
+      if (ids[i]) ins.run(ids[i], f.bag, f.loc, nowIso, still ? 'silent' : null, still ? nowIso : null);
     });
     incrementDataVersion(db);
     db.exec('COMMIT');
@@ -12656,9 +12641,10 @@ function autoBookOuts(db, now = new Date()) {
   }
 }
 
-// checkAt: der Montags-Check, der die Zeile zeigt; closeAt: dann schließt der
-// Server sie "silent". Beide rechnet der Server, damit Telefone in einer anderen
-// Zeitzone denselben Montag nehmen.
+// Was im Fruchtzelt von selbst ausgebucht wurde und noch offen ist: Zelt zählen
+// holt das zuerst zurück. checkAt: der Montag danach; closeAt: eine Woche später
+// schließt der Server die Zeile "silent". Beide rechnet der Server, damit
+// Telefone in einer anderen Zeitzone denselben Montag nehmen.
 function listAutoBookouts(db) {
   return db
     .prepare(
@@ -12683,15 +12669,15 @@ function listAutoBookouts(db) {
 }
 
 // Für den Browser: je Beutel in Inkubation oder Körnerbrut, der über seiner Zeit
-// ist oder es in der nächsten Woche wird, wann der Check fragt und wann der
-// Server ausbucht. Der Browser rechnet das nur noch selbst, wenn ein Beutel hier
-// fehlt (er kam nach dem letzten Abgleich über die Zeit): der Montag hängt an
-// der Zeitzone, und die des Servers gilt.
+// ist oder es in der nächsten Woche wird, wann der Server ausbucht. Nur der
+// Server weiß, seit wann der Beutel in der Inkubation steht; der Browser rechnet
+// selbst nur, wenn ein Beutel hier fehlt (er kam nach dem letzten Abgleich über
+// die Zeit).
 function brettFragen(db, now = new Date()) {
   const bis = now.getTime() + 8 * DAY_MS;
   return brettFristen(db)
     .filter((f) => f.kind === 'inc' && f.limitAt <= bis)
-    .map((f) => ({ bag: f.bag, askAt: f.askAt, outAt: f.outAt }));
+    .map((f) => ({ bag: f.bag, outAt: f.outAt }));
 }
 
 // "Stimmt" (how = 'correct'): the bags stay out, the note goes. "Noch da"
@@ -13891,12 +13877,12 @@ function updateMushroomStrain(db, id, data, jetzt = new Date()) {
   ];
   if (recKeys.some((k) => k in (data || {}))) Object.assign(fields, _strainRecipeFields(data));
   Object.assign(fields, _strainMinFields(data || {}), _strainPlanFields(data || {}));
-  // limits_set is the start the Montags-Check counts from (brettFristen: nobody
-  // is asked before the first check after it). It moves only when a time in
+  // limits_set is the start the automatic booking out counts from (brettFristen:
+  // nothing goes sooner than four weeks after it). It moves only when a time in
   // incubation or grain spawn is newly set or made shorter — the edits that can
   // put bags over their time at once. A longer time, a removed one, or a change
   // to the fruiting tent's numbers (time, minimum, maximum) leaves it, so editing
-  // a Sorte never takes its open "Noch da?" questions out of the current check.
+  // a Sorte otherwise never moves the day its bags go.
   // One sent unchanged (the editor sends the whole form) changes nothing.
   const limits = _strainLimitFields(data || {});
   if (Object.keys(limits).length) {

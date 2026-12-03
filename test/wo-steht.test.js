@@ -290,7 +290,10 @@ describe('Körnerbrut: die Größe im Blatt des Fachs', () => {
   it('die Zeile im Blatt hängt die Größe an "gemacht"', () => {
     const f = hebeFunktion('_brettZeilenHtml', APP);
     assert.match(f, /kgAufstellung\(g\.bags\)/);
-    assert.match(f, /t\('brett\.made', \{ d: fmtDtShort\(g\.made\) \}\) \+ \(kg \? ' · ' \+ kg : ''\)/);
+    assert.match(
+      f,
+      /\[t\('brett\.made', \{ d: fmtDtShort\(g\.made\) \}\), kg, raus\]\.filter\(Boolean\)\.join\(' · '\)/
+    );
   });
 });
 

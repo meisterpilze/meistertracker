@@ -438,9 +438,9 @@ let autoBookouts = [];
 // Chargen, deren übrige Beutel jemand ansehen soll (v129, db.listBatchChecks).
 let batchChecks = [];
 let stillThere = {};
-let brettRules = { confirmDays: 14, checkDay: 1 };
-// Je Beutel, wann der Montags-Check fragt und wann der Server ausbucht, so wie
-// der Server es rechnet (db.brettFragen): bag → { askAt, outAt }.
+let brettRules = { confirmDays: 14, checkDay: 1, graceDays: 28 };
+// Je Beutel über seiner Zeit, wann der Server ihn ausbucht, so wie er es
+// rechnet (db.brettFragen): bag → { outAt }.
 let brettFragen = new Map();
 let appUsers = [];
 let calEvSelectedAssignees = [];
@@ -893,7 +893,8 @@ function applyData(d) {
     d.brettRules.checkDay >= 0 &&
     d.brettRules.checkDay <= 6
   )
-    brettRules = d.brettRules;
+    // Ein Server von vorher schickt keine Nachfrist: dann die übliche.
+    brettRules = Object.assign({}, d.brettRules, { graceDays: d.brettRules.graceDays > 0 ? d.brettRules.graceDays : 28 });
   datenGeladen = true;
   // Build barcode registry from server data
   barcodeRegistry = new Map();
@@ -1400,10 +1401,10 @@ async function pollSync(opts) {
       // No change — keep the existing data, just refresh the "synced at" time.
       lastSyncTime = lastSyncTime || Date.now();
       setSyncStatus('ok', t('sync.syncedAt', { time: formatRelativeTime(lastSyncTime) }));
-      // Ein neuer Tag ohne neue Daten: die Startseite hängt am Datum (der
-      // Montags-Check erscheint am Montag, "Was ansteht" ist der Tag), also neu
+      // Ein neuer Tag ohne neue Daten: die Startseite hängt am Datum ("Was
+      // ansteht" ist der Tag, was nur knapp ist, steht am Montag), also neu
       // zeichnen — sonst stünde sie bis zur nächsten Änderung auf gestern.
-      if (_montagStand && _montagStand !== new Date().toDateString()) renderDashBatchTasks();
+      if (_startseiteTag && _startseiteTag !== new Date().toDateString()) renderDashBatchTasks();
       ok = true;
       return ok;
     }
@@ -10632,39 +10633,12 @@ function brettImZelt() {
   return m;
 }
 
-// Der erste Check-Tag (brettRules.checkDay, 1 = Montag) um 0 Uhr Ortszeit, der
-// nicht vor `ms` liegt; in Kalendertagen, damit die Zeitumstellung nichts
-// verschiebt. Wortgleich mit db.brettCheckAb, db.brettWocheSpaeter und
-// db.brettWochenAnfang. Wo der Server die Tage geschickt hat (brettFragen,
-// checkAt), gelten seine: der Montag hängt an der Zeitzone.
-function brettCheckAb(ms, tag = brettRules.checkDay) {
-  const d = new Date(ms);
-  const y = d.getFullYear();
-  const m = d.getMonth();
-  let t = d.getDate();
-  if (new Date(y, m, t).getTime() < ms) t += 1;
-  return new Date(y, m, t + ((tag - new Date(y, m, t).getDay() + 7) % 7)).getTime();
-}
-// Der Tag eine Woche später um 0 Uhr; `ms` ist ein Check-Tag.
-function brettWocheSpaeter(ms) {
-  const d = new Date(ms);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 7).getTime();
-}
-// Der Check-Tag um 0 Uhr, an dem die Woche von `ms` begann (am Check-Tag selbst
-// derselbe Tag).
-function brettWochenAnfang(ms, tag = brettRules.checkDay) {
-  const c = brettCheckAb(ms, tag);
-  if (c === ms) return c;
-  const d = new Date(c);
-  return new Date(d.getFullYear(), d.getMonth(), d.getDate() - 7).getTime();
-}
 // Dieselben Regeln wie db.brettFristen, ohne Datenbank, damit der Test sie
 // gegen dieselben Fälle halten kann. limitAt: ab dann ist der Beutel über der
-// Zeit; askAt: ab diesem Montags-Check fragt die App (Inkubation, Körnerbrut);
-// outAt: dann bucht der Server ihn aus, eine Woche nach dem Check. Den Montag
-// nimmt brettFrist vom Server (brettFragen), wo er ihn geschickt hat; was hier
-// steht, gilt nur für einen Beutel, der seit dem letzten Abgleich über die Zeit
-// kam, und nach einem "Noch da", das der Server noch nicht zurückgemeldet hat.
+// Zeit und steht auf seinem Brett mit "Noch da?"; outAt: dann bucht der Server
+// ihn aus, ohne zu fragen (in Inkubation und Körnerbrut rules.graceDays nach
+// limitAt). Den Tag nimmt brettFrist vom Server (brettFragen), wo er ihn
+// geschickt hat: nur der weiß, seit wann der Beutel in der Inkubation steht.
 function brettFristVon(p) {
   // Wie der Server: eine Sorte, die wir gerade nicht anbauen, hat keine Fristen.
   if (p.s && p.s.imProgramm === false) return null;
@@ -10674,22 +10648,15 @@ function brettFristVon(p) {
     if (!(p.s.tentMaxDays > 0)) return null;
     const since = Date.parse(p.since);
     const limitAt = conf >= since ? conf + p.rules.confirmDays * tag : since + p.s.tentMaxDays * tag;
-    return { kind: 'tent', limitAt, askAt: null, outAt: limitAt };
+    return { kind: 'tent', limitAt, outAt: limitAt };
   }
   if (p.role === 'incubation' || p.role === 'spawn') {
     const max = p.batchType === 'grain' ? p.s.grainMaxDays : p.s.incMaxDays;
     if (!(max > 0)) return null;
     let limitAt = Date.parse(p.made) + max * tag;
-    // "Noch da" überspringt einen Check: gefragt wird am Check-Tag zwei Wochen
-    // nach dem Anfang der Woche, in der es gesagt wurde (wie db.brettFristen).
-    if (conf)
-      limitAt = Math.max(
-        limitAt,
-        brettWocheSpaeter(brettWocheSpaeter(brettWochenAnfang(conf, p.rules.checkDay)))
-      );
+    if (conf) limitAt = Math.max(limitAt, conf + p.rules.confirmDays * tag);
     const start = p.limitsSet ? Date.parse(p.limitsSet) : 0;
-    const askAt = brettCheckAb(Math.max(limitAt, start), p.rules.checkDay);
-    return { kind: 'inc', limitAt, askAt, outAt: brettWocheSpaeter(askAt) };
+    return { kind: 'inc', limitAt, outAt: Math.max(limitAt, start) + p.rules.graceDays * tag };
   }
   return null;
 }
@@ -10707,13 +10674,12 @@ function brettFrist(x) {
     s,
     rules: brettRules
   });
-  // Den Montag des Checks und den Tag des Ausbuchens rechnet der Server, in
-  // seiner Zeitzone; er weiß auch, seit wann der Beutel in der Inkubation steht.
-  // Liegt die eigene Grenze schon nach seinem Montag, kam hier ein "Noch da"
-  // dazu, das sein Stand noch nicht kennt: dann gilt die eigene Rechnung.
+  // Den Tag des Ausbuchens rechnet der Server; er weiß auch, seit wann der
+  // Beutel in der Inkubation steht. Liegt die eigene Rechnung später, kam hier
+  // ein "Noch da" dazu, das sein Stand noch nicht kennt: dann gilt sie.
   const vomServer = f && f.kind === 'inc' ? brettFragen.get(x.bag) : null;
-  if (!vomServer || f.limitAt > vomServer.askAt) return f;
-  return Object.assign({}, f, { askAt: vomServer.askAt, outAt: vomServer.outAt });
+  if (!vomServer || !(vomServer.outAt > f.outAt)) return f;
+  return Object.assign({}, f, { outAt: vomServer.outAt });
 }
 // Ein Block in der Inkubation: fällig, wenn sein Tag (b.due) heute oder vorbei ist.
 function brettFaellig(x, now) {
@@ -10806,9 +10772,9 @@ function zeltPlan(now) {
         const f = brettFaellig(x, now);
         if (f !== 'due' && f !== 'today') continue;
         const frist = brettFrist(x);
-        // Über der Zeit fragt der Montags-Check, ob er noch da ist; bis der Check
-        // ihn zeigt (askAt), bleibt er hier, sonst stünde er nirgends.
-        if (frist && now.getTime() >= (frist.askAt != null ? frist.askAt : frist.limitAt)) continue;
+        // Über der Zeit weiß niemand, ob er noch da ist: er steht auf seinem
+        // Brett mit "Noch da?", nicht vorn in "Als Nächstes".
+        if (frist && now.getTime() >= frist.limitAt) continue;
         const key = (ort || '') + '|' + x.strainId;
         let g = je.get(key);
         if (!g) je.set(key, (g = { ort, zone: z.id, strainId: x.strainId, n: 0, due: x.due }));
@@ -10962,7 +10928,10 @@ function _brettZeilenHtml(list, now) {
           : '';
       // Körnerbrut: wie schwer die Beutel sind, "4 × 5 kg"; Blöcke haben keine Größe.
       const kg = kgAufstellung(g.bags);
-      const klein = t('brett.made', { d: fmtDtShort(g.made) }) + (kg ? ' · ' + kg : '');
+      // Über der Zeit: dazu der Tag, an dem die App sie ausbucht. Gefragt wird
+      // niemand mehr, also steht er hier, wo man die Beutel vor sich hat.
+      const raus = z.k === 'stale' && z.frist ? t('zelt.outOn', { d: fmtDtShort(new Date(z.frist.outAt)) }) : '';
+      const klein = [t('brett.made', { d: fmtDtShort(g.made) }), kg, raus].filter(Boolean).join(' · ');
       return (
         `<div class="brett-row brett-${z.k}"><b>${g.bags.length}</b>` +
         `<span class="brett-row-t">${spDot(art)}${esc(art)}<small>${esc(klein)}</small></span>` +
@@ -11328,11 +11297,9 @@ function brettZeltZaehlen(s, list, want, fertig) {
     return;
   }
   // Mehr da, als die App zählt: zuerst die, die sie in diesem Zelt selbst
-  // ausgebucht hat (Zeltzeit vorbei) und die noch keiner bestätigt hat — die
-  // jüngsten zuerst. Sie stehen offenbar noch da; der Montags-Check hätte sie
-  // erst am Montag gezeigt. Erst was dann noch fehlt, kommt aus der Inkubation,
-  // sonst stünde ein Block doppelt: einmal geholt, einmal am Montag mit "Noch da"
-  // zurück.
+  // ausgebucht hat (Zeltzeit vorbei) und deren Zeile noch offen ist — die
+  // jüngsten zuerst. Sie stehen offenbar noch da. Erst was dann noch fehlt,
+  // kommt aus der Inkubation; sonst fehlte dort ein Block, der nie im Zelt war.
   const offen = autoBookouts
     .filter((a) => toZone(a.loc) === s.zone && (batchById(a.batch) || {}).strainId === s.strainId)
     .sort((a, b) => String(b.created).localeCompare(String(a.created)))
@@ -11383,7 +11350,7 @@ function brettZiehe(nach) {
   showUndoBar(t('brett.done.move', { n: entries.length, to: brettPlatzName(nach) }), () => brettRueckgaengig(entries));
 }
 
-// ── "Noch da?" und was der Server selbst ausgebucht hat ──
+// ── "Noch da?" auf einem Brett ──
 async function brettNochDa(bags) {
   if (!bags.length) return;
   const r = await apiPost('/api/bags/still-there', { bags });
@@ -11399,77 +11366,6 @@ async function brettNochDa(bags) {
 function brettSindRaus(list) {
   const entries = brettSchreibe(list.map((x) => ({ action: 'REMOVE', x, reason: 'count' })));
   showUndoBar(t('brett.goneDone', { n: entries.length }), () => brettRueckgaengig(entries));
-}
-async function brettAutoAntwort(ids, how) {
-  if (!ids.length) return;
-  const r = await apiPost('/api/auto-bookouts/resolve', { ids, how });
-  if (!r || r.error) {
-    toast(r && r.error ? r.error : t('brett.saveFailed'), 'err');
-    return;
-  }
-  autoBookouts = autoBookouts.filter((a) => !ids.includes(a.id));
-  // Nichts mehr offen: die Woche war um, der Server hatte die Zeilen schon
-  // geschlossen. Das sagen, statt "0 zurückgestellt" wie einen Erfolg zu melden.
-  if (r.resolved === 0) {
-    syncNow();
-    toast(t('brett.autoClosed'), 'err');
-    return;
-  }
-  if (how === 'still_there') {
-    // Zurückgestellt hat der Server; die neuen Einträge holt der nächste Abgleich.
-    syncNow();
-    toast(t('brett.restored', { n: r.restored || 0 }));
-  } else {
-    renderDashBatchTasks();
-    toast(t('brett.autoOk', { n: ids.length }));
-  }
-}
-
-// Je Platz und Charge die Beutel, nach denen der Montags-Check fragt: über ihrer
-// Zeit (Inkubation und Körnerbrut; im Zelt bucht der Server gleich aus), und
-// der Check, an dem sie dran sind, hat schon begonnen. Wer erst am Mittwoch über
-// die Zeit kommt, steht im nächsten Check, nicht gleich.
-function brettAlteGruppen(now) {
-  const g = new Map();
-  for (const [loc, list] of brettPlaetze()) {
-    const z = ZONE_BY_ID[toZone(loc)];
-    if (!z || (z.role !== 'incubation' && z.role !== 'spawn')) continue;
-    for (const e of list) {
-      const x = _brettInfo(e);
-      const f = brettFrist(x);
-      if (!f || f.askAt == null || now.getTime() < f.askAt || now.getTime() < f.limitAt) continue;
-      const key = loc + '|' + x.batch;
-      let k = g.get(key);
-      if (!k) g.set(key, (k = { loc, batch: x.batch, b: x.b, made: x.made, outAt: f.outAt, xs: [] }));
-      k.xs.push(x);
-      k.outAt = Math.min(k.outAt, f.outAt);
-    }
-  }
-  return [...g.values()].sort((a, b) => a.outAt - b.outAt);
-}
-// Was der Server ausgebucht hat, je Art, Zone und Tag zusammen; im Montags-Check
-// ab dem ersten Check-Tag nach dem Ausbuchen. Nach einer Woche ohne Antwort
-// schließt der Server die Zeile selbst ("silent"), dann ist sie nicht mehr da.
-function brettAutoGruppen(now) {
-  const g = new Map();
-  for (const a of autoBookouts) {
-    if (now) {
-      // Den Montag und das Ende der Woche rechnet der Server (checkAt, closeAt);
-      // eine Antwort von vorher hat nur `created`.
-      const ab = a.checkAt != null ? a.checkAt : brettCheckAb(Date.parse(a.created));
-      const bis = a.closeAt != null ? a.closeAt : brettWocheSpaeter(ab);
-      // Noch nicht dran, oder die Woche ist um und der Server schließt die Zeile
-      // gleich: dann keinen Knopf mehr, der nichts mehr ändern kann.
-      if (ab > now.getTime() || bis <= now.getTime()) continue;
-    }
-    const b = batchById(a.batch);
-    const zone = toZone(a.loc);
-    const key = (b ? b.strainId : '') + '|' + zone + '|' + String(a.created).slice(0, 10);
-    let k = g.get(key);
-    if (!k) g.set(key, (k = { b, zone, created: a.created, ids: [] }));
-    k.ids.push(a.id);
-  }
-  return [...g.values()];
 }
 
 // ── Startseite: Regale und Zelt ──
@@ -11548,8 +11444,6 @@ function renderWorkBretter() {
           .join('')
     );
   }
-  // "Noch da?" und "Von selbst ausgebucht" stehen nicht mehr hier, jeden Tag,
-  // sondern einmal die Woche im Montags-Check darüber (renderMontagsCheck).
   // Im Zelt: je Zelt und Art die Zahl, gegen die Grenzen der Art. Antippen
   // öffnet Raus und Zählen; im Zelt gibt es kein Etikett zum Scannen.
   const imZelt = [];
@@ -11589,7 +11483,7 @@ function renderWorkBretter() {
     box.dataset.bound = '1';
     box.addEventListener('click', brettStartKlick);
   }
-  renderMontagsCheck(now);
+  _startseiteTag = now.toDateString();
 }
 
 // ── Startseite: Charge prüfen (v129) ──
@@ -11686,66 +11580,9 @@ function chargeKlick(ev) {
   });
 }
 
-// ── Startseite: Montags-Check ──
-// Einmal die Woche, was eine Antwort braucht: Beutel über ihrer Zeit ("Noch
-// da?") und was die App selbst ausgebucht hat. Die Karte erscheint am Montag und
-// bleibt, bis alles beantwortet ist; was in der Woche dazukommt, wartet auf den
-// nächsten Montag. Ohne Antwort bucht die App eine Woche nach dem Check aus,
-// und was sie ausgebucht hat, gilt nach einer Woche als "Stimmt". So steht keine
-// Warnung jeden Tag da, und die eine, die kommt, hat einen Termin.
 // Der Tag, für den die Startseite zuletzt gezeichnet wurde (pollSync zeichnet
 // neu, wenn ein neuer begonnen hat).
-let _montagStand = '';
-function renderMontagsCheck(now) {
-  const card = document.getElementById('wk-montag');
-  const box = document.getElementById('wk-montag-list');
-  if (!card || !box) return;
-  _montagStand = now.toDateString();
-  const teile = [];
-  const alt = brettAlteGruppen(now);
-  if (alt.length) {
-    teile.push(
-      `<h3 class="wk-bretter-h">${esc(t('bretter.stale'))}</h3><p class="fs-meta wk-bretter-hint">${esc(t('bretter.staleHelp'))}</p>` +
-        alt
-          .map((g, i) => {
-            const art = g.b ? sorteName(g.b) : '';
-            return (
-              `<div class="wk-bretter-row wk-bretter-ask"><span class="wk-bretter-t"><b>${esc(brettPlatzName(g.loc))}: ${g.xs.length} ${esc(art)}</b>` +
-              // Ausgebucht wird um 0 Uhr am Check-Tag: antworten geht bis zum Tag davor.
-              `<span>${esc(t('bretter.staleRow', { made: fmtDtShort(g.made), out: fmtDtShort(new Date(g.outAt - 1)) }))}</span></span>` +
-              `<span class="wk-bretter-btns"><button type="button" class="btn btn-sm" data-bretter-noch="${i}">${esc(t('brett.stillThere'))}</button>` +
-              `<button type="button" class="btn btn-sm btn-r" data-bretter-raus="${i}">${esc(t('brett.gone'))}</button></span></div>`
-            );
-          })
-          .join('')
-    );
-  }
-  const auto = brettAutoGruppen(now);
-  if (auto.length) {
-    teile.push(
-      `<h3 class="wk-bretter-h">${esc(t('bretter.auto'))}</h3><p class="fs-meta wk-bretter-hint">${esc(t('bretter.autoHelp'))}</p>` +
-        auto
-          .map((g, i) => {
-            const art = g.b ? sorteName(g.b) : '';
-            return (
-              `<div class="wk-bretter-row wk-bretter-ask"><span class="wk-bretter-t"><b>${g.ids.length} ${esc(art)}</b>` +
-              `<span>${esc(t('bretter.autoRow', { zone: zoneDisplayName(g.zone), d: fmtDtShort(g.created) }))}</span></span>` +
-              `<span class="wk-bretter-btns"><button type="button" class="btn btn-sm" data-bretter-auto-noch="${i}">${esc(t('brett.stillThere'))}</button>` +
-              `<button type="button" class="btn btn-sm" data-bretter-auto-ok="${i}">${esc(t('bretter.correct'))}</button></span></div>`
-            );
-          })
-          .join('')
-    );
-  }
-  card.hidden = !teile.length;
-  box.innerHTML = teile.join('');
-  box._alt = alt;
-  box._auto = auto;
-  if (!box.dataset.bound) {
-    box.dataset.bound = '1';
-    box.addEventListener('click', brettStartKlick);
-  }
-}
+let _startseiteTag = '';
 // Eine Art in einem Zelt: Zahl, Balken bis zur Höchstzahl, Strich beim Minimum.
 function zeltKarteHtml(z, art, sid, n) {
   // Aus: kein Minimum und keine Warnung "zu wenig"; das Maximum (Platz) bleibt.
@@ -11775,10 +11612,7 @@ function zeltKarteHtml(z, art, sid, n) {
   );
 }
 function brettStartKlick(ev) {
-  const box = ev.currentTarget;
-  const el = ev.target.closest(
-    '[data-bretter-zieh],[data-bretter-frei],[data-bretter-noch],[data-bretter-raus],[data-bretter-auto-noch],[data-bretter-auto-ok],[data-zelt-zone]'
-  );
+  const el = ev.target.closest('[data-bretter-zieh],[data-bretter-frei],[data-zelt-zone]');
   if (!el) return;
   const d = el.dataset;
   if (d.bretterZieh !== undefined) {
@@ -11787,19 +11621,7 @@ function brettStartKlick(ev) {
     if (d.bretterZieh) brettOeffne({ kind: 'platz', loc: d.bretterZieh, mode: 'move', n });
     else brettOeffne({ kind: 'frei', zone: d.bretterZone, strainId: sid, mode: 'move', n });
   } else if (d.bretterFrei) brettOeffne({ kind: 'frei', zone: d.bretterFrei });
-  else if (d.bretterNoch !== undefined) {
-    const g = (box._alt || [])[Number(d.bretterNoch)];
-    if (g) brettNochDa(g.xs.map((x) => x.bag));
-  } else if (d.bretterRaus !== undefined) {
-    const g = (box._alt || [])[Number(d.bretterRaus)];
-    if (g) brettSindRaus(g.xs);
-  } else if (d.bretterAutoNoch !== undefined) {
-    const g = (box._auto || [])[Number(d.bretterAutoNoch)];
-    if (g) brettAutoAntwort(g.ids, 'still_there');
-  } else if (d.bretterAutoOk !== undefined) {
-    const g = (box._auto || [])[Number(d.bretterAutoOk)];
-    if (g) brettAutoAntwort(g.ids, 'correct');
-  } else if (d.zeltZone) brettOeffne({ kind: 'zelt', zone: d.zeltZone, strainId: Number(d.zeltArt) || null });
+  else if (d.zeltZone) brettOeffne({ kind: 'zelt', zone: d.zeltZone, strainId: Number(d.zeltArt) || null });
 }
 // Klicks im Blatt.
 function brettWire() {
