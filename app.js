@@ -578,7 +578,10 @@ function _apiCall(method, path, body) {
           if (!r.ok) {
             const msg = d.error || 'HTTP ' + r.status;
             setSyncStatus('err', msg);
-            return d.error ? d : { error: msg };
+            const fehler = d.error ? d : { error: msg };
+            // Ob es angekommen ist, weiß hier niemand: siehe _anlagenUnklar.
+            if (r.status >= 500) fehler.unklar = true;
+            return fehler;
           }
           if (_mutating === 0) setSyncStatus('ok', 'Saved · gerade eben');
           return d;
@@ -588,8 +591,29 @@ function _apiCall(method, path, body) {
       _mutating--;
       setSyncStatus('err', 'Save error: ' + (e.message || 'check server'));
       console.error('API error:', method, path, e);
-      return { error: e.message || 'Network error' };
+      return { error: e.message || 'Network error', unklar: true };
     });
+}
+// Anlagen von Beuteln und Kulturen, auf die keine klare Antwort kam (kein Netz,
+// ein Fehler am Server): ihre Kennungen, je Art. Die Anfrage kann trotzdem
+// angekommen sein. Schickt dieses Telefon dieselben Kennungen noch einmal und
+// der Server antwortet replay, war es die eigene erste Anfrage, und die Beutel
+// oder Kulturen sind gespeichert: Etikett und Platz wie nach einem "ok". Ohne
+// so eine Vorgeschichte heißt replay weiter: ein anderes Telefon hat genau
+// diese angelegt. Der Wert: was die Wiederholung gleich mitschicken muss,
+// damit der Server sie erkennt (bei Kulturen der Zeitpunkt), sonst true.
+const _anlagenUnklar = new Map();
+// r: die Antwort auf die Anlage von `ids`. Ob ein replay die eigene erste
+// Anfrage war; merkt sich nebenbei, ob diese ohne klare Antwort blieb.
+function anlageEigenerReplay(art, ids, r, merk) {
+  const key = art + ':' + ids.join(',');
+  const eigene = !!r && r.replay === true && _anlagenUnklar.has(key);
+  if (r && r.error && r.unklar) _anlagenUnklar.set(key, merk === undefined ? true : merk);
+  else _anlagenUnklar.delete(key);
+  return eigene;
+}
+function anlageUnklar(art, ids) {
+  return _anlagenUnklar.get(art + ':' + ids.join(','));
 }
 function apiPost(path, body) {
   return _apiCall('POST', path, body);
@@ -16236,8 +16260,11 @@ function confirmAddBags() {
       // replay, wenn es genau dieselben waren (dieses Telefon schickt nie
       // zweimal). Vorher ließ der Server sie still fallen, antwortete "ok" mit
       // den Barcodes der fremden Beutel, und hier wurden sie noch einmal
-      // gedruckt. Zurücknehmen, sagen, und den Stand neu holen.
-      const vergeben = !!r && (r.error === 'id_taken' || r.replay === true);
+      // gedruckt. Zurücknehmen, sagen, und den Stand neu holen. Außer dieses
+      // Telefon hat genau diese schon einmal geschickt, ohne Antwort
+      // (anlageEigenerReplay): dann sind es seine.
+      const eigene = anlageEigenerReplay('bag:' + b.batchId, newBags, r);
+      const vergeben = !!r && (r.error === 'id_taken' || (r.replay === true && !eigene));
       if (r && (r.error || vergeben)) {
         b.bags = prevBags;
         b.qty = prevQty;
@@ -28615,16 +28642,31 @@ function kulturenAnlegen(spec) {
     ml: type === 'SY' ? (SY_ML.includes(spec.ml) ? spec.ml : 10) : null,
     stueck: type === 'DU' && spec.stueck > 0 ? spec.stueck : null
   }));
+  // Dieselben Kennungen gingen schon einmal hinaus, ohne klare Antwort: mit
+  // dem Zeitpunkt von damals, sonst hielte der Server die Wiederholung für
+  // eine andere Kultur. Die Kennung trägt den Tag, der Tag ist also derselbe.
+  const frueher = anlageUnklar(
+    'culture',
+    newC.map((c) => c.id)
+  );
+  if (typeof frueher === 'string') for (const c of newC) c.created = frueher;
   cultures.push(...newC);
   const saved = apiPost('/api/cultures', { cultures: newC }).then((r) => {
     // Die Nummer hat inzwischen ein anderes Telefon vergeben: der Server sagt
     // 409 id_taken, oder replay, wenn dort genau dasselbe schon angelegt ist.
-    // Dieses Telefon schickt eine Anlage nie zweimal, also ist auch ein replay
-    // nicht seine Kultur. Vorher schrieb der Server die zweite über die erste,
-    // und beide Telefone druckten denselben Barcode. Wie ein Fehler, und dazu
-    // den Stand neu holen: die nächste Anlage zählt dann hinter den vergebenen
-    // Nummern weiter.
-    const vergeben = !!r && (r.error === 'id_taken' || r.replay === true);
+    // Ein replay ist nur dann die eigene Kultur, wenn dieses Telefon genau
+    // diese Anlage schon einmal geschickt hat und keine klare Antwort bekam
+    // (anlageEigenerReplay). Vorher schrieb der Server die zweite über die
+    // erste, und beide Telefone druckten denselben Barcode. Wie ein Fehler,
+    // und dazu den Stand neu holen: die nächste Anlage zählt dann hinter den
+    // vergebenen Nummern weiter.
+    const eigene = anlageEigenerReplay(
+      'culture',
+      newC.map((c) => c.id),
+      r,
+      newC[0].created
+    );
+    const vergeben = !!r && (r.error === 'id_taken' || (r.replay === true && !eigene));
     // Abgewiesen: vorher blieb die Kultur hier stehen, bis die App neu lud, und
     // das Etikett druckte trotzdem — ein Glas mit einem Etikett, das danach
     // "nicht im System" hieß. Jetzt geht sie gleich wieder raus, und es steht da.

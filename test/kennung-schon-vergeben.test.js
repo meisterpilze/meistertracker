@@ -12,9 +12,11 @@
 // Jetzt weist er so eine Anfrage mit 409 ab und nennt die Kennungen. Dieselbe
 // Anfrage noch einmal (gleiche Kennung, gleicher Inhalt) bleibt erlaubt und
 // ändert nichts; sie trägt replay: true, denn ein zweites Telefon mit genau
-// demselben Inhalt sieht für den Server genauso aus. Die App schickt nie
-// zweimal und nimmt darum beides als "schon vergeben": nichts gespeichert,
-// nichts gedruckt, Liste neu laden. Alle Kennungen und Namen sind erfunden.
+// demselben Inhalt sieht für den Server genauso aus. Die App nimmt darum
+// beides als "schon vergeben": nichts gespeichert, nichts gedruckt, Liste neu
+// laden. Außer sie hat genau diese Anlage selbst schon einmal geschickt und
+// keine klare Antwort bekommen (kein Netz, ein Fehler am Server): dann war das
+// replay ihre eigene erste Anfrage. Alle Kennungen und Namen sind erfunden.
 const { describe, it, before, after } = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('fs');
@@ -291,9 +293,20 @@ describe('Routen: 409 mit den Kennungen', () => {
 const APP = quelle();
 const t = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
 
-// kulturenAnlegen() gegen Attrappen; `antwort` ist, was der Server sagt.
+// Die Erinnerung an Anlagen ohne klare Antwort, wie in app.js.
+const UNKLAR =
+  APP.match(/^const _anlagenUnklar = .*;$/m)[0] +
+  '\n' +
+  hebeFunktion('anlageEigenerReplay', APP) +
+  '\n' +
+  hebeFunktion('anlageUnklar', APP) +
+  '\n';
+
+// kulturenAnlegen() gegen Attrappen; `antwort` ist, was der Server sagt, oder
+// eine Liste von Antworten, eine je Anlage.
 function kulturen(antwort) {
-  const mit = { toast: [], sync: 0, zu: 0 };
+  const mit = { toast: [], sync: 0, zu: 0, bodies: [] };
+  const antworten = Array.isArray(antwort) ? antwort.slice() : null;
   const registry = new Map();
   const f = new Function(
     'apiPost',
@@ -309,12 +322,16 @@ function kulturen(antwort) {
     'todayStr',
     'SY_ML',
     'let cultures = [];\n' +
+      UNKLAR +
       hebeFunktion('maxCultureSuffix', APP) +
       '\n' +
       hebeFunktion('kulturenAnlegen', APP) +
       '\nreturn { kulturenAnlegen, liste: () => cultures };'
   )(
-    async () => antwort,
+    async (url, body) => {
+      mit.bodies.push(JSON.parse(JSON.stringify(body)));
+      return antworten ? antworten.shift() : antwort;
+    },
     (m) => mit.toast.push(m),
     t,
     async () => {
@@ -373,6 +390,7 @@ function beutelFenster(antwort, bags) {
     'sendToPrinter',
     'printedFb',
     "let addBagsBatchId = 'T-0001';\nlet _lastNewBags = [];\nlet _abZone = null;\nlet _abSaved = null;\n" +
+      UNKLAR +
       hebeFunktion('confirmAddBags', APP) +
       '\n' +
       hebeFunktion('printNewBags', APP) +
@@ -382,7 +400,8 @@ function beutelFenster(antwort, bags) {
     { getElementById: el, createElement: () => ({ click() {} }) },
     (url, body) => {
       mit.body = body;
-      return new Promise((r) => (antworten = () => r(antwort)));
+      const jetzt = Array.isArray(antwort) ? antwort.shift() : antwort;
+      return new Promise((r) => (antworten = () => r(jetzt)));
     },
     (art, m) => mit.fb.push(m),
     t,
@@ -471,6 +490,75 @@ describe('App: eine vergebene Kennung druckt nichts', () => {
     h.antworten();
     await druck;
     assert.deepEqual(h.mit.gedruckt, ['ZPL T-0001-03']);
+    assert.equal(h.mit.sync, 0);
+  });
+
+  // Die Antwort auf die erste Anlage ging unterwegs verloren (Netzwechsel,
+  // Server neu gestartet), die Beutel waren aber gespeichert. Wer noch einmal
+  // tippt, schickt dieselben Kennungen, und der Server sagt replay. Das hieß
+  // hier "ein anderes Telefon": kein Etikett, kein Platz, und wer es ein
+  // drittes Mal versuchte, legte die Beutel doppelt an.
+  it('Beutel, replay nach einer eigenen Anlage ohne Antwort: gespeichert und gedruckt', async () => {
+    const h = beutelFenster(
+      [
+        { error: 'Failed to fetch', unklar: true },
+        { ok: true, replay: true, bagBarcodes: { 'T-0001-03': 100004 } }
+      ],
+      ['T-0001-01', 'T-0001-02']
+    );
+    h.confirmAddBags();
+    h.antworten();
+    await new Promise((r) => setImmediate(r));
+    assert.deepEqual(h.batch.bags, ['T-0001-01', 'T-0001-02'], 'nach dem Fehler zurückgenommen');
+    h.confirmAddBags();
+    assert.deepEqual(h.mit.body.add, ['T-0001-03'], 'dieselbe Kennung noch einmal');
+    const druck = h.printNewBags();
+    h.antworten();
+    await druck;
+    assert.deepEqual(h.mit.gedruckt, ['ZPL T-0001-03']);
+    assert.deepEqual(h.batch.bags, ['T-0001-01', 'T-0001-02', 'T-0001-03']);
+    assert.equal(h.mit.sync, 0);
+  });
+
+  it('Beutel, replay nach einer klaren Absage: weiter ein anderes Telefon', async () => {
+    const h = beutelFenster(
+      [{ error: 'batch not found' }, { ok: true, replay: true, bagBarcodes: { 'T-0001-03': 100004 } }],
+      ['T-0001-01', 'T-0001-02']
+    );
+    h.confirmAddBags();
+    h.antworten();
+    await new Promise((r) => setImmediate(r));
+    h.confirmAddBags();
+    const druck = h.printNewBags();
+    h.antworten();
+    await druck;
+    assert.deepEqual(h.mit.gedruckt, []);
+    assert.match(h.mit.fb[1], /^addBags\.idsTaken /);
+  });
+
+  it('Kultur, replay nach einer eigenen Anlage ohne Antwort: gespeichert, mit dem Zeitpunkt der ersten', async () => {
+    const ms3 = { id: 3, name: 'Beispielpilz', kuerzel: 'BSP' };
+    const h = kulturen([
+      { error: 'HTTP 502', unklar: true },
+      { ok: true, replay: true, cultureBarcodes: { 'PD-BSP-021226-01': 100005 } }
+    ]);
+    const erst = h.kulturenAnlegen({ type: 'PD', ms: ms3, wann: new Date('2026-12-02T09:00:00.000Z'), qty: 1 });
+    await assert.rejects(erst.saved);
+    assert.deepEqual(h.liste(), []);
+    // Ohne gewähltes Datum ist der Zeitpunkt "jetzt", also ein anderer.
+    const zweit = h.kulturenAnlegen({ type: 'PD', ms: ms3, wann: new Date('2026-12-02T09:00:40.000Z'), qty: 1 });
+    await zweit.saved;
+    assert.equal(h.mit.bodies[1].cultures[0].id, 'PD-BSP-021226-01');
+    assert.equal(
+      h.mit.bodies[1].cultures[0].created,
+      '2026-12-02T09:00:00.000Z',
+      'derselbe Zeitpunkt wie beim ersten Mal'
+    );
+    assert.deepEqual(
+      h.liste().map((c) => c.id),
+      ['PD-BSP-021226-01']
+    );
+    assert.equal(h.registry.get(100005).id, 'PD-BSP-021226-01');
     assert.equal(h.mit.sync, 0);
   });
 
