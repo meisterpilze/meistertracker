@@ -7789,14 +7789,17 @@ const WK_AN_GRUPPEN = [
 ];
 const _wkAnOffen = new Set();
 function _wkAnGruppeHtml(g, items) {
-  const late = items.filter((it) => it.overdue).length;
+  // Körnerbrut, die durch ist, zählt je Sorte und ist nicht zu spät: sie liegt
+  // bereit (wkKornZeilen). Dieselben Zeilen wie hinter der Zahl am Beimpfen.
+  const korn = g.key === 'grain' ? wkKornZeilen(items) : null;
+  const late = korn ? 0 : items.filter((it) => it.overdue).length;
   const wer = [];
   // A stock alarm is not late, it is urgent: "überfällig" is for work with a date.
   if (late) {
     const word = g.key === 'alert' ? tp('work.grp.urgent', late) : tp('work.grp.late', late);
     wer.push('<span class="rot">' + esc(word) + '</span>');
   }
-  if (g.today && items.length > late) wer.push(esc(tp('work.grp.today', items.length - late)));
+  if (g.today && !korn && items.length > late) wer.push(esc(tp('work.grp.today', items.length - late)));
   if (g.names) {
     const names = items.map((it) => it.label).filter(Boolean);
     wer.push(esc(names.slice(0, 3).join(', ') + (names.length > 3 ? ' …' : '')));
@@ -7816,11 +7819,15 @@ function _wkAnGruppeHtml(g, items) {
     esc(t(g.label)) +
     (wer.length ? '<span class="wk-an-wer">' + wer.join(' · ') + '</span>' : '') +
     '</span><span class="wk-an-zahl">' +
-    items.length.toLocaleString(loc()) +
+    (korn || items).length.toLocaleString(loc()) +
     '</span>' +
     WK_AN_CHEV +
     '</button>' +
-    (offen ? '<div class="wk-an-teil">' + items.map((it) => _wkAnRowHtml(it, true)).join('') + '</div>' : '')
+    (offen
+      ? '<div class="wk-an-teil">' +
+        (korn ? korn.map(_wkKornZeileHtml) : items.map((it) => _wkAnRowHtml(it, true))).join('') +
+        '</div>'
+      : '')
   );
 }
 // ── Was heute ansteht, an dem Arbeitsgang, der es erledigt ──
@@ -7833,14 +7840,19 @@ function _wkAnGruppeHtml(g, items) {
 // wie viele davon zu spät sind.
 //
 // Substrat und Kontamination haben keine Zahl: nichts im Plan verlangt sie.
-// 'grain' heißt im Plan "Beimpfen": durchgewachsene Körnerbrut wartet auf Beutel.
+// 'grain' heißt im Plan: durchgewachsene Körnerbrut wartet darauf, verwendet zu
+// werden, also auf Beutel.
 const WK_DUE_TILE = { fruiting: 'move', harvest: 'harvest', labmin: 'lab', labgroup: 'lab', grain: 'batch' };
+// Der Arbeitsgang einer Zeile. Eine Sorte, bei der nichts nachkommt: Körner
+// zuerst, sonst die Beutel.
+function wkDueTile(it) {
+  if (it.kind === 'supply') return it.task && it.task.taskAction === 'make-grain' ? 'grain' : 'batch';
+  return WK_DUE_TILE[it.kind] || null;
+}
 function wkTileDue(open) {
   const out = {};
   for (const it of open) {
-    let tile = WK_DUE_TILE[it.kind];
-    // Eine Sorte, bei der nichts nachkommt: Körner zuerst, sonst die Beutel.
-    if (it.kind === 'supply') tile = it.task && it.task.taskAction === 'make-grain' ? 'grain' : 'batch';
+    const tile = wkDueTile(it);
     if (!tile) continue;
     // Eine zusammengefasste Laborzeile steht für so viele Arten, wie sie Zeilen
     // hat. Aufgeklappt stehen die Arten selbst daneben und zählen selbst (wie
@@ -7856,23 +7868,126 @@ function wkTileDue(open) {
   }
   return out;
 }
+// Die Zeilen des Tages, die zuletzt gezählt wurden. Ein Tipp auf die Zahl an
+// einem Arbeitsgang zeigt genau diese (wkDueOpen), nicht eine zweite Rechnung.
+let _wkDueOffen = [];
+// Der Pfeil hinter der Zahl: sie ist zum Antippen, und das sieht man ihr an.
+const WK_DUE_CHEV =
+  '<svg class="wk-due-chev" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg>';
 function renderWorkTileDue(open) {
+  _wkDueOffen = open;
   const due = wkTileDue(open);
   for (const tile of ['lab', 'grain', 'batch', 'move', 'harvest']) {
     const el = document.getElementById('wk-due-' + tile);
     if (!el) continue;
     const d = due[tile];
-    el.hidden = !d || !d.n;
+    // Körnerbrut, die durch ist, ist kein Versäumnis, sondern Bestand, der
+    // wartet: am Beimpfen steht, für wie viele Sorten welche da ist, ohne Rot.
+    // Gezählt je Sorte, wie die Liste dahinter ihre Zeilen zählt.
+    const sorten = tile === 'batch' && d ? wkKornZeilen(open.filter((it) => wkDueTile(it) === 'batch')).length : 0;
+    el.hidden = !d || !d.n || (tile === 'batch' && !sorten);
     if (el.hidden) continue;
+    if (tile === 'batch') {
+      el.innerHTML = `<span class="wk-due-p">${esc(tp('work.kbFor', sorten))}${WK_DUE_CHEV}</span>`;
+      continue;
+    }
     // In Worten, nicht als bloße Zahl: "2 überfällig" in Rot, "3 fällig"
     // dunkel. Eine rote 2 neben "Ernte erfassen" sagte niemandem, was sie
     // zählt. Dieselben Worte wie in "Was ansteht" darunter, und ein
     // Bildschirmleser liest sie mit, weil sie Text sind.
     const rest = d.n - d.late;
     el.innerHTML =
-      (d.late ? `<span class="wk-due-p rot">${esc(tp('work.grp.late', d.late))}</span>` : '') +
-      (rest > 0 ? `<span class="wk-due-p">${esc(tp('work.dueN', rest))}</span>` : '');
+      (d.late ? `<span class="wk-due-p rot">${esc(tp('work.grp.late', d.late))}${rest > 0 ? '' : WK_DUE_CHEV}</span>` : '') +
+      (rest > 0 ? `<span class="wk-due-p">${esc(tp('work.dueN', rest))}${WK_DUE_CHEV}</span>` : '');
   }
+}
+
+// ── Körnerbrut zum Verwenden ──
+// Durchgewachsene Körnerbrut wartet darauf, in Beutel zu kommen. Die Tagesliste
+// führt sie je Charge, mit dem Tag, an dem sie fertig war; am Telefon hieß das
+// "18 überfällig" an "Beutel beimpfen", und wo die Gläser stehen, sagte nichts.
+// Hier eine Zeile je Sorte, mit dem einen Platz, an dem man zugreift: dem der
+// ältesten Charge, denn die kommt zuerst weg. Rot ist nur, was lange liegt.
+//
+// "Beimpfen" heißt die Körnerbrut hier nicht: sie ist schon durchgewachsen. Sie
+// wird verwendet, und der Knopf öffnet "Beutel beimpfen" mit ihrer Sorte.
+const WK_KORN_ALT_TAGE = 28;
+function wkKornZeilen(items) {
+  const je = new Map();
+  const zeile = (key, name) => je.get(key) || je.set(key, { key, name, batches: [], leer: false }).get(key);
+  for (const it of items) {
+    if (it.kind === 'grain') {
+      const b = batchById(it.batchId);
+      if (b) zeile(sorteKey(b), sorteName(b)).batches.push(b);
+    } else if (it.kind === 'supply' && it.task) {
+      // Bei dieser Sorte steht nichts in der Inkubation: ihre Körnerbrut zuerst.
+      zeile(it.task.key, it.task.name).leer = true;
+    }
+  }
+  const heute = new Date();
+  heute.setHours(0, 0, 0, 0);
+  const tag = (b) => new Date(b.due).getTime() || 0;
+  return [...je.values()]
+    .map((z) => {
+      const b = z.batches.slice().sort((x, y) => tag(x) - tag(y))[0] || null;
+      let ort = '';
+      if (b) {
+        const o = chargeOrte(b.batchId).find((x) => x.loc) || null;
+        // Im Fach reicht das Fach: die Zone sagt die Überschrift der Liste nicht,
+        // aber wer vor dem Regal steht, braucht sie nicht. Sonst der ganze Name.
+        ort = o ? (brettVon(o.loc) ? brettName(o.loc) : o.name) : t('bagInfo.notPlaced');
+      }
+      const alt = !!b && tag(b) > 0 && (heute.getTime() - tag(b)) / 864e5 > WK_KORN_ALT_TAGE;
+      return { key: z.key, name: z.name, batchId: b ? b.batchId : '', ort, alt, leer: z.leer, seit: b ? tag(b) : 0 };
+    })
+    .sort((a, b) => Number(b.leer) - Number(a.leer) || (a.seit || Infinity) - (b.seit || Infinity) || a.name.localeCompare(b.name));
+}
+function _wkKornZeileHtml(z) {
+  const wer = [z.ort ? t('work.kbTake', { ort: z.ort }) : ''].filter(Boolean).map(esc);
+  if (z.alt) wer.push('<span class="rot">' + esc(t('work.kbOld')) + '</span>');
+  if (z.leer) wer.push('<span class="rot">' + esc(t('work.kbEmpty')) + '</span>');
+  // Mit einer Charge: deren Sorte in "Beutel beimpfen". Ohne (nur die Lücke):
+  // derselbe Weg über die Sorte, wie die Zeile in "Was ansteht" ihn hat.
+  const attrs = z.batchId
+    ? ` data-action="inoculate-from" data-batch="${esc(z.batchId)}"`
+    : ` data-action="supply-make-batch" data-sorte="${esc(z.key)}"`;
+  return (
+    '<button type="button" class="wk-an-zeile wk-kb-zeile"' +
+    attrs +
+    '><span class="wk-an-was">' +
+    esc(z.name) +
+    (wer.length ? '<span class="wk-an-wer">' + wer.join(' · ') + '</span>' : '') +
+    '</span><span class="wk-kb-los">' +
+    esc(t('work.kbUse')) +
+    '</span></button>'
+  );
+}
+
+// ── Was hinter der Zahl steht ──
+// Die Zahl an einem Arbeitsgang ist ein eigener Knopf: sie öffnet die Zeilen,
+// die sie zählt, in der Hülle der Abläufe. Jede Zeile tut, was sie in "Was
+// ansteht" tut (dashTaskCardClick); vorher schließt sich die Liste.
+function wkDueOpen(tile) {
+  WKF.kind = 'due';
+  WKF.step = 'list';
+  WKF.dueTile = tile;
+  WKF.receipt = null;
+  wkf('m-work-flow').classList.add('open');
+  wkDueRender();
+}
+function wkDueRender() {
+  if (WKF.kind !== 'due') return;
+  const tile = WKF.dueTile;
+  const items = _wkDueOffen.filter((it) => wkDueTile(it) === tile);
+  const korn = tile === 'batch';
+  wkf('wkf-title').textContent = korn ? t('work.kbTitle') : t(WK_TILES[tile]);
+  wkf('wkf-back').hidden = true;
+  wkf('wkf-steps').innerHTML = '';
+  const rows = korn ? wkKornZeilen(items).map(_wkKornZeileHtml) : items.map((it) => _wkAnRowHtml(it, true));
+  wkf('wkf-body').innerHTML = rows.length
+    ? (korn ? `<div class="wkf-hint">${esc(t('work.kbHint'))}</div>` : '') + '<div class="wk-an wk-due-liste">' + rows.join('') + '</div>'
+    : `<div class="wkf-empty">${esc(t('work.todayNone'))}</div>`;
+  wkf('wkf-foot').innerHTML = `<button class="btn" onclick="wkfClose()">${esc(t('work.close'))}</button>`;
 }
 // Pakete, die heute zu packen sind, als Hinweis über den Arbeitsgängen: das
 // Packbrett weiß es (order-board.js), und wer hier anfängt, erfuhr es erst
@@ -7912,6 +8027,8 @@ function renderWorkDue(week) {
   };
   const open = day.items.filter((it) => !it.done).sort((a, b) => rank(a) - rank(b));
   renderWorkTileDue(open);
+  // Eine offene Liste hinter einer Zahl zieht mit, wenn der Abgleich kommt.
+  wkDueRender();
   let html = '';
   for (const g of WK_AN_GRUPPEN) {
     const items = open.filter((it) => g.kinds.includes(it.kind));
@@ -39824,6 +39941,13 @@ function initEventListeners() {
   }
   $('dash-batch-tasks').addEventListener('click', dashTaskCardClick);
   $('wk-an').addEventListener('click', dashTaskCardClick);
+  // Die Liste hinter einer Zahl am Arbeitsgang (wkDueOpen) trägt dieselben
+  // Zeilen: sie schließt sich, dann tut die Zeile, was sie in "Was ansteht" tut.
+  $('wkf-body').addEventListener('click', (e) => {
+    if (WKF.kind !== 'due' || !e.target.closest('[data-action]')) return;
+    wkfClose();
+    dashTaskCardClick(e);
+  });
   $('wl-close').addEventListener('click', () => document.getElementById('m-worklist').classList.remove('open'));
   $('wl-print').addEventListener('click', printWorkList);
   $('m-worklist').addEventListener('click', function (e) {
@@ -40746,6 +40870,7 @@ function wkfRender() {
   // Nur die drei Abläufe, die diese Hülle selbst zeichnet. Der Assistent und
   // das Mischen bringen ihre eigenen Renderer mit — ein später Rückruf darf
   // deren Bildschirm nicht durch einen Umzugsbildschirm ersetzen.
+  if (WKF.kind === 'due') return wkDueRender();
   if (WKF.kind !== 'harvest' && WKF.kind !== 'move' && WKF.kind !== 'contam') return;
   wkf('wkf-title').textContent = wkfTitle();
   wkf('wkf-back').hidden = WKF.step !== 'detail';
@@ -41212,7 +41337,14 @@ function applyWkTileOrder() {
   ];
   tiles.forEach(([id, fn]) => {
     const el = document.getElementById(id);
-    if (el) el.addEventListener('click', fn);
+    if (!el) return;
+    // Die Zahl am Arbeitsgang ist ein eigener Knopf: sie zeigt, was sie zählt
+    // (wkDueOpen). Der Rest der Kachel startet den Arbeitsgang wie immer.
+    el.addEventListener('click', (e) => {
+      const due = e.target.closest('.wk-due');
+      if (due && !due.hidden) return wkDueOpen(id.slice(5));
+      fn(e);
+    });
   });
   const inst = document.getElementById('wk-install-btn');
   if (inst) inst.addEventListener('click', wkInstall);
