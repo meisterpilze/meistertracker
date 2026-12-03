@@ -1012,7 +1012,7 @@ docker run -d \
   meistertracker
 ```
 
-The container uses Node.js 22 Alpine, runs as a non-root user, and includes a health check on `/api/health`.
+The container uses Node.js 22 Alpine, runs as a non-root user, and includes a health check on `/api/health`. The image sets `HOST=0.0.0.0`: inside a container, `127.0.0.1` would be the container's own loopback, where neither a published port nor a proxy in another container reaches the app. With `TRUST_PROXY=true`, publish the port only to the proxy (for example `-p 127.0.0.1:3000:3000` when nginx runs on the host).
 
 ## 15. Outbound Harvest Feed (Optional)
 

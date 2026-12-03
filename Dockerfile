@@ -15,6 +15,11 @@ COPY lang/ lang/
 COPY scripts/ scripts/
 RUN mkdir -p backups calendars data/photos && chown -R app:app /app
 USER app
+# Inside a container 127.0.0.1 is the container's own loopback: nothing outside
+# it, the proxy included, could reach the app. server.js listens there when
+# TRUST_PROXY is set and HOST is not, so the image says where to listen. Only
+# the ports you publish reach it.
+ENV HOST=0.0.0.0
 EXPOSE 3000
 HEALTHCHECK --interval=30s --timeout=5s CMD wget -qO- http://localhost:3000/api/health || exit 1
 CMD ["node", "server.js"]

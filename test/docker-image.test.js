@@ -175,6 +175,20 @@ describe('the Dockerfile copies everything the server needs', () => {
     }
   });
 
+  // server.js listens on 127.0.0.1 when TRUST_PROXY is set and HOST is not.
+  // Inside a container that is the container's own loopback: the published
+  // port, and the proxy in front of it, reach nothing, while the HEALTHCHECK,
+  // which asks from inside, still says healthy. So the image sets HOST.
+  it('listens where a published port reaches it, also with TRUST_PROXY', () => {
+    const env = {};
+    for (const m of DOCKERFILE.matchAll(/^ENV (\w+)=(\S+)$/gm)) env[m[1]] = m[2];
+    assert.ok(DOCKERFILE.indexOf('\nENV HOST=') < DOCKERFILE.indexOf('CMD ['), 'ENV HOST has to come before CMD');
+    const zeile = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8').match(/^const HOST =[\s\S]*?;$/m);
+    assert.ok(zeile, 'const HOST has moved');
+    const host = new Function('process', zeile[0] + '\nreturn HOST;')({ env: { ...env, TRUST_PROXY: 'true' } });
+    assert.equal(host, '0.0.0.0');
+  });
+
   it('still runs as a non-root user', () => {
     assert.match(DOCKERFILE, /adduser/);
     assert.match(DOCKERFILE, /^USER app$/m);

@@ -58,6 +58,9 @@ function laden({ enabled, korrekt }) {
     const USERNAME_RE = /^[A-Za-z0-9._-]{1,64}$/;
     const getClientIP = (req) => req.socket.remoteAddress;
     const sanitizePart = (s) => s;
+    const protocol = 'https';
+    const TRUST_PROXY = false;
+    ${hebeFunktion('requestIsHttps', SRC)}
     ${drosselBlock()}
     ${hebeFunktion('extractBasicAuthUsername', SRC)}
     ${hebeFunktion('handleCaldav', SRC)}

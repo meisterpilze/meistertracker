@@ -55,6 +55,9 @@ function antwort() {
     Object.assign(res.headers, headers || {});
     return res;
   };
+  res.setHeader = (name, wert) => {
+    res.headers[name.toLowerCase()] = wert;
+  };
   res.inhalt = () => Buffer.concat(teile);
   return res;
 }
