@@ -415,3 +415,42 @@ describe('Bedarf: the page in the app', () => {
     assert.equal(window.LANG.de['bd.low'], 'Wird knapp');
   });
 });
+
+describe('Bedarf: on a desk', () => {
+  const CSS = fs.readFileSync(path.join(ROOT, 'styles.css'), 'utf8');
+  // The rules of one @container block, up to the brace that closes it.
+  const block = (kopf) => {
+    const a = CSS.indexOf(kopf + ' {\n  #bd-list');
+    assert.ok(a >= 0, 'no block ' + kopf);
+    return CSS.slice(a, CSS.indexOf('\n}\n', a));
+  };
+
+  it('puts the bands side by side from 900px of content, each as tall as its rows', () => {
+    const b = block('@container inhalt (min-width: 900px)');
+    assert.match(
+      b,
+      /#bd-list \{\s*display: grid;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);\s*gap: 16px;\s*align-items: start;/
+    );
+    assert.match(b, /#bd-list > \.card \{\s*margin-bottom: 0;/);
+  });
+
+  it('keeps a band alone at the width of a column', () => {
+    const b = block('@container inhalt (min-width: 900px)');
+    assert.match(b, /#bd-list:not\(:has\(> \.bd-band \+ \.bd-band\)\) \{\s*grid-template-columns: minmax\(0, 720px\);/);
+  });
+
+  it('has three columns from 1200px, and only when there are three bands', () => {
+    const b = block('@container inhalt (min-width: 1200px)');
+    assert.match(
+      b,
+      /#bd-list:has\(> \.bd-band \+ \.bd-band \+ \.bd-band\) \{\s*grid-template-columns: repeat\(3, minmax\(0, 1fr\)\);/
+    );
+  });
+
+  it('leaves the bands one under the other on a phone', () => {
+    // Every grid for the list is inside a @container block: none at the top level.
+    assert.doesNotMatch(CSS, /\n#bd-list[^{]*\{[^}]*display: grid/);
+    // The bands are what the blocks count: cards straight inside the list.
+    assert.match(hebe('renderBedarf'), /'<div class="card bd-band">'/);
+  });
+});
