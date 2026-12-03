@@ -148,16 +148,19 @@ describe('Machen und Heute: the stylesheet', () => {
 });
 
 describe('Machen und Heute: the dot on Heute', () => {
-  // `hinweise`: the notice buttons that are not hidden, as the strip has them.
-  function punkt(open, { hinweise = [], pruefen = false } = {}) {
+  const anfang = SRC.indexOf('const WK_PUNKT_HINWEISE = {');
+  const HINWEISE = SRC.slice(anfang, SRC.indexOf('\n};', anfang) + 3);
+  // `hinweise`: the notice buttons of the strip by id, as far as they are there.
+  function punkt(open, { hinweise = {}, pruefen = false } = {}) {
     const dot = { hidden: true };
-    new Function('document', hebeFunktion('wkHeutePunkt', SRC) + '\nreturn wkHeutePunkt;')({
-      getElementById: (id) => (id === 'bn-heute-punkt' ? dot : id === 'wk-charge' ? { hidden: !pruefen } : null),
-      querySelectorAll: () => hinweise
+    new Function('document', HINWEISE + '\n' + hebeFunktion('wkHeutePunkt', SRC) + '\nreturn wkHeutePunkt;')({
+      getElementById: (id) =>
+        id === 'bn-heute-punkt' ? dot : id === 'wk-charge' ? { hidden: !pruefen } : hinweise[id] || null
     })(open);
     return !dot.hidden;
   }
-  const paket = { id: 'wk-pack', textContent: '3 Pakete packen', dataset: {} };
+  const zeigt = (className, mehr = {}) => ({ hidden: false, className, dataset: {}, textContent: 'x', ...mehr });
+  const paket = zeigt('wk-alert wk-pack');
 
   it('shows when work on the list is late', () => {
     assert.equal(punkt([{ kind: 'fruiting', overdue: true }]), true);
@@ -174,27 +177,48 @@ describe('Machen und Heute: the dot on Heute', () => {
     );
   });
 
-  it('shows for a notice and for a Charge to check', () => {
-    assert.equal(punkt([], { hinweise: [paket] }), true);
+  it('shows for parcels to pack and for a Charge to check', () => {
+    assert.equal(punkt([], { hinweise: { 'wk-pack': paket } }), true);
+    assert.equal(punkt([], { hinweise: { 'wk-pack': { ...paket, hidden: true } } }), false, 'not when hidden');
     assert.equal(punkt([], { pruefen: true }), true);
   });
 
   it('does not show for the overdue notice when all it counts is grain that is through', () => {
     // #wk-alert is up for anything overdue, grain included, and Heute draws
     // only its full rooms. So grain lit the dot by the back door.
-    const ueberfaellig = { id: 'wk-alert', textContent: '⚠ 2 überfällig', dataset: { full: '' } };
-    assert.equal(punkt([{ kind: 'grain', overdue: true }], { hinweise: [ueberfaellig] }), false);
-    const voll = { id: 'wk-alert', textContent: '⚠ Zelt voll', dataset: { full: 'Zelt voll' } };
-    assert.equal(punkt([], { hinweise: [voll] }), true, 'a full room is a notice of its own');
+    const ueberfaellig = zeigt('wk-alert', { dataset: { full: '' } });
+    assert.equal(punkt([{ kind: 'grain', overdue: true }], { hinweise: { 'wk-alert': ueberfaellig } }), false);
+    const voll = zeigt('wk-alert', { dataset: { full: 'Zelt voll' } });
+    assert.equal(punkt([], { hinweise: { 'wk-alert': voll } }), true, 'a full room is a notice of its own');
   });
 
-  it('does not show for a notice without words, which Heute does not draw', () => {
-    assert.equal(punkt([], { hinweise: [{ id: 'wk-usb', textContent: '  ', dataset: {} }] }), false);
+  it('shows for a backup that failed', () => {
+    assert.equal(punkt([], { hinweise: { 'wk-usb': zeigt('wk-usb wk-usb-error') } }), true);
+    assert.equal(punkt([], { hinweise: { 'wk-usb': zeigt('wk-usb wk-usb-state') } }), true);
+  });
+
+  it('does not show for the notices that stand for days', () => {
+    // The recovery key nobody confirmed, a backup that is due or running, and
+    // orders short of stock stay up until somebody deals with them elsewhere.
+    // They lit the dot every day, and a dot that is always on says nothing.
+    const tagelang = {
+      'wk-usb-key': zeigt('wk-usb wk-usb-key'),
+      'wk-usb': zeigt('wk-usb wk-usb-due'),
+      'wk-np': zeigt('wk-alert wk-np wk-np-now')
+    };
+    assert.equal(punkt([], { hinweise: tagelang }), false);
+    assert.equal(punkt([], { hinweise: { 'wk-usb': zeigt('wk-usb wk-usb-running') } }), false);
   });
 
   it('is set in the pass that draws the list, and says its meaning in words', () => {
     assert.match(hebeFunktion('renderWorkDue', SRC), /wkHeutePunkt\(open\);/);
     assert.match(HTML, /id="bn-heute-punkt" hidden><span class="bn-punkt-t" data-i18n="nav\.heuteLate">/);
+  });
+
+  it('is set again when a Charge is checked or a new check comes, which draw only their card', () => {
+    const karte = hebeFunktion('renderChargePruefen', SRC);
+    assert.match(karte, /wkHeutePunkt\(_wkDueOffen\);\n\}$/);
+    assert.match(hebeFunktion('chargeKlick', SRC), /renderChargePruefen\(\);/);
   });
 });
 

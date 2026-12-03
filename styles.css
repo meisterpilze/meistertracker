@@ -10257,6 +10257,31 @@ button.wk-an-zeile:active {
   flex: none;
   margin-right: -3px;
 }
+/* The way to that list for a keyboard and a screen reader (_wkDueTaste): a
+   button of its own after the job's, since a button cannot hold one. It is out
+   of sight and of the grid; with the focus on it, the figure wears the ring. */
+.wk-due-tast {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  min-height: 0;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.wk-due-tast[hidden] {
+  display: none;
+}
+.wk-due-tast:focus-visible {
+  outline: none;
+}
+.wk-tile:has(+ .wk-due-tast:focus-visible) .wk-due-p {
+  outline: 2px solid var(--c-primary);
+  outline-offset: 2px;
+}
 
 /* What a figure counts, in the flow dialog: the rows of "Was ansteht". */
 .wk-due-liste {

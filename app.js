@@ -7657,21 +7657,30 @@ function wkSichtZeigen() {
     titel.textContent = t('work.title');
   }
 }
-// The dot on Heute: something on the list is late, a notice asks for something,
-// or a Charge waits to be checked. Grain that is through is not late
+// The dot on Heute: something on the list is late, a notice asks for something
+// today, or a Charge waits to be checked. Grain that is through is not late
 // (wkKornZeilen), and a stock alarm is not a date, so neither sets it.
+//
+// The notices that count, by name. #wk-alert is shown for anything overdue,
+// grain that is through included; Heute draws only its full rooms, and what is
+// late is `spaet` below. The backup counts when it failed. The rest stand on
+// Heute for days (the recovery key, a backup that is due, orders short of
+// stock, which are a stock alarm like the one above) and kept the dot on until
+// it meant nothing; they are still rows of Heute (_wkNoticeRowsHtml).
+const WK_PUNKT_HINWEISE = {
+  'wk-pack': () => true,
+  'wk-alert': (el) => !!el.dataset.full,
+  'wk-usb': (el) => /\bwk-usb-(?:error|state)\b/.test(el.className)
+};
 function wkHeutePunkt(open) {
   const dot = document.getElementById('bn-heute-punkt');
   if (!dot) return;
   const pruefen = document.getElementById('wk-charge');
   const spaet = open.some((it) => it.overdue && it.kind !== 'grain' && it.kind !== 'alert');
-  // A notice (parcels to pack, the backup stick) counts when Heute shows it as a
-  // row (_wkNoticeRowsHtml). #wk-alert is shown for anything overdue, grain
-  // that is through included; Heute draws only its full rooms, and what is
-  // late is `spaet` above, so the rest of it does not count twice.
-  const hinweis = [...document.querySelectorAll('.wk-alerts > button:not([hidden])')].some((b) =>
-    b.id === 'wk-alert' ? !!b.dataset.full : !!(b.textContent || '').trim()
-  );
+  const hinweis = Object.keys(WK_PUNKT_HINWEISE).some((id) => {
+    const el = document.getElementById(id);
+    return !!el && !el.hidden && WK_PUNKT_HINWEISE[id](el);
+  });
   dot.hidden = !(spaet || hinweis || (pruefen && !pruefen.hidden));
 }
 
@@ -7984,20 +7993,46 @@ function renderWorkTileDue(open) {
     // Gezählt je Sorte, wie die Liste dahinter ihre Zeilen zählt.
     const sorten = tile === 'batch' && d ? wkKornZeilen(open.filter((it) => wkDueTile(it) === 'batch')).length : 0;
     el.hidden = !d || !d.n || (tile === 'batch' && !sorten);
+    const taste = _wkDueTaste(tile);
+    if (taste) taste.hidden = el.hidden;
     if (el.hidden) continue;
-    if (tile === 'batch') {
-      el.innerHTML = `<span class="wk-due-p">${esc(tp('work.kbFor', sorten))}${WK_DUE_CHEV}</span>`;
-      continue;
-    }
     // In Worten, nicht als bloße Zahl: "2 überfällig" in Rot, "3 fällig"
     // dunkel. Eine rote 2 neben "Ernte erfassen" sagte niemandem, was sie
     // zählt. Dieselben Worte wie in "Was ansteht" darunter, und ein
     // Bildschirmleser liest sie mit, weil sie Text sind.
     const rest = d.n - d.late;
-    el.innerHTML =
-      (d.late ? `<span class="wk-due-p rot">${esc(tp('work.grp.late', d.late))}${rest > 0 ? '' : WK_DUE_CHEV}</span>` : '') +
-      (rest > 0 ? `<span class="wk-due-p">${esc(tp('work.dueN', rest))}${WK_DUE_CHEV}</span>` : '');
+    const teile =
+      tile === 'batch'
+        ? [{ text: tp('work.kbFor', sorten) }]
+        : [d.late ? { text: tp('work.grp.late', d.late), rot: true } : null, rest > 0 ? { text: tp('work.dueN', rest) } : null].filter(
+            Boolean
+          );
+    el.innerHTML = teile
+      .map((p, i) => `<span class="wk-due-p${p.rot ? ' rot' : ''}">${esc(p.text)}${i === teile.length - 1 ? WK_DUE_CHEV : ''}</span>`)
+      .join('');
+    if (taste) taste.textContent = t('work.dueList', { job: t(WK_TILES[tile]), due: teile.map((p) => p.text).join(' · ') });
   }
+}
+// Die Zahl steht im Knopf ihres Arbeitsgangs, und ein Knopf kann keinen Knopf
+// halten: Tastatur und Bildschirmleser erreichten nur den Arbeitsgang, nie die
+// Liste dahinter. Für sie steht hinter jedem Arbeitsgang ein eigener Knopf zur
+// Liste, außer Sicht. Hat er den Fokus, trägt die Zahl den Rahmen (styles.css).
+function _wkDueTaste(tile) {
+  const kachel = document.getElementById('wk-t-' + tile);
+  if (!kachel) return null;
+  let b = document.getElementById('wk-due-tast-' + tile);
+  if (!b) {
+    b = document.createElement('button');
+    b.type = 'button';
+    b.id = 'wk-due-tast-' + tile;
+    b.className = 'wk-due-tast';
+    b.hidden = true;
+    b.addEventListener('click', () => wkDueOpen(tile));
+  }
+  // Gleich hinter seinem Arbeitsgang, auch wenn die Kacheln umsortiert wurden:
+  // so kommt er beim Tabben nach ihm, und die Zahl daneben zeigt den Fokus.
+  if (kachel.nextElementSibling !== b) kachel.after(b);
+  return b;
 }
 
 // ── Körnerbrut zum Verwenden ──
@@ -8076,9 +8111,14 @@ function wkDueOpen(tile) {
   WKF.step = 'list';
   WKF.dueTile = tile;
   WKF.receipt = null;
+  _wkDueGezeichnet = null;
   wkf('m-work-flow').classList.add('open');
   wkDueRender();
 }
+// Was wkDueRender zuletzt in das Blatt schrieb: die Arbeit, der Text, und der
+// Knoten, der dafür steht. Schrieb seither etwas anderes hinein (ein anderer
+// Ablauf in derselben Hülle), ist der Knoten ein anderer.
+let _wkDueGezeichnet = null;
 function wkDueRender() {
   if (WKF.kind !== 'due') return;
   const tile = WKF.dueTile;
@@ -8089,14 +8129,27 @@ function wkDueRender() {
     .filter((it) => wkDueTile(it) === tile)
     .flatMap((it) => (it.kind !== 'labgroup' ? [it] : dashLabGroupOpen ? [] : _labRows(it).map(_labMinZeile)));
   const korn = tile === 'batch';
+  const rows = korn ? wkKornZeilen(items).map(_wkKornZeileHtml) : items.map((it) => _wkAnRowHtml(it, true));
+  const html = rows.length
+    ? (korn ? `<div class="wkf-hint">${esc(t('work.kbHint'))}</div>` : '') + '<div class="wk-an wk-due-liste">' + rows.join('') + '</div>'
+    : `<div class="wkf-empty">${esc(t('work.todayNone'))}</div>`;
+  // Jeder Abgleich zeichnet die offene Liste neu (renderWorkDue). Steht schon
+  // dasselbe da, bleibt es stehen; sonst bleibt die Liste so weit gerollt, wie
+  // sie war. Sie sprang bei jedem Abgleich nach oben, und ein Tipp mitten im
+  // Neuzeichnen ging ins Leere.
+  const body = wkf('wkf-body');
+  const war = _wkDueGezeichnet;
+  if (war && war.tile === tile && war.html === html && war.knoten === body.lastElementChild) return;
+  const liste = war && war.knoten === body.lastElementChild ? body.querySelector('.wk-due-liste') : null;
+  const oben = liste ? liste.scrollTop : 0;
   wkf('wkf-title').textContent = korn ? t('work.kbTitle') : t(WK_TILES[tile]);
   wkf('wkf-back').hidden = true;
   wkf('wkf-steps').innerHTML = '';
-  const rows = korn ? wkKornZeilen(items).map(_wkKornZeileHtml) : items.map((it) => _wkAnRowHtml(it, true));
-  wkf('wkf-body').innerHTML = rows.length
-    ? (korn ? `<div class="wkf-hint">${esc(t('work.kbHint'))}</div>` : '') + '<div class="wk-an wk-due-liste">' + rows.join('') + '</div>'
-    : `<div class="wkf-empty">${esc(t('work.todayNone'))}</div>`;
+  body.innerHTML = html;
+  const neu = body.querySelector('.wk-due-liste');
+  if (neu && oben) neu.scrollTop = oben;
   wkf('wkf-foot').innerHTML = `<button class="btn" onclick="wkfClose()">${esc(t('work.close'))}</button>`;
+  _wkDueGezeichnet = { tile, html, knoten: body.lastElementChild };
 }
 // Pakete, die heute zu packen sind, als Hinweis über den Arbeitsgängen: das
 // Packbrett weiß es (order-board.js), und wer hier anfängt, erfuhr es erst
@@ -8143,7 +8196,12 @@ function renderWorkDue(week) {
   for (const g of WK_AN_GRUPPEN) {
     const items = open.filter((it) => g.kinds.includes(it.kind));
     if (!items.length) continue;
-    html += items.length === 1 || !g.label ? items.map((it) => _wkAnRowHtml(it)).join('') : _wkAnGruppeHtml(g, items);
+    // Körnerbrut steht je Sorte (wkKornZeilen), auch wenn es nur eine ist: als
+    // Zeile der Tagesliste stand sie rot und "fällig vor 40 Tagen" da, wo sie
+    // doch Bestand ist, der wartet.
+    const korn = g.key === 'grain' ? wkKornZeilen(items) : null;
+    if (korn && korn.length === 1) html += _wkKornZeileHtml(korn[0]);
+    else html += items.length === 1 || !g.label ? items.map((it) => _wkAnRowHtml(it)).join('') : _wkAnGruppeHtml(g, items);
   }
   // A kind of work no job above names yet still shows, as its rows.
   const known = new Set(WK_AN_GRUPPEN.flatMap((g) => g.kinds));
@@ -11777,6 +11835,9 @@ function renderChargePruefen() {
     box.dataset.bound = '1';
     box.addEventListener('click', chargeKlick);
   }
+  // A Charge to check lights the dot on Heute. "Geprüft" and a new check from a
+  // report draw only this card, not the day list, so the dot is set here too.
+  wkHeutePunkt(_wkDueOffen);
 }
 // "Geprüft": sofort weg, mit Rückgängig. Schlägt das Speichern fehl, steht
 // die Charge wieder da.
@@ -41435,11 +41496,15 @@ function applyWkTileOrder() {
   const grid = document.getElementById('wk-tiles');
   if (!grid) return;
   const order = wkTileOrder();
-  const now = [...grid.children].map((el) => el.id.replace('wk-t-', ''));
+  const now = [...grid.children].filter((el) => el.classList.contains('wk-tile')).map((el) => el.id.replace('wk-t-', ''));
   if (now.join() === order.join()) return;
   for (const id of order) {
     const el = document.getElementById('wk-t-' + id);
-    if (el) grid.appendChild(el);
+    if (!el) continue;
+    grid.appendChild(el);
+    // Der Knopf zur Liste hinter der Zahl geht mit seinem Arbeitsgang (_wkDueTaste).
+    const taste = document.getElementById('wk-due-tast-' + id);
+    if (taste) grid.appendChild(taste);
   }
 }
 (function wireWorkSteps() {

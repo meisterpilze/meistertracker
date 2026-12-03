@@ -86,24 +86,31 @@ describe('Heute: which job a row of the day list belongs to', () => {
 
 describe('Heute: the figure on the job', () => {
   // The arrow behind the words is a stand-in here: '>' says "tap me".
-  function zeichne(open, kornZeilen = () => []) {
+  // `tasten`: the hidden buttons to the list (_wkDueTaste), by job.
+  function zeichne(open, kornZeilen = () => [], tasten = {}) {
     const els = {};
     const el = (id) => (els[id] = els[id] || { hidden: true, innerHTML: '' });
     new Function(
       'document',
       'tp',
+      't',
       'esc',
       'dashLabGroupOpen',
       'WK_DUE_CHEV',
+      'WK_TILES',
       'wkKornZeilen',
+      '_wkDueTaste',
       'let _wkDueOffen;\n' + ZAEHLEN + '\n' + hebe('renderWorkTileDue') + '\nreturn renderWorkTileDue;'
     )(
       { getElementById: el },
       (k, n) => k + ':' + n,
+      (k, p) => k + (p ? JSON.stringify(p) : ''),
       (x) => String(x),
       false,
       '>',
-      kornZeilen
+      { move: 'work.move', harvest: 'work.harvest', batch: 'work.tileBatch', lab: 'work.lab', grain: 'work.grain' },
+      kornZeilen,
+      (tile) => tasten[tile] || null
     )(open);
     return els;
   }
@@ -147,6 +154,20 @@ describe('Heute: the figure on the job', () => {
     for (const tile of ['lab', 'grain', 'batch', 'move', 'harvest']) {
       assert.equal(els['wk-due-' + tile].hidden, true, tile);
     }
+  });
+
+  it('gives a keyboard and a screen reader a button of their own to the list, saying what it opens', () => {
+    // The figure sits inside the job's button, and a button cannot hold one:
+    // Enter on the job starts the job, so the list was out of reach.
+    const tasten = { harvest: { hidden: true }, move: { hidden: false }, batch: { hidden: true } };
+    zeichne([{ kind: 'harvest', overdue: true }, { kind: 'harvest' }, { kind: 'grain' }], () => [{}], tasten);
+    assert.equal(tasten.harvest.hidden, false);
+    assert.equal(
+      tasten.harvest.textContent,
+      'work.dueList{"job":"work.harvest","due":"work.grp.late:1 · work.dueN:1"}'
+    );
+    assert.equal(tasten.batch.textContent, 'work.dueList{"job":"work.tileBatch","due":"work.kbFor:1"}');
+    assert.equal(tasten.move.hidden, true, 'gone with the figure');
   });
 
   it('has a place for it on the five jobs the plan knows, and on no other', () => {
@@ -196,41 +217,76 @@ describe('Heute: the figure on the job', () => {
   });
 });
 
+// The sheet's body: counts what is written into it, and each write is a new
+// node, with a new list in it that is rolled to the top.
+function blatt() {
+  let html = '';
+  return {
+    schreibe: 0,
+    liste: null,
+    lastElementChild: null,
+    get innerHTML() {
+      return html;
+    },
+    set innerHTML(v) {
+      html = v;
+      this.schreibe++;
+      this.lastElementChild = {};
+      this.liste = v.includes('wk-due-liste') ? { scrollTop: 0 } : null;
+    },
+    querySelector(sel) {
+      return sel === '.wk-due-liste' ? this.liste : null;
+    }
+  };
+}
+// The sheet behind the figure on Labor, drawn again as often as the test asks.
+function laborBlatt(offen, labGroupOpen = false) {
+  const gezeigt = [];
+  const els = { 'wkf-body': blatt() };
+  const render = new Function(
+    'WKF',
+    'wkf',
+    't',
+    'esc',
+    'WK_TILES',
+    'dashLabGroupOpen',
+    '_wkAnRowHtml',
+    'wkKornZeilen',
+    '_wkKornZeileHtml',
+    '_wkDueOffen',
+    'let _wkDueGezeichnet = null;\n' +
+      ZAEHLEN +
+      '\n' +
+      hebe('_labMinZeile') +
+      '\n' +
+      hebe('wkDueRender') +
+      '\nreturn wkDueRender;'
+  )(
+    { kind: 'due', dueTile: 'lab' },
+    (id) => (els[id] = els[id] || {}),
+    (k) => k,
+    (x) => String(x),
+    { lab: 'work.lab' },
+    labGroupOpen,
+    (it) => {
+      gezeigt.push(it);
+      return '<row ' + (it.label || it.kind) + '>';
+    },
+    () => [],
+    () => '',
+    offen
+  );
+  return { render, body: els['wkf-body'], gezeigt };
+}
+
 describe('Heute: the list behind the figure on Labor', () => {
   // A bundle of lab rows is a fold button in "Was ansteht". In the sheet behind
   // the figure that button folded a list nobody could see from Machen and closed
   // the sheet. Now the sheet lays the bundle's Arten out itself.
   function liste(offen, labGroupOpen) {
-    let gezeigt = null;
-    const els = {};
-    new Function(
-      'WKF',
-      'wkf',
-      't',
-      'esc',
-      'WK_TILES',
-      'dashLabGroupOpen',
-      '_wkAnRowHtml',
-      'wkKornZeilen',
-      '_wkKornZeileHtml',
-      '_wkDueOffen',
-      ZAEHLEN + '\n' + hebe('_labMinZeile') + '\n' + hebe('wkDueRender') + '\nreturn wkDueRender;'
-    )(
-      { kind: 'due', dueTile: 'lab' },
-      (id) => (els[id] = els[id] || {}),
-      (k) => k,
-      (x) => String(x),
-      { lab: 'work.lab' },
-      labGroupOpen,
-      (it) => {
-        (gezeigt = gezeigt || []).push(it);
-        return '<row>';
-      },
-      () => [],
-      () => '',
-      offen
-    )();
-    return gezeigt || [];
+    const b = laborBlatt(offen, labGroupOpen);
+    b.render();
+    return b.gezeigt;
   }
   const art = (name, empty = false) => ({ name, detail: '0 / 2', empty });
 
@@ -263,6 +319,129 @@ describe('Heute: the list behind the figure on Labor', () => {
       ['Art A', 'Art B']
     );
   });
+});
+
+describe('Heute: the open list through a sync', () => {
+  // Every sync draws the day again, and the open list with it (renderWorkDue).
+  // It jumped back to the top each time, and a tap in the redraw went nowhere.
+  const zeile = (label) => ({ kind: 'labmin', label });
+
+  it('leaves the list standing when the sync brings the same rows', () => {
+    const b = laborBlatt([zeile('Art A'), zeile('Art B')]);
+    b.render();
+    b.render();
+    assert.equal(b.body.schreibe, 1);
+  });
+
+  it('keeps how far the list was rolled when its rows change', () => {
+    const offen = [zeile('Art A'), zeile('Art B')];
+    const b = laborBlatt(offen);
+    b.render();
+    b.body.liste.scrollTop = 120;
+    offen.push(zeile('Art C'));
+    b.render();
+    assert.equal(b.body.schreibe, 2);
+    assert.match(b.body.innerHTML, /<row Art C>/);
+    assert.equal(b.body.liste.scrollTop, 120);
+  });
+
+  it('draws anew when another flow wrote into the sheet in between', () => {
+    const b = laborBlatt([zeile('Art A')]);
+    b.render();
+    b.body.liste.scrollTop = 80;
+    b.body.innerHTML = '<div class="anderes"></div>';
+    b.render();
+    assert.equal(b.body.schreibe, 3);
+    assert.equal(b.body.liste.scrollTop, 0, 'no roll carried over from what stood there');
+  });
+
+  it('opens at the top', () => {
+    assert.match(hebe('wkDueOpen'), /_wkDueGezeichnet = null;[\s\S]*wkDueRender\(\);/);
+  });
+});
+
+describe('Heute: the way to the list by keyboard', () => {
+  // A small DOM: elements by id, and a grid of children that can be moved.
+  function dom(ids) {
+    const els = {};
+    const grid = { children: [] };
+    const platz = (el) => {
+      const i = grid.children.indexOf(el);
+      if (i >= 0) grid.children.splice(i, 1);
+    };
+    const knoten = (id, cls) => ({
+      id,
+      classList: { contains: (k) => k === cls },
+      get nextElementSibling() {
+        return grid.children[grid.children.indexOf(this) + 1] || null;
+      },
+      after(el) {
+        platz(el);
+        grid.children.splice(grid.children.indexOf(this) + 1, 0, el);
+      },
+      addEventListener(type, fn) {
+        this['on' + type] = fn;
+      }
+    });
+    grid.appendChild = (el) => {
+      platz(el);
+      grid.children.push(el);
+    };
+    for (const id of ids) grid.appendChild((els[id] = knoten(id, id.startsWith('wk-t-') ? 'wk-tile' : 'wk-due-tast')));
+    const document = {
+      getElementById: (id) => (id === 'wk-tiles' ? grid : els[id] || null),
+      createElement: () => knoten('', 'wk-due-tast')
+    };
+    return { document, grid, els, reihe: () => grid.children.map((el) => el.id) };
+  }
+
+  it('puts a button of its own right after the job, once, and opens the list from it', () => {
+    const d = dom(['wk-t-lab', 'wk-t-move']);
+    let geoeffnet = null;
+    const taste = new Function('document', 'wkDueOpen', hebe('_wkDueTaste') + '\nreturn _wkDueTaste;')(
+      d.document,
+      (tile) => (geoeffnet = tile)
+    );
+    const b = taste('lab');
+    assert.equal(b.type, 'button');
+    assert.equal(b.id, 'wk-due-tast-lab');
+    assert.equal(b.className, 'wk-due-tast');
+    assert.equal(b.hidden, true);
+    d.els[b.id] = b;
+    assert.deepEqual(d.reihe(), ['wk-t-lab', 'wk-due-tast-lab', 'wk-t-move']);
+    assert.equal(taste('lab'), b, 'the same button the next time');
+    b.onclick();
+    assert.equal(geoeffnet, 'lab');
+    assert.equal(taste('contam'), null, 'no job, no button');
+  });
+
+  it('keeps the button behind its job when the jobs are put in another order', () => {
+    const d = dom(['wk-t-lab', 'wk-due-tast-lab', 'wk-t-move', 'wk-due-tast-move']);
+    new Function('document', 'wkTileOrder', hebe('applyWkTileOrder') + '\nreturn applyWkTileOrder;')(d.document, () => [
+      'move',
+      'lab'
+    ])();
+    assert.deepEqual(d.reihe(), ['wk-t-move', 'wk-due-tast-move', 'wk-t-lab', 'wk-due-tast-lab']);
+  });
+
+  it('is out of sight and out of the grid, and puts the ring on the figure while it has the focus', () => {
+    const regel = CSS.match(/\n\.wk-due-tast \{[^}]*\}/);
+    assert.ok(regel, 'no rule for the button to the list');
+    assert.match(regel[0], /position: absolute;/);
+    assert.match(regel[0], /clip-path: inset\(50%\);/);
+    assert.match(regel[0], /min-height: 0;/);
+    assert.match(CSS, /\.wk-tile:has\(\+ \.wk-due-tast:focus-visible\) \.wk-due-p \{\s*outline: 2px solid/);
+  });
+
+  for (const l of ['de', 'en', 'pt']) {
+    it(l + ': says what the button opens', () => {
+      const text = fs.readFileSync(path.join(ROOT, 'lang', l + '.js'), 'utf8');
+      const m = text.match(/'work\.dueList': '([^']*)'/);
+      assert.ok(m, l);
+      assert.match(m[1], /\{job\}/);
+      assert.match(m[1], /\{due\}/);
+    });
+  }
 });
 
 describe('Heute: parcels to pack', () => {

@@ -195,6 +195,21 @@ describe('Startseite — Was ansteht, nach Arbeit', () => {
     offen.clear();
   });
 
+  it('draws grain spawn for one Sorte as its grain row, not as a late row of the day', () => {
+    // A single row stood as the day list's row: red, "fällig vor 40 Tagen",
+    // while two or more stood as "Körnerbrut verwenden" with no red.
+    render(day([{ kind: 'grain', label: 'G1', overdue: true }]));
+    assert.match(box.innerHTML, /<korn G1>/);
+    assert.doesNotMatch(box.innerHTML, /<row grain/);
+    render(
+      day([
+        { kind: 'grain', label: 'G1', overdue: true },
+        { kind: 'grain', label: 'G2', overdue: true }
+      ])
+    );
+    assert.match(box.innerHTML, /data-wk-gruppe="grain"/);
+  });
+
   it('calls stock alarms urgent, not late', () => {
     render(
       day([

@@ -2863,6 +2863,7 @@ window.LANG['de'] = {
   'work.npMore': '{n} weitere',
   'work.dueN.one': '{n} fällig',
   'work.dueN.other': '{n} fällig',
+  'work.dueList': 'Liste öffnen: {job}, {due}',
   'work.kbFor.one': 'Körnerbrut für {n} Sorte',
   'work.kbFor.other': 'Körnerbrut für {n} Sorten',
   'work.kbTitle': 'Körnerbrut zum Verwenden',
