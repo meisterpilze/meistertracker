@@ -196,6 +196,75 @@ describe('Heute: the figure on the job', () => {
   });
 });
 
+describe('Heute: the list behind the figure on Labor', () => {
+  // A bundle of lab rows is a fold button in "Was ansteht". In the sheet behind
+  // the figure that button folded a list nobody could see from Machen and closed
+  // the sheet. Now the sheet lays the bundle's Arten out itself.
+  function liste(offen, labGroupOpen) {
+    let gezeigt = null;
+    const els = {};
+    new Function(
+      'WKF',
+      'wkf',
+      't',
+      'esc',
+      'WK_TILES',
+      'dashLabGroupOpen',
+      '_wkAnRowHtml',
+      'wkKornZeilen',
+      '_wkKornZeileHtml',
+      '_wkDueOffen',
+      ZAEHLEN + '\n' + hebe('_labMinZeile') + '\n' + hebe('wkDueRender') + '\nreturn wkDueRender;'
+    )(
+      { kind: 'due', dueTile: 'lab' },
+      (id) => (els[id] = els[id] || {}),
+      (k) => k,
+      (x) => String(x),
+      { lab: 'work.lab' },
+      labGroupOpen,
+      (it) => {
+        (gezeigt = gezeigt || []).push(it);
+        return '<row>';
+      },
+      () => [],
+      () => '',
+      offen
+    )();
+    return gezeigt || [];
+  }
+  const art = (name, empty = false) => ({ name, detail: '0 / 2', empty });
+
+  it('shows the Arten of a closed bundle as rows, not the fold button', () => {
+    const gruppe = { kind: 'labgroup', task: { rows: [art('Art A', true), art('Art B'), art('Art C'), art('Art D')] } };
+    const rows = liste([gruppe, { kind: 'harvest' }], false);
+    assert.deepEqual(
+      rows.map((r) => r.kind),
+      ['labmin', 'labmin', 'labmin', 'labmin']
+    );
+    assert.deepEqual(
+      rows.map((r) => r.label),
+      ['Art A', 'Art B', 'Art C', 'Art D']
+    );
+    assert.equal(rows[0].overdue, true, 'an Art with none left is late, as in the plan');
+    assert.equal(rows[1].overdue, false);
+  });
+
+  it('shows the rows once when the bundle is open, since the plan has them already', () => {
+    const rows = liste(
+      [
+        { kind: 'labgroup', task: { rows: [art('Art A'), art('Art B')] } },
+        { kind: 'labmin', label: 'Art A' },
+        { kind: 'labmin', label: 'Art B' }
+      ],
+      true
+    );
+    assert.deepEqual(
+      rows.map((r) => r.label),
+      ['Art A', 'Art B']
+    );
+  });
+});
+
 describe('Heute: parcels to pack', () => {
   function zeichne(board) {
     const el = { hidden: true, textContent: '' };

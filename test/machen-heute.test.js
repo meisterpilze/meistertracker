@@ -58,15 +58,38 @@ describe('Machen und Heute: which half shows', () => {
     assert.equal(gescrollt(), true, 'the half opens at its top');
   });
 
-  it('goes back to the jobs on Machen, and leaves their title to the page', () => {
+  it('goes back to the jobs on Machen, with the page title back above them', () => {
     const { els, fn } = stellen();
     fn.wkSicht('heute');
-    els['topbar-title'].textContent = 'work.title';
     fn.wkSicht('machen');
     assert.equal(els['p-work'].classList.has('wk-heute'), false);
     assert.equal(els['bn-work'].classList.has('active'), true);
     assert.equal(els['bn-heute'].classList.has('active'), false);
     assert.equal(els['topbar-title'].textContent, 'work.title');
+    assert.equal(els['topbar-title'].dataset.i18n, 'work.title');
+  });
+
+  it('puts the title back after the tap on Machen ran go() while the half was still Heute', () => {
+    // The tap on Machen opens the page first (go, which writes the page's title
+    // and then marks the half that is still showing, Heute) and only then
+    // chooses Machen. The title read "Heute" above the jobs.
+    const { els, fn } = stellen();
+    fn.wkSicht('heute');
+    els['topbar-title'].dataset.i18n = 'work.title';
+    els['topbar-title'].textContent = 'work.title';
+    fn.wkSichtZeigen();
+    assert.equal(els['topbar-title'].textContent, 'work.heuteTitle');
+    fn.wkSicht('machen');
+    assert.equal(els['topbar-title'].textContent, 'work.title');
+    assert.equal(els['topbar-title'].dataset.i18n, 'work.title');
+  });
+
+  it('leaves a title alone that is not the one Heute wrote', () => {
+    const { els, fn } = stellen();
+    els['topbar-title'].dataset.i18n = 'nav.other';
+    els['topbar-title'].textContent = 'nav.other';
+    fn.wkSicht('machen');
+    assert.equal(els['topbar-title'].textContent, 'nav.other');
   });
 
   it('changes nothing when the page did not open (somebody stayed where they were)', () => {
@@ -125,14 +148,16 @@ describe('Machen und Heute: the stylesheet', () => {
 });
 
 describe('Machen und Heute: the dot on Heute', () => {
-  function punkt(open, { hinweis = false, pruefen = false } = {}) {
+  // `hinweise`: the notice buttons that are not hidden, as the strip has them.
+  function punkt(open, { hinweise = [], pruefen = false } = {}) {
     const dot = { hidden: true };
     new Function('document', hebeFunktion('wkHeutePunkt', SRC) + '\nreturn wkHeutePunkt;')({
       getElementById: (id) => (id === 'bn-heute-punkt' ? dot : id === 'wk-charge' ? { hidden: !pruefen } : null),
-      querySelector: () => (hinweis ? {} : null)
+      querySelectorAll: () => hinweise
     })(open);
     return !dot.hidden;
   }
+  const paket = { id: 'wk-pack', textContent: '3 Pakete packen', dataset: {} };
 
   it('shows when work on the list is late', () => {
     assert.equal(punkt([{ kind: 'fruiting', overdue: true }]), true);
@@ -150,8 +175,21 @@ describe('Machen und Heute: the dot on Heute', () => {
   });
 
   it('shows for a notice and for a Charge to check', () => {
-    assert.equal(punkt([], { hinweis: true }), true);
+    assert.equal(punkt([], { hinweise: [paket] }), true);
     assert.equal(punkt([], { pruefen: true }), true);
+  });
+
+  it('does not show for the overdue notice when all it counts is grain that is through', () => {
+    // #wk-alert is up for anything overdue, grain included, and Heute draws
+    // only its full rooms. So grain lit the dot by the back door.
+    const ueberfaellig = { id: 'wk-alert', textContent: '⚠ 2 überfällig', dataset: { full: '' } };
+    assert.equal(punkt([{ kind: 'grain', overdue: true }], { hinweise: [ueberfaellig] }), false);
+    const voll = { id: 'wk-alert', textContent: '⚠ Zelt voll', dataset: { full: 'Zelt voll' } };
+    assert.equal(punkt([], { hinweise: [voll] }), true, 'a full room is a notice of its own');
+  });
+
+  it('does not show for a notice without words, which Heute does not draw', () => {
+    assert.equal(punkt([], { hinweise: [{ id: 'wk-usb', textContent: '  ', dataset: {} }] }), false);
   });
 
   it('is set in the pass that draws the list, and says its meaning in words', () => {

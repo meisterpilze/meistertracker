@@ -2,7 +2,7 @@
 // Körnerbrut zum Verwenden: what stands behind the figure on "Beutel beimpfen".
 //
 // The day list carries grain spawn that is through one row per Charge, with the
-// day it was ready. On the phone that read "18 überfällig" on the job, and
+// day it was ready. On the phone that read "… überfällig" on the job, and
 // nothing said where the bags were or let anyone open them. Now a tap on the
 // figure lists one row per Sorte with the one place to take from (the oldest
 // Charge's), and the row opens "Beutel beimpfen" for that Sorte.
@@ -30,8 +30,8 @@ heute.setHours(12, 0, 0, 0);
 const vor = (tage) => new Date(heute.getTime() - tage * TAG).toISOString();
 
 // A small farm: Blue Oyster in two Chargen on two shelves, Shiitake old, a
-// Lions Mane Charge whose bags never got a place, and a Chestnut gap with
-// nothing incubating and no Charge on the list.
+// Lions Mane Charge whose bags never got a place and no bags of it incubating,
+// and a Chestnut gap with nothing incubating and no Charge on the list.
 const CHARGEN = {
   'G-BO-1': { batchId: 'G-BO-1', strainId: 3, strainName: 'Blue Oyster', due: vor(2) },
   'G-BO-2': { batchId: 'G-BO-2', strainId: 3, strainName: 'Blue Oyster', due: vor(9) },
@@ -44,8 +44,15 @@ const ORTE = {
   'G-SH-1': [{ loc: 'SPAWN', n: 1, name: 'Spawn tent' }],
   'G-LM-1': [{ loc: null, n: 2, name: 'Noch nicht platziert' }]
 };
+// The Sorten overview (sorteRollup): bags in incubation per Sorte. Chestnut
+// has no batch at all, so it has no row.
+const ROLLUP = [
+  { key: 'id:3', incubation: 12 },
+  { key: 'id:7', incubation: 4 },
+  { key: 'id:9', incubation: 0 }
+];
 
-function zeilen(items) {
+function zeilen(items, rollup = ROLLUP) {
   const fn = new Function(
     'batchById',
     'sorteKey',
@@ -54,6 +61,7 @@ function zeilen(items) {
     'brettVon',
     'brettName',
     't',
+    'sorteRollup',
     konst('WK_KORN_ALT_TAGE') + '\n' + hebeFunktion('wkKornZeilen', SRC) + '\nreturn wkKornZeilen;'
   )(
     (id) => CHARGEN[id] || null,
@@ -62,7 +70,8 @@ function zeilen(items) {
     (id) => ORTE[id] || [],
     (loc) => (/:\d+$/.test(loc) ? {} : null),
     (loc) => loc.replace(/^.*_R(\d+):(\d+)$/, 'Regal $1 · Fach $2'),
-    (k) => k
+    (k) => k,
+    () => rollup
   );
   return fn(items);
 }
@@ -75,7 +84,6 @@ describe('Körnerbrut zum Verwenden: the rows', () => {
     grain('G-BO-2'),
     grain('G-SH-1'),
     grain('G-LM-1'),
-    { kind: 'supply', task: { key: 'id:9', name: 'Lions Mane' } },
     { kind: 'supply', task: { key: 'id:4', name: 'Chestnut' } }
   ]);
   const von = (name) => rows.find((r) => r.name === name);
@@ -106,6 +114,24 @@ describe('Körnerbrut zum Verwenden: the rows', () => {
     );
     assert.equal(von('Lions Mane').leer, true);
     assert.equal(von('Shiitake').leer, false);
+  });
+
+  it('knows "nothing incubating" from the Sorten overview, not from a gap row', () => {
+    // The day list has gap rows only for a Sorte with no grain at all, and
+    // those never stand in this list: Lions Mane has grain, and no gap row.
+    const ohne = zeilen([grain('G-LM-1'), grain('G-SH-1')]);
+    assert.equal(ohne.find((r) => r.name === 'Lions Mane').leer, true);
+    assert.equal(ohne.find((r) => r.name === 'Shiitake').leer, false);
+    assert.deepEqual(
+      ohne.map((r) => r.name),
+      ['Lions Mane', 'Shiitake'],
+      'the empty one first, though its grain is younger'
+    );
+    assert.equal(
+      zeilen([grain('G-LM-1')], [])[0].leer,
+      false,
+      'a Sorte the overview does not know is not called empty'
+    );
   });
 
   it('keeps a gap with no grain on the list, without a Charge to open', () => {
@@ -163,7 +189,7 @@ describe('Körnerbrut zum Verwenden: the way in', () => {
 
   it('shows the same rows that were counted, and keeps them current', () => {
     assert.match(hebeFunktion('renderWorkTileDue', SRC), /_wkDueOffen = open;/);
-    assert.match(hebeFunktion('wkDueRender', SRC), /_wkDueOffen\.filter\(\(it\) => wkDueTile\(it\) === tile\)/);
+    assert.match(hebeFunktion('wkDueRender', SRC), /_wkDueOffen\s*\.filter\(\(it\) => wkDueTile\(it\) === tile\)/);
     assert.match(hebeFunktion('renderWorkDue', SRC), /renderWorkTileDue\(open\);\s*\/\/[^\n]*\n\s*wkDueRender\(\);/);
     assert.match(hebeFunktion('wkfRender', SRC), /if \(WKF\.kind === 'due'\) return wkDueRender\(\);/);
   });
