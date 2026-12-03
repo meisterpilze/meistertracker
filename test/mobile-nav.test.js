@@ -378,19 +378,33 @@ describe('the drawer and the bottom bar', () => {
     );
   });
 
-  it('has three places, the door to the rest, and the scanner', () => {
-    // The bar is the three places the day runs through: what to do, what to
-    // make, what to pack. Orders came into it when the drawer was the only way
-    // in and they were opened many times a day; Dashboard and Labor left it for
-    // the sheet behind "Mehr", and Chargen followed when Bedarf took its place:
-    // a batch is something one looks up, and the sheet finds it. The scanner
-    // used to float over the page and cover what stood in that corner; it is
-    // the bar's last button now.
+  it('has the start page in two halves, the orders, the door to the rest, and the scanner', () => {
+    // The bar is the places the day runs through: the jobs to start (Machen),
+    // what is due today (Heute), what to pack. Machen and Heute are the two
+    // halves of one page (wkSicht): the jobs stand alone on their screen, and
+    // everything that stood under them is one tap away. Orders came into the bar
+    // when the drawer was the only way in and they were opened many times a
+    // day; Dashboard, Labor and Chargen left it for the sheet behind "Mehr", and
+    // Bedarf followed when Heute took its place. The scanner used to float over
+    // the page and cover what stood in that corner; it is the bar's last button.
     const bar = HTML.match(/<nav class="bottom-nav[\s\S]*?<\/nav>/)[0];
     const pages = [...bar.matchAll(/data-page="([a-z]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(pages, ['work', 'bedarf', 'orders']);
-    assert.match(WIRING[0], /'bn-bedarf'/, 'the Bedarf button is not wired to the drawer entry');
-    assert.match(HTML, /id="n-bedarf" data-page="bedarf"/, 'the drawer entry the bar clicks is gone');
+    assert.deepEqual(pages, ['work', 'orders']);
+    assert.match(
+      bar,
+      /id="bn-heute"[^>]*data-sicht="heute"[\s\S]*?data-i18n="nav\.heuteBar"/,
+      'Heute is not in the bar'
+    );
+    assert.doesNotMatch(bar, /bn-bedarf/, 'Bedarf is back in the bar');
+    assert.doesNotMatch(WIRING[0], /'bn-bedarf'/, 'a Bedarf button is still wired');
+    // Bedarf is not marked as standing in the bar, so the sheet behind "Mehr"
+    // shows it.
+    assert.match(HTML, /id="n-bedarf" data-page="bedarf"/, 'the drawer entry for Bedarf is gone');
+    assert.match(
+      APP,
+      /\$\('bn-heute'\)\.addEventListener\('click', \(\) => \{\s*\$\('n-work'\)\.click\(\);\s*wkSicht\('heute'\);/
+    );
+    assert.match(APP, /\$\('bn-work'\)\.addEventListener\('click', \(\) => wkSicht\('machen'\)\);/);
     assert.match(WIRING[0], /'bn-orders'/, 'the orders button is not wired to the drawer entry');
     assert.match(HTML, /id="n-orders" data-page="orders"/, 'the drawer entry the bar clicks is gone');
     // Short names of their own: "Arbeitsgänge" and "Bestellungen" do not fit a
