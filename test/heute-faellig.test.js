@@ -180,13 +180,18 @@ describe('Heute: the figure on the job', () => {
     assert.match(CSS, /\.wk-due\[hidden\] \{\s*display: none;/);
   });
 
-  it('has a column of its own at the end of the row on a phone, so the text stops before it', () => {
-    const phone = CSS.match(
-      /@media \(max-width: 768px\) \{\s*\.wk-tile \{\s*grid-template-columns: 40px minmax\(0, 1fr\) auto;\s*\}\s*\.wk-due \{[^}]*\}/
-    );
-    assert.ok(phone, 'no phone rule that gives the figure a column');
-    assert.match(phone[0], /grid-column: 3;/);
-    assert.match(phone[0], /grid-row: 1 \/ span 2;/);
+  it('is the bottom edge of the button on a phone, a row of its own under the name', () => {
+    // The jobs are big buttons in two columns on a phone (Machen): the figure
+    // takes the button's last row, across it and as tall as a thumb, because
+    // it is a tap of its own (wkDueOpen). It never lies over the name.
+    // A comment may stand first in the block, but not a rule: [^{}] keeps the
+    // match inside one block.
+    const phone = CSS.match(/@media \(max-width: 768px\) \{\s*(?:\/\*[^{}]*?\*\/\s*)?\.wk-due \{[^}]*\}/);
+    assert.ok(phone, 'no phone rule that gives the figure a row of the button');
+    assert.match(phone[0], /grid-row: 3;/);
+    assert.match(phone[0], /justify-self: stretch;/);
+    assert.match(phone[0], /min-height: 40px;/);
+    assert.doesNotMatch(phone[0], /position: absolute/);
     assert.doesNotMatch(CSS, /\.wk-tile:has\(\.wk-due/);
   });
 });

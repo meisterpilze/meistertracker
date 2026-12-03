@@ -2972,9 +2972,12 @@
     <!-- Sidebar overlay for mobile -->
     <div class="sb-overlay" id="sb-overlay"></div>
 
-    <!-- The phone's bottom bar: the three places the day runs through (what to
-         do, what to make, what to pack), "Mehr" for everything else, and the
-         scanner at the trailing end. Scanning is how this app is searched on a
+    <!-- The phone's bottom bar: the start page twice, as its two halves (the
+         jobs to start, and the list of what is due today), the orders to pack,
+         "Mehr" for everything else, and the scanner at the trailing end. Bedarf
+         stood where Heute stands; it is one tap further, behind "Mehr", so the
+         jobs open on a screen of their own and their list on another.
+         Scanning is how this app is searched on a
          phone, so the button sits where a thumb looks for it and inside the
          bar, not floating over the page where it covered whatever stood in
          that corner. "Mehr" opens the navigation (toggleSidebar): the search,
@@ -2994,14 +2997,18 @@
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <path d="M9 6h11M9 12h11M9 18h11" />
-          <path d="m3.5 6 1 1 2-2" />
-          <path d="m3.5 12 1 1 2-2" />
-          <path d="m3.5 18 1 1 2-2" />
+          <rect x="3.5" y="3.5" width="7" height="7" rx="1.5" />
+          <rect x="13.5" y="3.5" width="7" height="7" rx="1.5" />
+          <rect x="3.5" y="13.5" width="7" height="7" rx="1.5" />
+          <rect x="13.5" y="13.5" width="7" height="7" rx="1.5" />
         </svg>
-        <span data-i18n="nav.workBar">Arbeiten</span>
+        <span data-i18n="nav.workBar">Machen</span>
       </button>
-      <button class="bottom-nav-btn" id="bn-bedarf" type="button" data-page="bedarf">
+      <!-- The same page as Machen, its other half: what is due today
+           (wkSicht). No data-page of its own, so go() marks Machen and
+           wkSichtZeigen() moves the mark here. The dot says something on the
+           list is late; the words for a screen reader say the same. -->
+      <button class="bottom-nav-btn" id="bn-heute" type="button" data-sicht="heute">
         <svg
           width="22"
           height="22"
@@ -3012,10 +3019,13 @@
           stroke-linecap="round"
           stroke-linejoin="round"
         >
-          <circle cx="12" cy="12" r="9" />
-          <path d="M12 8v8M8 12h8" />
+          <path d="M9 6h11M9 12h11M9 18h11" />
+          <path d="m3.5 6 1 1 2-2" />
+          <path d="m3.5 12 1 1 2-2" />
+          <path d="m3.5 18 1 1 2-2" />
         </svg>
-        <span data-i18n="nav.bedarf">Bedarf</span>
+        <span data-i18n="nav.heuteBar">Heute</span>
+        <span class="bn-punkt" id="bn-heute-punkt" hidden><span class="bn-punkt-t" data-i18n="nav.heuteLate">es wartet etwas</span></span>
       </button>
       <button class="bottom-nav-btn" id="bn-orders" type="button" data-page="orders">
         <svg
@@ -3522,6 +3532,12 @@
           <section class="wk-teil wk-teil-bretter" id="wk-bretter" hidden>
             <div class="wk-teil-kopf">
               <h2 class="wk-teil-t" data-i18n="bretter.title">Regale und Fruchtzelt</h2>
+              <!-- Folded on a phone (wkTeilKlapp): it is there to look things up,
+                   and the list of the day comes first. A desk shows it open. -->
+              <button type="button" class="wk-today wk-teil-auf" data-wk-teil="bretter" aria-expanded="false" aria-controls="wk-bretter-list">
+                <span data-i18n="work.teilShow">Zeigen</span>
+                <span class="wk-today-chev" aria-hidden="true"></span>
+              </button>
             </div>
             <div id="wk-bretter-list"></div>
           </section>
@@ -3555,6 +3571,10 @@
             <section class="wk-teil wk-teil-wo" id="wk-tents" hidden>
               <div class="wk-teil-kopf">
                 <h2 class="wk-teil-t" data-i18n="work.tentsTitle">Wo steht was</h2>
+                <button type="button" class="wk-today wk-teil-auf" data-wk-teil="tents" aria-expanded="false" aria-controls="wk-tents-list">
+                  <span data-i18n="work.teilShow">Zeigen</span>
+                  <span class="wk-today-chev" aria-hidden="true"></span>
+                </button>
               </div>
               <div id="wk-tents-list"></div>
             </section>
