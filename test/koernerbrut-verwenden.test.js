@@ -134,6 +134,25 @@ describe('Körnerbrut zum Verwenden: the rows', () => {
     );
   });
 
+  it('does not call a Sorte out of the programme empty, and keeps its grain on the list', () => {
+    // Nobody grows it this season, so nothing incubating is no news, and its
+    // grain is not first. The grain stands there all the same.
+    const aus = zeilen(
+      [grain('G-LM-1'), grain('G-SH-1')],
+      [
+        { key: 'id:7', incubation: 4, imProgramm: true },
+        { key: 'id:9', incubation: 0, imProgramm: false }
+      ]
+    );
+    assert.deepEqual(
+      aus.map((r) => [r.name, r.leer]),
+      [
+        ['Shiitake', false],
+        ['Lions Mane', false]
+      ]
+    );
+  });
+
   it('keeps a gap with no grain on the list, without a Charge to open', () => {
     assert.equal(von('Chestnut').batchId, '');
     assert.equal(von('Chestnut').ort, '');
