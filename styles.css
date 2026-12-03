@@ -10418,6 +10418,12 @@ button.wk-kb-zeile:active .wk-kb-los {
   font: inherit;
   color: var(--c-text);
   min-height: max(46px, var(--tap-min));
+  /* Never squeezed. The list is a flex column that scrolls in a height of its
+     own, and a min-height replaces the floor a flex item otherwise keeps, its
+     content. With more Chargen than fit, every row shrank to 46px, and a
+     button centres what it holds: the lines spilled out above and below and
+     lay over the rows beside it. */
+  flex: none;
 }
 .wkf-row:hover {
   border-color: var(--c-primary);
@@ -10427,6 +10433,10 @@ button.wk-kb-zeile:active .wk-kb-los {
   font-family: var(--ff-mono);
   font-size: max(0.78125rem, var(--fs-min));
   font-weight: 700;
+  /* A long Charge id breaks inside its column rather than running under the
+     place beside it. */
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .wkf-row-meta {
   font-size: max(0.75rem, var(--fs-min));
@@ -10578,8 +10588,12 @@ button.wk-kb-zeile:active .wk-kb-los {
   .wkf-row {
     grid-template-columns: minmax(0, 1fr) auto;
   }
+  /* The id and the place on the first line, the Sorte under them. Placed, not
+     left to auto-flow: after a row-wide item the flow starts a new row, and the
+     place stood on a third line of its own, stretched across the button. */
   .wkf-row-meta {
     grid-column: 1 / -1;
+    grid-row: 2;
   }
   .wkf-two {
     grid-template-columns: 1fr;
