@@ -8070,8 +8070,14 @@ function wkKornZeilen(items) {
   // nichts mehr: ihre Körnerbrut zuerst. Das weiß die Übersicht der Sorten
   // (sorteRollup), nicht die Tagesliste. Deren Lücken-Zeilen gibt es nur für
   // Sorten ganz ohne Körnerbrut, und die stehen nie in dieser Liste.
-  const inInkubation = new Map(sorteRollup().map((r) => [r.key, r.incubation]));
-  for (const z of je.values()) if (inInkubation.get(z.key) === 0) z.leer = true;
+  // Nur Sorten im Programm: eine Sorte außer Programm hat nichts in der
+  // Inkubation, weil sie gerade niemand anbaut, und ihre Körnerbrut eilt darum
+  // nicht. In der Liste bleibt sie trotzdem, denn sie steht ja da.
+  const sorten = new Map(sorteRollup().map((r) => [r.key, r]));
+  for (const z of je.values()) {
+    const r = sorten.get(z.key);
+    if (r && r.imProgramm !== false && r.incubation === 0) z.leer = true;
+  }
   const heute = new Date();
   heute.setHours(0, 0, 0, 0);
   const tag = (b) => new Date(b.due).getTime() || 0;
