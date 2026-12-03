@@ -13188,22 +13188,33 @@ button.wk-kb-zeile:active .wk-kb-los {
 
 /* Heute packen, on a wide desk: the parcels two abreast in the order of the
    list, so a full day is half as long to scroll. Parcels that go out together
-   keep the full width of their frame. */
+   keep the full width of their frame. What waits to be made and what went out
+   today are the same kind of list, and lie the same way. */
 @media (min-width: 1280px) {
-  #ob-pack {
+  #ob-pack,
+  #ob-later,
+  #ob-done {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
     gap: 10px;
     align-items: start;
   }
   #ob-pack > .ob-order,
-  #ob-pack > .ob-group {
+  #ob-pack > .ob-group,
+  #ob-later > .ob-order,
+  #ob-later > .ob-group,
+  #ob-done > .ob-order,
+  #ob-done > .ob-group {
     margin-top: 0;
   }
-  #ob-pack > .ob-group {
+  #ob-pack > .ob-group,
+  #ob-later > .ob-group,
+  #ob-done > .ob-group {
     grid-column: 1 / -1;
   }
-  #ob-pack > .ob-empty {
+  #ob-pack > .ob-empty,
+  #ob-later > .ob-empty,
+  #ob-done > .ob-empty {
     grid-column: 1 / -1;
   }
 }
@@ -13756,4 +13767,184 @@ button.wk-bretter-row {
 .ms-chip.an::before {
   border-color: var(--c-green-dark);
   background: var(--c-green-dark);
+}
+
+/* ═══ DESK: NO LIST ACROSS THE FULL WIDTH ═══════════════════════
+   On a desk the content column is up to 1400px wide. A list of rows that
+   fills it puts the name at the left edge and its number or button at the
+   right, with the page between them, and a page of that reads as empty.
+   Lists of the same kind of thing go into columns; a single list, a form or
+   a paragraph keeps the width it reads at. Tables, the calendar and charts
+   stay as they are. Measured on the content column (@container inhalt), not
+   the window, and only from 900px of it: a phone is never that wide, so on a
+   phone every page stays as it was. */
+@container inhalt (min-width: 900px) {
+  /* Lager → Regal: the products as tiles, the form and the hidden ones at the
+     width of a form. */
+  #shelf-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+    gap: 8px;
+  }
+  #shelf-list > :not(.shelf-row) {
+    grid-column: 1 / -1;
+  }
+  #shelf-add,
+  #shelf-hidden {
+    max-width: 480px;
+  }
+
+  /* Zonen: the zones two abreast; the search and the contaminations above
+     and below them keep the whole width. */
+  #zones-list {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+    align-items: start;
+  }
+  #zones-list > :not(.zone-card) {
+    grid-column: 1 / -1;
+  }
+  #zones-list > .zone-card {
+    margin-bottom: 0;
+  }
+  #zones-list > .zonen-suche {
+    max-width: 560px;
+  }
+
+  /* Pilzsorten: the Sorten in columns, the text above at reading width. */
+  #strains-body {
+    grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+    column-gap: 32px;
+  }
+  #strains-body > :not(.ms-zeile) {
+    grid-column: 1 / -1;
+  }
+  #ms-schalter-card p {
+    max-width: 72ch;
+  }
+
+  /* Labor → Bestand: the Sorten in columns; the button for the resting ones
+     stays a button on its own line. */
+  #lb-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    column-gap: 32px;
+  }
+  #lb-list > .lb-ruhen {
+    grid-column: 1 / -1;
+    justify-self: start;
+  }
+
+  /* Labor → Kontaminationen: the reports as cards in columns. */
+  #contam-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(360px, 1fr));
+    gap: 8px 12px;
+    align-items: start;
+  }
+  #contam-list > .contam-list-card {
+    margin-bottom: 0;
+  }
+  #contam-list > .empty {
+    grid-column: 1 / -1;
+  }
+
+  /* Labor → Körnerbrut: one list, at the width of one. (Kulturen has its
+     own desk layout: the open Sorte beside the list.) */
+  #sp-lab-grain > .card {
+    max-width: 760px;
+  }
+
+  /* Übersicht → Ernte: the totals per Charge in columns. */
+  #harvest-totals {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+    column-gap: 32px;
+  }
+
+  /* Übersicht → Blöcke: what the good ones share across the top, the good
+     ones and the notes side by side under it. */
+  #sp-dash-blocks.active {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  #sp-dash-blocks > .card {
+    margin-bottom: 0;
+  }
+  #sp-dash-blocks > .card:first-child {
+    grid-column: 1 / -1;
+  }
+
+  /* Chargen → Substrat ansetzen: a heading and one button. */
+  #sb-card {
+    max-width: 720px;
+  }
+
+  /* Bestellungen → Eingang: the button next to what it is about. */
+  #orders-unmapped-banner {
+    justify-content: flex-start;
+  }
+  #orders-manual-panel {
+    max-width: 720px;
+  }
+
+  /* Bestellungen → Zuordnung: the two short lists side by side, the
+     catalogue and the stock tables under them at full width. */
+  #sp-orders-mapping.active {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  #sp-orders-mapping > .card {
+    margin-bottom: 0;
+  }
+  #sp-orders-mapping > .card:nth-child(n + 3) {
+    grid-column: 1 / -1;
+  }
+
+  /* Lager → Lieferung: the form at the width of a form. */
+  #sp-inv-delivery > .g2 {
+    max-width: 960px;
+  }
+
+  /* Drucken: what is not printed yet and what was made last, side by side. */
+  .pq-paar {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+    margin-bottom: 16px;
+  }
+  .pq-paar > .card {
+    margin-bottom: 0;
+  }
+
+  /* Admin: the cards of a part two abreast. Users keeps its table at full
+     width, and a part with one card keeps it at the width of a form. */
+  #p-settings > .sp.active:has(> .card + .card):not(#sp-settings-users) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+    align-items: start;
+  }
+  #p-settings > .sp:has(> .card + .card):not(#sp-settings-users) > .card {
+    margin-bottom: 0;
+  }
+  #sp-settings-camera > .card:first-child {
+    grid-column: 1 / -1;
+  }
+  #sp-settings-versand > .card,
+  #sp-settings-users > .card:first-child {
+    max-width: 720px;
+  }
+}
+@container inhalt (min-width: 1200px) {
+  /* Zonen: three abreast where there is room. */
+  #zones-list {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
 }
