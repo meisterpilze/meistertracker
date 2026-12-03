@@ -41,6 +41,8 @@
     "puppeteer-core": "^25.8.0"
   },
   "overrides": {
-    "tar": "^8.0.5"
+    "tar": "^8.0.5",
+    "minimatch": "^11.0.8",
+    "glob": "^14.0.6"
   }
 }
