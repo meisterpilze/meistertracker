@@ -5274,11 +5274,37 @@ button.lb-st {
   font-size: max(0.75rem, var(--fs-min));
   line-height: 1.35;
 }
-.lb-line.lb-under .lb-line-l b {
+.lb-line.lb-under .lb-line-l > b,
+.lb-line.lb-under .lb-da b {
   color: var(--c-amber-dark);
 }
-.lb-line.lb-now .lb-line-l b {
+.lb-line.lb-now .lb-line-l > b,
+.lb-line.lb-now .lb-da b {
   color: var(--c-red-dark);
+}
+/* Bestand und was wächst, groß in der Zeile (_lbZahlenHtml): die Zahl in der
+   Größe des Namens, das Wort dazu in der Leseschrift. Was wächst in der Farbe
+   der Inkubation, wie im Balken auf Chargen. */
+.lb-zahlen {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 14px;
+  margin-top: 2px;
+  color: var(--c-text-sec);
+  font-size: var(--fs-sm);
+}
+.lb-zahlen b {
+  margin-right: 2px;
+  color: var(--c-text);
+  font-size: 1.125rem;
+  font-variant-numeric: tabular-nums;
+}
+.lb-da.lb-null b {
+  color: var(--c-text-muted);
+}
+.lb-waechst b {
+  color: var(--myzel);
 }
 .lb-shop {
   display: inline-block;
@@ -5335,21 +5361,21 @@ button.lb-st {
   margin-left: 14px;
   color: var(--c-red-dark);
 }
-/* The camera on the slant line (slants have no sheet of their own): the icon
-   every scan starts from, quiet like the links beside it, with a full tap area. */
-.lb-cam {
+/* One camera for the whole Sorte, above its lab lines (_lbPruefenHtml): the
+   icon every scan starts from, with its word, so it reads as "check what of
+   this Sorte is here", not as one more thing on one line. */
+.lb-pruefen {
+  display: flex;
+  justify-content: flex-end;
+  padding: 4px 0 6px;
+  border-bottom: 1px solid var(--c-border-light);
+}
+.lb-pruefen-knopf {
   display: inline-flex;
   align-items: center;
-  justify-content: center;
-  min-width: var(--tap-sm);
+  gap: 8px;
   min-height: var(--tap-sm);
-  margin-left: 4px;
-  padding: 0;
-  border: 0;
-  background: none;
   color: var(--c-primary);
-  vertical-align: middle;
-  cursor: pointer;
 }
 /* What is gone: one row per culture, tap to mark. Rows are list items, so
    they span the sheet; the delete button below sizes to its words. */
@@ -5990,12 +6016,20 @@ button.lb-st {
 }
 #m-lb-items .sl-proben-liste,
 #m-lb-items .sl-proben-leer,
-#m-lb-items .sl-seite-zeile {
+#m-lb-items .sl-seite-zeile,
+.sl-teile > .sl-proben .sl-proben-liste,
+.sl-teile > .sl-proben .sl-proben-leer,
+.sl-teile > .sl-proben .sl-seite-zeile {
   padding-left: 0;
   padding-right: 0;
 }
-#m-lb-items .sl-proben > .sl-link {
+#m-lb-items .sl-proben > .sl-link,
+.sl-teile > .sl-proben > .sl-link {
   margin: 4px -4px 0;
+}
+/* Auf Chargen rollen die Stichproben mit der Liste der Chargen (_slSorteHtml). */
+.sl-teile > .sl-proben {
+  margin-top: 12px;
 }
 /* Phase 3: seine Knöpfe unten bleiben stehen, wenn die Zeilen rollen; der
    zweite ist oft die Arbeit, für die man es geöffnet hat ("Alles ansetzen").
@@ -6488,7 +6522,6 @@ button.lb-st {
     overflow-y: auto;
   }
   .sl-zwei .sl-fuss,
-  .sl-zwei .sl-proben,
   .sl-zwei .sl-faellig,
   .sl-zwei .sl-seite-zeile,
   .sl-zwei .sorte-teile {

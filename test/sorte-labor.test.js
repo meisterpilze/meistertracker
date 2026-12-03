@@ -42,7 +42,8 @@ const ARTEN = [
     imProgramm: true,
     items: [
       { key: 'MC', have: 2, soll: 2, make: 0 },
-      { key: 'PD', have: 1, soll: 4, make: 3 }
+      { key: 'PD', have: 1, soll: 4, make: 3, growing: 2, readyAt: '2026-12-05' },
+      { key: 'GSKG', have: 0, soll: 4, make: 0 }
     ]
   },
   { strainId: 2, name: 'Testart Beta', imProgramm: true, items: [{ key: 'MC', have: 3, soll: 2, make: 0 }] }
@@ -119,11 +120,13 @@ function welt({ nachschub = {}, gruppe = { key: 'id:1', n: 2 } } = {}) {
      ${pfeil('_lbZahl')}
      ${pfeil('_lbSollText')}
      ${pfeil('KAMERA_SVG')}
+     ${pfeil('_lbPruefenHtml')}
      ${pfeil('_lbZeilenHtml')}
      ${pfeil('_lbNeuZeichnen')}
      ${pfeil('_lbKnopfText')}
      ${_hf('_lbLang', APP)}
      ${_hf('_lbSub', APP)}
+     ${_hf('_lbZahlenHtml', APP)}
      ${_hf('_lbWegTyp', APP)}
      ${_hf('_lbSheetZeile', APP)}
      ${_hf('lbSheetOpen', APP)}
@@ -365,5 +368,33 @@ describe('Wie der Teil Labor auf Chargen steht', () => {
       for (const k of ['sl.ch.parts', 'sl.ch.labShort', 'sl.ch.noneRunning'])
         assert.ok(L[k] && L[k] !== k, code + ' ' + k);
     }
+  });
+});
+
+describe('Der Laborteil, gut zu lesen (nach Rückmeldung)', () => {
+  it('zeigt Bestand und was wächst groß, die Zahl zuerst, und den Rest klein darunter', () => {
+    const w = welt();
+    w.lbSheetOpen(1);
+    const h = w._lbZeilenHtml(ARTEN[0]);
+    assert.match(h, /<div class="lb-zahlen"><span class="lb-da"><b>2<\/b> lb\.haveWord<\/span><\/div>/);
+    assert.match(
+      h,
+      /<div class="lb-zahlen"><span class="lb-da"><b>1<\/b> lb\.haveWord<\/span><span class="lb-waechst"><b>\+2<\/b> lb\.growingWord\{"date":"2026-12-05"\}<\/span><\/div>/
+    );
+    assert.match(h, /<span class="lb-da lb-null"><b>0<\/b> lb\.haveWord/, '0 steht leise da');
+    assert.doesNotMatch(h, /lb\.have\{|lb\.growing\{/, 'nicht mehr im kleinen Satz');
+  });
+
+  it('hat über den Zeilen eine Kamera für die ganze Sorte, und an den Zeilen keine', () => {
+    const w = welt();
+    w.lbSheetOpen(1);
+    const h = w._lbZeilenHtml(ARTEN[0]);
+    assert.match(
+      h,
+      /^<div class="lb-pruefen"><button[^>]*data-lb-scan="alle"[^>]*><svg[\s\S]*?<span>lb\.checkAll<\/span><\/button><\/div><div class="lb-line/
+    );
+    assert.equal((h.match(/data-lb-scan=/g) || []).length, 1, 'eine, nicht eine je Zeile');
+    w.lbKlick(tipp('[data-lb-scan]', { lbScan: 'alle' }));
+    assert.equal(w.log.at(-1), 'kamera:1:alle');
   });
 });

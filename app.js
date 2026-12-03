@@ -10014,9 +10014,23 @@ function lbScannen(kind, ort) {
   lbSheetClose();
   openLabCheck({ strainId: sp.strainId, name: sp.name, kind });
 }
+// Bestand und was wächst, groß in der Zeile, die Zahl zuerst. Sie standen klein
+// und grau in einem Satz mit allem Übrigen, und gerade sie sucht man im Blatt.
+function _lbZahlenHtml(i) {
+  const datum = i.readyAt ? fmtDtShort(i.readyAt) : '–';
+  return (
+    '<div class="lb-zahlen">' +
+    `<span class="lb-da${i.have ? '' : ' lb-null'}"><b>${esc(_lbZahl(i, i.have))}</b> ${esc(t('lb.haveWord'))}</span>` +
+    (i.growing
+      ? `<span class="lb-waechst"><b>+${esc(_lbZahl(i, i.growing))}</b> ${esc(t('lb.growingWord', { date: datum }))}</span>`
+      : '') +
+    '</div>'
+  );
+}
+// Was sonst noch zu einem Feld gehört, klein darunter: bestellt, und was der
+// Shop zuletzt gemeldet bekam.
 function _lbSub(i) {
-  const teile = [t('lb.have', { n: _lbZahl(i, i.have) })];
-  if (i.growing) teile.push(t('lb.growing', { n: _lbZahl(i, i.growing), date: i.readyAt ? fmtDtShort(i.readyAt) : '–' }));
+  const teile = [];
   if (i.ordered) teile.push(t('vb.ordered', { n: i.ordered }));
   if (i.shop) {
     if (i.shop.lastError) teile.push(t('vb.notSent'));
@@ -10061,7 +10075,14 @@ function lbSheetRender() {
       : _lbChargenHtml(g, key);
   lbSheetKnopf(sp);
 }
-const _lbZeilenHtml = (sp, ort) => sp.items.map((i) => _lbSheetZeile(i, sp, ort)).join('');
+// Über den Zeilen eine Kamera für die ganze Sorte: sie prüft, was von ihr da
+// ist, in allen Gefäßen zugleich (die Kulturen-Prüfung, Art 'alle'). Vorher
+// stand eine Kamera nur an der Zeile der Slants und prüfte nur die.
+const _lbPruefenHtml = () =>
+  '<div class="lb-pruefen">' +
+  `<button type="button" class="btn btn-sm lb-pruefen-knopf" data-lb-scan="alle" title="${esc(t('lb.checkAllHint'))}">` +
+  `${KAMERA_SVG}<span>${esc(t('lb.checkAll'))}</span></button></div>`;
+const _lbZeilenHtml = (sp, ort) => _lbPruefenHtml() + sp.items.map((i) => _lbSheetZeile(i, sp, ort)).join('');
 // Der Teil Labor der offenen Sorte auf Chargen: dieselben Zeilen.
 // SL_CHARGEN.statt setzt ihn statt der Chargen ein.
 function lbNebenHtml(sp) {
@@ -10124,22 +10145,18 @@ function _lbSheetZeile(i, sp, ort) {
       `<button type="button" class="btn" data-lb-make="1" data-lb-key="${k}" aria-label="${esc(t('lb.makeMore'))}">+</button></div>`
     : '';
   const wegOffen = st.wegOffen === i.key;
+  const sub = _lbSub(i);
   const weg =
     sp && i.have > 0 && _lbWegTyp(i.key)
       ? `<button type="button" class="lb-soll-btn lb-weg-btn" data-lb-weg="${k}" aria-expanded="${wegOffen}">` +
         `${esc(t('lb.delete'))} <span aria-hidden="true">${wegOffen ? '‹' : '›'}</span></button>`
       : '';
-  // Slants haben kein Fach und damit kein eigenes Blatt: ihre Kamera steht hier,
-  // neben Soll und Löschen. Dieselbe Prüfung wie im Blatt eines Fachs; auch bei
-  // 0, denn ein Scan holt eine abgeschriebene Kultur zurück.
-  const kamera =
-    sp && i.key === 'MC'
-      ? `<button type="button" class="lb-cam" data-lb-scan="MC" aria-label="${esc(t('lf.scan'))}" title="${esc(t('lf.scan'))}">${KAMERA_SVG}</button>`
-      : '';
   return (
     `<div class="lb-line${i.urgency === 'now' ? ' lb-now' : i.make > 0 ? ' lb-under' : ''}">` +
     `<div class="lb-line-l"><b>${esc(_lbLang(i))}</b>${i.shop ? ` <small class="lb-shop">${esc(t('lb.shop'))}</small>` : ''}` +
-    `<small class="lb-info">${esc(_lbSub(i))}</small>${soll}${weg}${kamera}</div>${make}</div>` +
+    _lbZahlenHtml(i) +
+    (sub ? `<small class="lb-info">${esc(sub)}</small>` : '') +
+    `${soll}${weg}</div>${make}</div>` +
     (wegOffen && sp ? _lbWegListe(sp, i.key, ort) : '')
   );
 }
@@ -12123,9 +12140,12 @@ const _lcRevived = new Map();
 // zusammen, unter dem einen Etikett der Art. Die Wahl der Gefäße oben bleibt,
 // wie sie war; sie gehört zur Inventur des ganzen Regals.
 let _lcFach = null; // { strainId, name, kind }
+// Art 'alle': jede Kultur der Sorte, in jedem Gefäß (die Kamera über dem
+// Laborteil ihres Blatts).
 function _lcImFach(c) {
   const f = _lcFach;
-  return c.type === f.kind && (c.strainId === f.strainId || (!c.strainId && c.species === f.name));
+  const art = f.kind === 'alle' ? LC_KINDS.includes(c.type) : c.type === f.kind;
+  return art && (c.strainId === f.strainId || (!c.strainId && c.species === f.name));
 }
 // Was Ausbuchen und Von vorn anfassen: bei einem Fach nur dessen Haken. Wer die
 // Kiste einer Art durchscannt, hat die der nächsten vielleicht schon mit drin.
@@ -12230,6 +12250,7 @@ function _lcKindsHtml() {
 }
 // Das Fach, wie es im Titel und in der Rückfrage steht: "Testart · Petri".
 function _lcFachName() {
+  if (_lcFach.kind === 'alle') return _lcFach.name;
   return _lcFach.name + ' · ' + _lcKindName(_lcFach.kind);
 }
 function _lcKindsText() {
@@ -15066,7 +15087,8 @@ const isArchivedStatus = (s) => ARCHIVED_STATUSES.includes(s);
 // steht; in zeile() ein `unten`, dann ist ein Eintrag ein Etikett mit einer
 // zweiten Zeile; fuss [{ key, text(), tun(id), zeigen(id)? }], die Knöpfe
 // unter den Einträgen, einer mit zeigen() nur für die Einträge, für die es
-// passt; seitenfuss(g, archiv), was unter diesen Knöpfen steht; kopfTun
+// passt; seitenfuss(g, archiv), was unter den Einträgen steht und mit ihnen
+// rollt; kopfTun
 // { name: (sorteKey) => … }, für Knöpfe in seitenkopf und seitenfuss mit
 // data-sl-kopf-tun="name" und data-sl-key; statt(g, archiv), das, wenn es
 // nicht null gibt, an Stelle der Einträge, ihrer Knöpfe und des seitenfuss
@@ -15202,6 +15224,10 @@ function _slSorteHtml(spec, g, offen) {
             _slTeile(spec, g, archiv)
               .map((teil) => _slTeilHtml(spec, g, teil))
               .join('') +
+            // Was unter den Einträgen steht, rollt mit ihnen; fest unten stehen
+            // nur die Knöpfe für den gewählten. Fest standen die Stichproben
+            // und ließen der Liste auf einem Laptop kaum Platz.
+            (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '') +
             '</div>' +
             (_slWaehlt(spec)
               ? '<div class="sl-fuss">' +
@@ -15210,8 +15236,7 @@ function _slSorteHtml(spec, g, offen) {
                   .map((f) => `<button type="button" class="btn" data-sl-tun="${esc(f.key)}">${esc(f.text())}</button>`)
                   .join('') +
                 '</div>'
-              : '') +
-            (spec.seitenfuss ? spec.seitenfuss(g, archiv) : '')) +
+              : '')) +
         '</div>'
       : '') +
     '</div>'
@@ -19193,6 +19218,21 @@ function clearLog() {
 
 // ─── INVENTORY ───────────────────────────────────────────────
 const MAT_LABELS = { hardwood: 'Hardwood pellets', wheatbran: 'Wheat bran', soyhull: 'Soy hulls', gypsum: 'Gypsum', grain: 'Grain', corn: 'Corn meal', calcium: 'Calcium carbonate' };
+// Die Namen in der Sprache der App: dieselben Schlüssel wie in den
+// Auswahllisten (index.html, data-i18n="inv.*"). Auf den Karten unter Lager ›
+// Rohstoffe, in der Tagesliste und in den Meldungen standen die englischen
+// Namen oben, auch auf Deutsch. MAT_LABELS bleibt die Reihenfolge und der
+// Name für einen Rohstoff ohne Übersetzung.
+const MAT_I18N = {
+  hardwood: 'inv.hardwood',
+  wheatbran: 'inv.wheatBran',
+  soyhull: 'inv.soyhull',
+  gypsum: 'inv.gypsum',
+  grain: 'inv.grain',
+  corn: 'inv.corn',
+  calcium: 'inv.calcium'
+};
+const matLabel = (m) => (MAT_I18N[m] ? t(MAT_I18N[m]) : MAT_LABELS[m] || m);
 const MAT_COLORS = { hardwood: '#92400e', wheatbran: '#166534', soyhull: '#0f766e', gypsum: '#1e40af', grain: '#6b21a8', corn: '#a16207', calcium: '#475569' };
 const MAT_BG = { hardwood: '#fff7ed', wheatbran: '#f0fdf4', soyhull: '#f0fdfa', gypsum: '#eff6ff', grain: '#faf5ff', corn: '#fefce8', calcium: '#f8fafc' };
 const MAT_BORDER = { hardwood: '#fed7aa', wheatbran: '#bbf7d0', soyhull: '#99f6e4', gypsum: '#bfdbfe', grain: '#e9d5ff', corn: '#fef08a', calcium: '#cbd5e1' };
@@ -20956,9 +20996,9 @@ function renderInvStock() {
       // Die Alarmschwelle steht als Feld auf der Karte, wo man sie liest; die
       // Tabelle darunter, die dieselbe Zahl ein zweites Mal führte, ist weg.
       return `<div class="inv-card" style="background:${MAT_BG[mat]};border:1px solid ${low ? 'var(--c-red)' : MAT_BORDER[mat]}">
-      <button type="button" class="inv-card-main" data-del-mat="${mat}" aria-label="${esc(t('inv.deliveryFor', { mat: MAT_LABELS[mat] }))}">
+      <button type="button" class="inv-card-main" data-del-mat="${mat}" aria-label="${esc(t('inv.deliveryFor', { mat: matLabel(mat) }))}">
       <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:6px">
-        <div class="fs-meta" style="font-weight:600;color:${MAT_COLORS[mat]}">${MAT_LABELS[mat]}</div>
+        <div class="fs-meta" style="font-weight:600;color:${MAT_COLORS[mat]}">${matLabel(mat)}</div>
         <span style="display:flex;align-items:center;gap:6px">${low ? `<span class="fs-micro" style="background:var(--c-red-light);color:var(--c-red-dark);padding:2px 7px;border-radius:99px;font-weight:600">${t('inv.lowStock')}</span>` : ''}<span class="inv-card-go" aria-hidden="true">›</span></span>
       </div>
       <div class="fs-floor" style="--fs-own:1.625rem;font-weight:700;color:var(--c-text);margin-bottom:2px">${stock.toFixed(1)} <span class="fs-floor" style="--fs-own:0.875rem;font-weight:400;color:var(--c-text-muted)">kg</span></div>
@@ -21173,7 +21213,7 @@ function logDelivery() {
     }
     setFb(
       'ok',
-      'Delivery logged: +' + kg + 'kg ' + MAT_LABELS[mat] + ' now ' + inventory.stock[mat].toFixed(2) + 'kg total'
+      t('inv.deliveryDone', { kg: fmtKg(kg, 2), mat: matLabel(mat), total: fmtKg(inventory.stock[mat], 2) })
     );
   });
 }
@@ -21217,14 +21257,11 @@ function logAdjustment() {
     }
     setFb(
       'ok',
-      'Adjusted ' +
-        MAT_LABELS[mat] +
-        ': ' +
-        (delta >= 0 ? '+' : '') +
-        delta.toFixed(2) +
-        'kg now ' +
-        newStock.toFixed(2) +
-        'kg'
+      t('inv.adjustDone', {
+        mat: matLabel(mat),
+        delta: (delta >= 0 ? '+' : '') + fmtKg(delta, 2),
+        total: fmtKg(newStock, 2)
+      })
     );
   });
 }
@@ -21245,7 +21282,7 @@ function renderInvLog() {
     .map(
       (e) => `<tr>
     <td class="fs-micro" style="color:var(--c-text-muted)">${fmtDtTime(e.time)}</td>
-    <td style="color:${MAT_COLORS[e.mat]};font-weight:500">${MAT_LABELS[e.mat]}</td>
+    <td style="color:${MAT_COLORS[e.mat]};font-weight:500">${matLabel(e.mat)}</td>
     <td style="font-weight:600;color:${e.deltaKg < 0 ? 'var(--c-red-dark)' : 'var(--c-green-dark)'}">${e.deltaKg > 0 ? '+' : ''}${e.deltaKg.toFixed(2)} kg</td>
     <td class="fs-xs">${(e.running || 0).toFixed(1)} kg</td>
     <td><span class="badge ${e.type === 'delivery' ? 'b-add' : e.type === 'adjustment' ? 'b-move' : 'b-harvest'}">${esc(e.type)}</span></td>
@@ -21271,8 +21308,13 @@ function getInvAlerts() {
       const sups = getSuppliersForMat(mat);
       const supNote = sups.length ? ` — ${t('inv.reorderFrom')}: ${sups.map((s) => s.name).join(', ')}` : '';
       return {
-        text: `Low stock: ${MAT_LABELS[mat]}`,
-        detail: `${stock.toFixed(1)} kg remaining${bags == null ? '' : ` (≈${bags} bags)`} — below ${thresh}kg threshold${supNote}`,
+        text: t('inv.lowAlert', { mat: matLabel(mat) }),
+        detail:
+          t('inv.lowAlertDetail', {
+            kg: fmtKg(stock, 1),
+            bags: bags == null ? '' : t('inv.lowAlertBags', { n: bags }),
+            min: fmtKg(thresh, 0)
+          }) + supNote,
         urgent: stock < thresh * 0.5,
         warn: true,
         species: null
@@ -21333,7 +21375,7 @@ function renderSuppliers() {
       const list = grouped[mat];
       if (!list.length) return '';
       return `<div style="margin-bottom:16px">
-      <div class="fs-meta" style="font-weight:600;color:${MAT_COLORS[mat]};margin-bottom:6px">${MAT_LABELS[mat]}</div>
+      <div class="fs-meta" style="font-weight:600;color:${MAT_COLORS[mat]};margin-bottom:6px">${matLabel(mat)}</div>
       <div style="overflow-x:auto"><table>
         <thead><tr><th>${t('inv.supplierName')}</th><th>${t('inv.supplierUrl')}</th><th>${t('inv.supplierPhone')}</th><th>${t('inv.supplierNotes')}</th><th></th></tr></thead>
         <tbody>${list
@@ -21359,7 +21401,7 @@ function renderSuppliers() {
 function editSupplier(id) {
   const existing = id ? suppliers.find((s) => s.id === id) : null;
   const matOpts = Object.keys(MAT_LABELS)
-    .map((m) => `<option value="${m}"${existing && existing.mat === m ? ' selected' : ''}>${MAT_LABELS[m]}</option>`)
+    .map((m) => `<option value="${m}"${existing && existing.mat === m ? ' selected' : ''}>${matLabel(m)}</option>`)
     .join('');
   const html = `<div style="display:flex;flex-direction:column;gap:10px">
     <div><label>${t('inv.material')}</label><select id="sup-mat">${matOpts}</select></div>
@@ -21515,7 +21557,7 @@ async function removeSupplier(id) {
   if (!s) return;
   confirm2(
     t('inv.deleteSupplier'),
-    'Remove ' + s.name + ' (' + MAT_LABELS[s.mat] + ')?',
+    t('inv.removeSupplierMsg', { name: s.name, mat: matLabel(s.mat) }),
     t('inv.deleteSupplier'),
     async () => {
       const r = await apiDelete('/api/suppliers/' + id);

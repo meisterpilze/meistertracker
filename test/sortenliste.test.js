@@ -575,6 +575,14 @@ describe('Sortenliste: das Blatt einer Sorte (Option C, Phase 1)', () => {
     assert.deepEqual(w.geoeffnet, ['ablauf:harvest', 'ablauf-charge:TA-051026-01']);
   });
 
+  it('lässt die Stichproben mit den Chargen rollen; fest unten stehen nur die Knöpfe', () => {
+    // Fest standen sie unter den Knöpfen und ließen der Liste auf einem Laptop
+    // kaum Platz (Rückmeldung nach Phase 4).
+    const h = offen().html('ch');
+    assert.match(h, /<div class="sl-teile">.*<div class="sl-proben">.*<\/div><\/div><div class="sl-fuss">/);
+    assert.doesNotMatch(h, /<div class="sl-fuss">.*<div class="sl-proben">/);
+  });
+
   it('zeigt die letzten drei gewogenen Beutel der Sorte, den jüngsten zuerst, und keine Summe', () => {
     const w = offen({
       ernten: [
