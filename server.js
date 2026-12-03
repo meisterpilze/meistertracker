@@ -2306,7 +2306,8 @@ function crossSiteRequest(req) {
   // This host by the names it goes by: the Host header, what a trusted proxy
   // says the browser asked for, and the name the admin configured.
   const namen = [req.headers.host];
-  if (TRUST_PROXY) namen.push(String(req.headers['x-forwarded-host'] || '').split(',')[0].trim());
+  const weitergereicht = String(req.headers['x-forwarded-host'] || '').split(',')[0];
+  if (TRUST_PROXY) namen.push(weitergereicht.trim());
   namen.push((process.env.PUBLIC_HOSTNAME || '').trim());
   return !namen.some((n) => n && passt(n));
 }
