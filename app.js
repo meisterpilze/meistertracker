@@ -645,11 +645,15 @@ async function invDeltas(deltas) {
 async function invSetAbsolute(mat, value, type, ref) {
   return apiPost('/api/inventory/set', { mat, value, type, ref });
 }
+// Nur ein Admin darf das (POST /api/inventory/config). Die Antwort blieb
+// ungelesen, und ein Feld, dessen Speichern scheiterte, sah aus wie gespeichert.
 async function saveInvConfig() {
-  return apiPost('/api/inventory/config', {
+  const r = await apiPost('/api/inventory/config', {
     thresholds: inventory.thresholds,
     avgComposition: inventory.avgComposition
   });
+  if (r && r.error) toast(t('inv.configSaveErr', { err: r.error }), 'err');
+  return r;
 }
 async function loadCurrentUser() {
   try {
@@ -686,6 +690,12 @@ function showLogoutName() {
 function showAdminNav() {
   const btn = document.getElementById('n-settings');
   document.body.classList.toggle('ist-admin', !!(currentUser && currentUser.role === 'admin'));
+  // .nur-admin und .nur-versand (styles.css): was der Server nur einem Admin
+  // oder nur jemandem mit Versandrecht erlaubt, sieht auch nur der.
+  document.body.classList.toggle(
+    'darf-versenden',
+    !!(currentUser && (currentUser.role === 'admin' || currentUser.canShip === true))
+  );
   if (btn && currentUser) btn.style.display = '';
 }
 // Seiten, die am Schreibtisch unter Einrichten stehen: die Seitenleiste zeigt
@@ -15766,7 +15776,7 @@ function sorteEinstHtml(ms, ort) {
     stammBlattHtml(ms, ort) +
     '<div class="sl-einst-knoepfe">' +
     `<button type="button" class="btn" data-sorte-einst="bearbeiten" data-strain="${ms.id}">${esc(t('sl.ch.edit'))}</button>` +
-    `<button type="button" class="btn btn-r" data-sorte-einst="loeschen" data-strain="${ms.id}"` +
+    `<button type="button" class="btn btn-r nur-admin" data-sorte-einst="loeschen" data-strain="${ms.id}"` +
     (haengt ? ` disabled title="${esc(t('strains.deleteProtected'))}"` : '') +
     `>${esc(t('strains.delete'))}</button>` +
     '</div></div>'
@@ -21183,7 +21193,7 @@ function renderInvStock() {
       </div>
       <div class="fs-meta" style="color:var(--c-text-sec);line-height:1.6">${estNote}</div>
       </button>
-      <label class="inv-alarm fs-xs" style="color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'}">${t('inv.thAlertBelow')}
+      <label class="inv-alarm fs-xs nur-admin" style="color:${low ? 'var(--c-red-dark)' : 'var(--c-text-muted)'}">${t('inv.thAlertBelow')}
         <input type="text" inputmode="decimal" value="${esc(String(thresh.minKg || 0))}" data-inv-alarm="${mat}" /></label>
       ${(() => {
         const sups = getSuppliersForMat(mat);
@@ -21228,7 +21238,7 @@ function renderThresholds() {
                <div class="avg-wert">${esc(String(v))}<span class="avg-einheit">${e}</span></div></div>`
         )
         .join('')}
-      <div><label class="fs-xs">${t('inv.grainBagWeight')}</label>
+      <div class="nur-admin"><label class="fs-xs">${t('inv.grainBagWeight')}</label>
         <input type="text" inputmode="decimal" value="${esc(c.grainBagKg)}" class="fs-sm" style="padding:5px 8px" onchange="updateAvgComp('grainBagKg',this.value)" /></div>
     </div>
     <div class="fs-xs" style="margin-top:8px;color:var(--c-text-muted);line-height:1.7">
@@ -22775,23 +22785,32 @@ function zoneEditZeichne() {
   const pruefen = z.racks.length
     ? gruppe('zones.grpCheck') + `<div class="zone-sheet-row">${knopf('check', t('zoneCheck.btn'))}</div>`
     : '';
+  // Den Raum ändern, ein Regal dazu, löschen: das verlangt der Server von
+  // einem Admin, also sieht es nur einer. Prüfen und das Etikett für jeden.
+  const admin = !!(currentUser && currentUser.role === 'admin');
+  const raum = admin
+    ? gruppe('zones.grpRoom') +
+      '<div class="zone-sheet-row">' +
+      knopf('rename', t('batch.zones.rename')) +
+      knopf('capacity', t('zones.capacityBtn', { n: z.maxCapacity || t('zones.capacityNone') })) +
+      knopf('up', t('zones.up'), i <= 0) +
+      knopf('down', t('zones.down'), i < 0 || i >= reihe.length - 1) +
+      '</div>' +
+      gruppe('zones.grpRacks') +
+      `<div class="zone-sheet-row">${knopf('add-rack', t('zones.addRack'))}</div>`
+    : '';
+  const weg = admin
+    ? gruppe('zones.grpDelete') +
+      `<div class="zone-sheet-row">${knopf('delete', t('zones.deleteRoom'), n > 0)}</div>` +
+      (n > 0 ? `<p class="zone-sheet-note">${esc(t('zones.deleteBlocked', { n }))}</p>` : '')
+    : '';
   document.getElementById('m-zone-edit-body').innerHTML =
     pruefen +
-    gruppe('zones.grpRoom') +
-    '<div class="zone-sheet-row">' +
-    knopf('rename', t('batch.zones.rename')) +
-    knopf('capacity', t('zones.capacityBtn', { n: z.maxCapacity || t('zones.capacityNone') })) +
-    knopf('up', t('zones.up'), i <= 0) +
-    knopf('down', t('zones.down'), i < 0 || i >= reihe.length - 1) +
-    '</div>' +
-    gruppe('zones.grpRacks') +
-    `<div class="zone-sheet-row">${knopf('add-rack', t('zones.addRack'))}</div>` +
+    raum +
     gruppe('zones.grpLabel') +
     `<div class="zone-sheet-row">${knopf('qr', t('zones.printQr'))}</div>` +
     (faecher ? `<p class="zone-sheet-note">${esc(t('zones.qrHint'))}</p>` : '') +
-    gruppe('zones.grpDelete') +
-    `<div class="zone-sheet-row">${knopf('delete', t('zones.deleteRoom'), n > 0)}</div>` +
-    (n > 0 ? `<p class="zone-sheet-note">${esc(t('zones.deleteBlocked', { n }))}</p>` : '');
+    weg;
 }
 function zoneEditWire() {
   const m = document.getElementById('m-zone-edit');
@@ -26975,7 +26994,7 @@ function stammBlattHtml(ms, ort) {
         `<div class="stamm-zeile"><div class="stamm-name">${esc(s.name)}` +
         `<span class="fs-meta stamm-use">${esc(e ? t('stamm.used', { n: e.n }) : t('stamm.unused'))}</span></div>` +
         `<button type="button" class="btn btn-sm" data-st-act="rename" data-id="${s.id}">${esc(t('stamm.rename'))}</button>` +
-        `<button type="button" class="btn btn-sm btn-r" data-st-act="delete" data-id="${s.id}" aria-label="${esc(t('stamm.delete'))}" title="${esc(t('stamm.delete'))}">&#x2715;</button></div>`
+        `<button type="button" class="btn btn-sm btn-r nur-admin" data-st-act="delete" data-id="${s.id}" aria-label="${esc(t('stamm.delete'))}" title="${esc(t('stamm.delete'))}">&#x2715;</button></div>`
       );
     })
     .join('');
@@ -35108,38 +35127,40 @@ function hideChangePasswordModal() {
   const m = document.getElementById('change-pw-modal');
   if (m) m.style.display = 'none';
 }
+// Ein falsches aktuelles Passwort beantwortet der Server mit 401, wie eine
+// abgelaufene Anmeldung (test/password-change-throttle.test.js). authFetch()
+// schickt bei jedem 401 zur Anmeldeseite: wer sich vertippte, war abgemeldet.
+// Hier nur, wenn die Anmeldung wirklich weg ist; sonst steht da, was falsch war.
 async function submitChangePassword() {
   const cur = document.getElementById('chpw-current').value;
   const nw = document.getElementById('chpw-new').value;
   const st = document.getElementById('chpw-status');
-  if (!cur || !nw) {
-    st.textContent = t('chpw.required');
-    st.style.color = 'red';
-    return;
-  }
-  if (nw.length < 8) {
-    st.textContent = t('chpw.minLength');
-    st.style.color = 'red';
-    return;
-  }
+  const sag = (key, ok) => {
+    st.textContent = key;
+    st.style.color = ok ? 'var(--c-green-dark)' : 'var(--rot)';
+  };
+  if (!cur || !nw) return sag(t('chpw.required'));
+  if (nw.length < 8) return sag(t('chpw.minLength'));
   try {
-    const r = await authFetch('/api/auth/password', {
+    const r = await fetch('/api/auth/password', {
       method: 'PATCH',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ currentPassword: cur, newPassword: nw })
     });
     if (!r.ok) {
       const d = await r.json().catch(() => ({}));
-      st.textContent = d.error || 'Failed';
-      st.style.color = 'red';
-      return;
+      if (r.status === 401 && d.error === 'unauthorized') {
+        window.location.href = '/login.html';
+        return;
+      }
+      if (r.status === 401) return sag(t('chpw.wrongCurrent'));
+      if (r.status === 429) return sag(t('chpw.tooMany'));
+      return sag(t('common.error') + (d.error ? ': ' + d.error : ''));
     }
-    st.textContent = t('chpw.success');
-    st.style.color = 'green';
+    sag(t('chpw.success'), true);
     setTimeout(() => hideChangePasswordModal(), 1500);
   } catch (e) {
-    st.textContent = t('common.error') + ': ' + e.message;
-    st.style.color = 'red';
+    sag(t('common.error') + ': ' + e.message);
   }
 }
 
@@ -40727,6 +40748,10 @@ function initEventListeners() {
   $('btn-43').addEventListener('click', doLogout);
   // Unten im Menü, für jeden. Erst die Frage nach ungespeicherter Arbeit, wie
   // bei jedem Weg von der Seite weg: ein Tipp daneben soll kein Formular kosten.
+  $('sb-passwort').addEventListener('click', () => {
+    sbCloseMobile();
+    showChangePasswordModal();
+  });
   $('sb-logout').addEventListener('click', () => {
     if (mayLeavePage()) doLogout();
   });

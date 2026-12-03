@@ -2632,6 +2632,9 @@ window.LANG['de'] = {
   'chpw.required': 'Beide Felder sind erforderlich.',
   'chpw.minLength': 'Neues Passwort muss mindestens 8 Zeichen haben.',
   'chpw.success': 'Passwort erfolgreich ge\u00e4ndert.',
+  'chpw.wrongCurrent': 'Das aktuelle Passwort stimmt nicht.',
+  'chpw.tooMany': 'Zu viele Versuche. Bitte kurz warten.',
+  'inv.configSaveErr': 'Nicht gespeichert: {err}',
   // Strains
   'strains.saveChanges': '\u00c4nderungen speichern',
   'strains.required': 'Name und K\u00fcrzel sind Pflichtfelder.',

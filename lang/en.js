@@ -2607,6 +2607,9 @@ window.LANG['en'] = {
   'chpw.required': 'Both fields are required.',
   'chpw.minLength': 'New password must be at least 8 characters.',
   'chpw.success': 'Password changed successfully.',
+  'chpw.wrongCurrent': 'The current password is not right.',
+  'chpw.tooMany': 'Too many attempts. Please wait a moment.',
+  'inv.configSaveErr': 'Not saved: {err}',
   // Strains
   'strains.saveChanges': 'Save changes',
   'strains.required': 'Name and abbreviation are required fields.',
