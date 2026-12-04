@@ -20,8 +20,7 @@ const MAX_SESSIONS_PER_USER = 10;
 // The values are muted on purpose. The originals were the full-saturation
 // Tailwind 500s, and two of the three could not be read: as the KPI strip's
 // large bold number on white, #0ea5e9 measures 2.77:1 and #10b981 2.54:1,
-// under the 3:1 that this repository holds large text to elsewhere
-// (test/kpi-kontrast.test.js). These keep the same three hues — a zone stays
+// under the 3:1 that WCAG asks of large text. These keep the same three hues — a zone stays
 // recognisably violet, blue, green — at a third of the saturation, and land on
 // 4.20 / 4.22 / 4.20:1. Matched deliberately: a set where one member measures
 // twice its neighbours reads as one zone shouting.

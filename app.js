@@ -84,27 +84,11 @@ function fmtDtShort(d) {
   if (!(d instanceof Date)) d = new Date(d);
   return String(d.getDate()).padStart(2, '0') + '.' + String(d.getMonth() + 1).padStart(2, '0');
 }
-// Daten auf den Achsen des Dashboards, in der Sprache des Benutzers. Dort
-// standen die Wochentage fest auf Deutsch ("Mo", "Di") und die Monate fest auf
-// Englisch, auch in der jeweils anderen Oberfläche. Den Schlusspunkt, den de-DE
-// anhängt ("28.09."), braucht eine Achse nicht: Deutsch bleibt "Mo 28.09".
+// Tag und Monat auf einer Achse, in der Sprache des Benutzers: "28.09",
+// "28/09". Den Schlusspunkt, den de-DE anhängt ("28.09."), braucht eine Achse
+// nicht.
 function fmtDayMonth(d) {
   return d.toLocaleDateString(loc(), { day: '2-digit', month: '2-digit' }).replace(/\.$/, '');
-}
-// "Mo 28.09", "Mon 28/09", "seg. 28/09"
-function fmtWeekdayDayMonth(d) {
-  return d.toLocaleDateString(loc(), { weekday: 'short' }) + ' ' + fmtDayMonth(d);
-}
-// Monat 0–11, kurz: "Okt", "Oct", "out."
-function fmtMonthShort(m) {
-  return new Date(2000, m, 1).toLocaleDateString(loc(), { month: 'short' });
-}
-function isoWeekNumber(d) {
-  if (!(d instanceof Date)) d = new Date(d);
-  const tmp = new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
-  tmp.setUTCDate(tmp.getUTCDate() + 4 - (tmp.getUTCDay() || 7));
-  const yearStart = new Date(Date.UTC(tmp.getUTCFullYear(), 0, 1));
-  return Math.ceil(((tmp - yearStart) / 864e5 + 1) / 7);
 }
 function t(key, params) {
   const str = (LANG[currentLang] && LANG[currentLang][key]) || (LANG['en'] && LANG['en'][key]) || key;
@@ -206,7 +190,7 @@ let ZONES = [],
   RACK_ZONE = {},
   // id -> full zone object. Built once per applyData / zone edit so callers
   // that need .role / .color / etc. can do an O(1) lookup instead of zones.find().
-  // Hot path: dashboard contam-rate (renderOverviewKPIs) iterated all scan-log
+  // Hot path: the old dashboard's contamination rate iterated all scan-log
   // entries x zones.find() = O(scanLog * zones).
   ZONE_BY_ID = {};
 // batchId -> batch. Same reasoning as ZONE_BY_ID: the dashboard resolved a batch
@@ -538,7 +522,6 @@ function safeColor(c, fallback) {
 
 // ─── AUTH ────────────────────────────────────────────────────
 let currentUser = null;
-let ovPeriod = localStorage.getItem('mp-ov-period') || 'week';
 async function authFetch(url, opts) {
   const r = await fetch(url, opts);
   if (r.status === 401) {
@@ -1994,9 +1977,7 @@ function go(page, btnId) {
     const stab = document.querySelector('#p-settings .stab.active');
     if (stab) stab.click();
   }
-  // The history charts load on first arrival. applyDashMode() used to do this on
-  // the way into Overview mode; the mode is gone and the page is the Overview.
-  // Die Betriebsseite zeichnete sich nie selbst. renderOverviewKPIs() hing an
+  // Die Betriebsseite zeichnete sich nie selbst. Ihre Übersicht hing an
   // der Raumansicht der Chargen-Seite, die es nicht mehr gibt — wer Betrieb oeffnete,
   // sah also, was beim letzten Besuch der Chargen uebrig geblieben war, und beim
   // Neuladen gar nichts. Dieselbe Sache wie bei Arbeitsgaenge (#566), eine Seite
@@ -2060,10 +2041,7 @@ function openStab(page, sub) {
   }
   if (page === 'batch' && sub === 'new') nbEnsureReady();
   if (page === 'batch' && sub === 'substrate') renderSubstrateTab();
-  if (page === 'dash' && sub === 'overview') {
-    renderOverviewKPIs();
-    if (!kpiHistoryData) loadKpiHistory();
-  }
+  if (page === 'dash' && sub === 'overview') renderZahlen();
   if (page === 'dash' && sub === 'harvest') renderHarvests();
   if (page === 'dash' && sub === 'blocks') {
     renderBlockBook();
@@ -2413,11 +2391,11 @@ function refresh() {
     loadLabStock();
     wkPackLaden();
   }
-  // Von Zahlen nur die Übersicht, und nur wenn sie offen ist: vier Diagramme
-  // hinter display:none neu zu bauen ist Arbeit für nichts. Die Ernten zeichnet
-  // ihr Reiter beim Öffnen und confirmHarvest() nach jeder Ernte; das Blockbuch
-  // lädt sich selbst nach (_bbOpen).
-  if (id === 'dash' && dashUebersichtOffen()) renderOverviewKPIs();
+  // Von Zahlen nur die Übersicht, und nur wenn sie offen ist: ihr Verlauf
+  // spielt den Scan-Log neunmal nach, hinter display:none Arbeit für nichts.
+  // Die Ernten zeichnet ihr Reiter beim Öffnen und confirmHarvest() nach jeder
+  // Ernte; das Blockbuch lädt sich selbst nach (_bbOpen).
+  if (id === 'dash' && dashUebersichtOffen()) renderZahlen();
   // Der Scan-Log zeigt, was eben gescannt wurde, auch von anderen: er folgt dem
   // Abgleich. Nur die Zeilen werden ersetzt, Suche und Filter bleiben stehen.
   if (id === 'dash' && dashLogOffen()) renderLog();
@@ -4257,17 +4235,22 @@ const OHNE_PLATZ_AB = '2026-12-01';
 function ohnePlatzZaehlt(b) {
   return !!b && (String(b.created || '') >= OHNE_PLATZ_AB || !!b.createdBy);
 }
-function _buildStatusByBatch() {
+// `bis` (ms): only what had happened by then — entries written later and
+// batches made later are left out. Without it, everything: the cached status
+// getStatus() answers from. The Zahlen trend asks for past Mondays.
+function _buildStatusByBatch(bis) {
   // For each batch, find the last scan-log event per bag. Pre-bucket by
   // batch so we never iterate scanLog more than once. scanLog is ordered
   // by server id (see db.js getScanLog ORDER BY s.id), so a simple
   // forward iteration makes the highest-id entry win for each bag.
+  const spaeter = (zeit) => bis != null && Date.parse(zeit) > bis;
   const lastByBatchBag = new Map(); // batchId -> Map<bagKey, event>
   // Bags that ever had a place: an ADD, MOVE or REMOVE, as in
   // buildLastPlacementByBag, whatever batch the entry names (a contamination
   // report filed by bag only books the bag out without one).
   const gestellt = new Set();
   for (const e of scanLog) {
+    if (spaeter(e.time)) continue;
     if (e.bag && (e.action === 'ADD' || e.action === 'MOVE' || e.action === 'MOVE_BATCH' || e.action === 'REMOVE'))
       gestellt.add(String(e.bag).toUpperCase());
     if (!e.batch) continue;
@@ -4288,7 +4271,7 @@ function _buildStatusByBatch() {
   const neuById = new Map();
   for (const b of batches) {
     typeById.set(b.batchId, b.batchType);
-    if (!ohnePlatzZaehlt(b)) continue;
+    if (!ohnePlatzZaehlt(b) || spaeter(b.created)) continue;
     const neu = (b.bags || []).filter((bag) => !gestellt.has(String(bag).toUpperCase())).length;
     if (neu) neuById.set(b.batchId, neu);
   }
@@ -4413,8 +4396,10 @@ function sorteName(b) {
 // fruiting or contamination room: grain is spawn, a block is incubating. Before
 // #891 the app booked new blocks into their incubation room on its own, and
 // they counted there from the first day.
-function _stageBagsOf(b) {
-  const { c, neu } = getStatus(b.batchId);
+// `status` is getStatus()'s answer unless the caller has one of its own: the
+// Zahlen trend replays the scan log to a past Monday (zlBloeckeAm).
+function _stageBagsOf(b, status = getStatus(b.batchId)) {
+  const { c, neu } = status;
   const out = { spawn: 0, incubation: 0, fruiting: 0, contaminated: 0 };
   for (const z of zones) {
     const n = c[z.id] || 0;
@@ -4598,1048 +4583,332 @@ function sorteRollup() {
   return out;
 }
 
-function renderOverviewKPIs() {
-  const weekEl = document.getElementById('ov-kpi-week');
-  const substratesEl = document.getElementById('ov-kpi-substrates');
-  const qualEl = document.getElementById('ov-kpi-quality');
-  if (!weekEl || !qualEl) return;
+// ─── ZAHLEN ──────────────────────────────────────────────────
+// Was da ist, je Sorte, was diese Woche getan wurde und wie sich die Blöcke
+// über acht Wochen bewegt haben.
+//
+// Hier standen vorher Ernte-Kennzahlen, ein Schalter für Woche, Monat und Jahr
+// und zehn Diagramme. Geerntet wird kaum gebucht, also waren die meisten leer,
+// und die Zahlen, nach denen der Betrieb fragt (wie viel Körnerbrut, wie viele
+// Blöcke wo), standen auf drei anderen Seiten.
+//
+// Alles kommt aus Daten, die die App schon hat: sorteRollup() für die Blöcke,
+// _grainKgOf() für die Körnerbrut, die Kulturen für das Labor, Chargen,
+// Substrat-Ansätze und der Scan-Log für die Woche. Der Verlauf spielt den
+// Scan-Log zu jedem Montag nach, mit derselben Regel wie getStatus(); die
+// täglichen KPI-Schnappschüsse zählen Beutel nach Raum statt nach Charge und
+// sagten darum am selben Tag eine andere Zahl als die Kachel darüber.
 
-  applyOvPeriod();
-
-  const now = Date.now();
-  const nowDate = new Date();
-
-  // Period start based on selected period
-  let periodStart;
-  if (ovPeriod === 'week') {
-    // Monday of the current week (Mon–Sun)
-    periodStart = new Date(nowDate);
-    periodStart.setDate(periodStart.getDate() - ((periodStart.getDay() + 6) % 7));
-    periodStart.setHours(0, 0, 0, 0);
-  } else if (ovPeriod === 'month') periodStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
-  else periodStart = new Date(nowDate.getFullYear(), 0, 1);
-
-  // ── PRODUCTION ─────────────────────────────────────────────
-  // 1. Bags created
-  const bagsCreated = batches.filter((b) => new Date(b.created) >= periodStart).reduce((s, b) => s + (b.qty || 0), 0);
-
-  // 2. Grain used (kg) — from inventory log
-  const grainUsed = (inventory.log || [])
-    .filter((e) => e.mat === 'grain' && e.type === 'batch' && new Date(e.time) >= periodStart)
-    .reduce((s, e) => s + Math.abs(e.deltaKg || 0), 0);
-
-  // 3. Harvest (kg)
-  const periodHarvests = harvests.filter((h) => new Date(h.time) >= periodStart);
-  const periodHarvestKg = periodHarvests.reduce((s, h) => s + (h.grams || 0), 0) / 1000;
-
-  // 4. Substrate used (kg) — hardwood and wheat bran tracked separately
-  let hardwoodUsed = 0,
-    wheatbranUsed = 0;
-  (inventory.log || []).forEach((e) => {
-    if (e.type !== 'batch' || new Date(e.time) < periodStart) return;
-    if (e.mat === 'hardwood') hardwoodUsed += Math.abs(e.deltaKg || 0);
-    else if (e.mat === 'wheatbran') wheatbranUsed += Math.abs(e.deltaKg || 0);
-  });
-
-  // ── QUALITY & EFFICIENCY ──────────────────────────────────
-  // 5. Avg yield per bag (g) — all-time + period comparison
-  const uniqueHarvestedBags = new Set(harvests.map((h) => h.bag)).size;
-  const avgYield =
-    uniqueHarvestedBags > 0 ? Math.round(harvests.reduce((s, h) => s + (h.grams || 0), 0) / uniqueHarvestedBags) : 0;
-  // Period yield: avg grams per unique bag harvested in selected period
-  const periodBags = new Set(periodHarvests.map((h) => h.bag));
-  const periodYield =
-    periodBags.size > 0 ? Math.round(periodHarvests.reduce((s, h) => s + (h.grams || 0), 0) / periodBags.size) : 0;
-  const yieldDelta = avgYield > 0 && periodYield > 0 ? periodYield - avgYield : null;
-  // periodSub = label for the selected period ("This week"/"This month"/…).
-  // Declared here (not further down) because yieldSub below references it —
-  // a later `const` would throw a temporal-dead-zone ReferenceError and abort
-  // the whole render whenever there is a harvest in the period.
-  const periodSub = t('dash.ov.period' + ovPeriod.charAt(0).toUpperCase() + ovPeriod.slice(1));
-  let yieldSub = t('dash.ov.perBag');
-  if (periodYield > 0) {
-    const arrow = yieldDelta > 0 ? '↑' : yieldDelta < 0 ? '↓' : '=';
-    const color = yieldDelta > 0 ? 'var(--c-green-dark)' : yieldDelta < 0 ? 'var(--c-red-dark)' : '';
-    yieldSub = periodSub + ': ' + periodYield + 'g <span style="color:' + color + '">' + arrow + '</span>';
+// Bestand je Sorte. Körnerbrut in kg, getrennt nach fertig (Reifedatum
+// erreicht, wie auf der Chargenliste: _grFertig) und wachsend; Blöcke in
+// Beuteln. Eine Sorte im Programm, von der nichts da ist, steht mit Nullen da:
+// auch das ist eine Antwort.
+function zlBestand() {
+  const sorten = new Map();
+  for (const r of sorteRollup()) {
+    sorten.set(r.key, {
+      key: r.key,
+      name: r.name,
+      imProgramm: r.imProgramm,
+      fertig: 0,
+      waechst: 0,
+      incubation: r.incubation,
+      fruiting: r.fruiting
+    });
   }
-
-  // 6. Contamination rate (%)
-  // I-13: numerator must be a subset of the denominator. addedBags is the
-  // set of bags that ever had an ADD; contamBagSet only counts bags that
-  // both had an ADD AND were moved to a contaminated zone. Without this
-  // intersection a MOVE-only contaminated bag (e.g. an auto-MOVE from a
-  // contamination report on a bag that pre-dated explicit ADD tracking)
-  // would push the percentage above 100.
-  const addedBags = new Set(scanLog.filter((e) => e.action === 'ADD' && e.bag).map((e) => e.bag));
-  const allBagsPlaced = addedBags.size;
-  const contamBagSet = new Set();
-  scanLog.forEach((e) => {
-    if (!e.to || !e.bag) return;
-    if (!addedBags.has(e.bag)) return;
-    const z = ZONE_BY_ID[toZone(e.to)];
-    if (z && z.role === 'contaminated') contamBagSet.add(e.bag);
-  });
-  const contamRate = allBagsPlaced > 0 ? +((contamBagSet.size / allBagsPlaced) * 100).toFixed(1) : 0;
-  // The -dark variants, not the mid tones. `card()` puts this colour on two
-  // things: the 24px value, which sits on the white card, and the icon glyph,
-  // which sits on the tinted chip beside it. The mid tones fail both — green
-  // reads 2.3:1 on white against the 3.0 large text needs, amber 2.1, and as
-  // glyphs on their own -light backgrounds 2.1 and 1.9 against the same 3.0 for
-  // non-text. The six cards either side of these two are hand-picked darks
-  // between 3.7 and 6.4, so the two quality KPIs were the washed-out pair in a
-  // row of eight. Red is moved with them: at 3.8 it passes, but leaving it mid
-  // while its two siblings go dark makes the worst state the palest of the
-  // three. The -dark family lands 7.1-8.3 on white and 6.4-6.8 on the chips.
-  const contamColor =
-    contamRate === 0 ? 'var(--c-green-dark)' : contamRate <= 5 ? 'var(--c-amber-dark)' : 'var(--c-red-dark)';
-  const contamBg =
-    contamRate === 0 ? 'var(--c-green-light)' : contamRate <= 5 ? 'var(--c-amber-light)' : 'var(--c-red-light)';
-
-  // 7. Days without contamination (streak)
-  const contamEvents = scanLog.filter((e) => {
-    if (!e.to || !e.bag) return false;
-    const z = ZONE_BY_ID[toZone(e.to)];
-    return z && z.role === 'contaminated';
-  });
-  let daysSinceContam = null,
-    daysSinceLabel = '';
-  if (contamEvents.length === 0) {
-    daysSinceContam = batches.length > 0 ? Math.floor((now - new Date(batches[0].created)) / 864e5) : null;
-    daysSinceLabel = t('dash.ov.neverContam');
-  } else {
-    daysSinceContam = Math.floor((now - new Date(contamEvents[contamEvents.length - 1].time)) / 864e5);
-    daysSinceLabel = daysSinceContam === 1 ? t('dash.ov.dayAgo') : t('dash.ov.daysAgo', { n: daysSinceContam });
+  for (const b of batches) {
+    if (b.batchType !== 'grain') continue;
+    const s = sorten.get(sorteKey(b));
+    if (!s) continue;
+    if (_grFertig(b)) s.fertig += _grainKgOf(b);
+    else s.waechst += _grainKgOf(b);
   }
-  // Same three states, same card, same reason — see contamColor above.
-  const streakColor =
-    daysSinceContam === null
-      ? 'var(--c-text-muted)'
-      : daysSinceContam >= 14
-        ? 'var(--c-green-dark)'
-        : daysSinceContam >= 7
-          ? 'var(--c-amber-dark)'
-          : 'var(--c-red-dark)';
-  const streakBg =
-    daysSinceContam === null
-      ? 'var(--c-bg)'
-      : daysSinceContam >= 14
-        ? 'var(--c-green-light)'
-        : daysSinceContam >= 7
-          ? 'var(--c-amber-light)'
-          : 'var(--c-red-light)';
-
-  // 8. Flush 2+ bags (bags that have had ≥2 harvests logged)
-  const bagFlushMax = {};
-  harvests.forEach((h) => {
-    if (!bagFlushMax[h.bag] || h.flush > bagFlushMax[h.bag]) bagFlushMax[h.bag] = h.flush || 1;
-  });
-  const flush2Plus = Object.values(bagFlushMax).filter((f) => f >= 2).length;
-
-  // ── HELPER ────────────────────────────────────────────────
-  function card(icon, value, label, sub, accentColor, accentBg) {
-    return `<div class="ov-kpi-card">
-      <div class="ov-kpi-icon" style="color:${accentColor};background:${accentBg}">${icon}</div>
-      <div class="ov-kpi-body">
-        <div class="ov-kpi-value" style="color:${accentColor}">${value}</div>
-        <div class="ov-kpi-label">${label}</div>
-        ${sub ? `<div class="ov-kpi-sub">${sub}</div>` : ''}
-      </div>
-    </div>`;
+  for (const m of mushroomStrains || []) {
+    if (m.imProgramm === false || _strainKeys(m).some((k) => sorten.has(k))) continue;
+    sorten.set('id:' + m.id, {
+      key: 'id:' + m.id,
+      name: m.name,
+      imProgramm: true,
+      fertig: 0,
+      waechst: 0,
+      incubation: 0,
+      fruiting: 0
+    });
   }
+  const summe = { fertig: 0, waechst: 0, incubation: 0, fruiting: 0 };
+  for (const s of sorten.values()) for (const k in summe) summe[k] += s[k];
+  return { sorten: [...sorten.values()], summe };
+}
 
-  const fmtKg = (v) => (v >= 10 ? Math.round(v) + 'kg' : v.toFixed(1) + 'kg');
+// Kulturen im Labor, je Art: was da ist und nicht in der Forschung steht
+// (_kbBestand), wie auf der Laborseite.
+function zlKulturen() {
+  const n = {};
+  for (const k of KB_ARTEN) n[k] = 0;
+  for (const c of cultures || []) if (_kbBestand(c) && n[c.type] !== undefined) n[c.type]++;
+  return n;
+}
 
-  // Icons
-  const iconBag = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 2L3 6v14a2 2 0 002 2h14a2 2 0 002-2V6l-3-4z"/><line x1="3" y1="6" x2="21" y2="6"/><path d="M16 10a4 4 0 01-8 0"/></svg>`;
-  const iconGrain = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a10 10 0 110 20A10 10 0 0112 2z"/><path d="M12 6v12M8 8l4 4 4-4M8 16l4-4 4 4"/></svg>`;
-  const iconHarvest = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2L2 7l10 5 10-5-10-5z"/><path d="M2 17l10 5 10-5"/><path d="M2 12l10 5 10-5"/></svg>`;
-  const iconSubstrate = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/></svg>`;
-  const iconYield = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>`;
-  const iconContam = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>`;
-  const iconStreak = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>`;
-  const iconFlush = `<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="1 4 1 10 7 10"/><path d="M3.51 15a9 9 0 102.13-9.36L1 10"/></svg>`;
+// Ein Beutel ist kontaminiert gemeldet, wenn sein Eintrag den Grund trägt, den
+// die Meldung schreibt (contam_…), oder ihn in einen Kontaminationsraum stellt
+// (so buchten ältere Meldungen).
+const _zlKontaminiert = (e) =>
+  (typeof e.reason === 'string' && e.reason.startsWith('contam')) || (e.action !== 'REMOVE' && isContamLoc(e.to));
 
-  const periodLabel = document.getElementById('ov-period-label');
-  if (periodLabel) periodLabel.textContent = periodSub;
+// Wie viel Körnerbrut eine Charge beim Ansetzen war, in kg: jedes Glas mit
+// seinem Gewicht, sonst dem der Charge, sonst 3 kg — dasselbe Maß wie
+// _grainKgOf(), nur für alle Gläser, nicht für die, die noch da sind.
+function _zlKornKg(b) {
+  const kg = (bag) => {
+    const w = b.bagWeights && b.bagWeights[bag];
+    if (Number.isFinite(w)) return w;
+    return Number.isFinite(b.bagKg) ? b.bagKg : 3;
+  };
+  if (b.bags && b.bags.length) return b.bags.reduce((s, bag) => s + kg(bag), 0);
+  return (b.qty || 0) * (Number.isFinite(b.bagKg) ? b.bagKg : 3);
+}
 
-  weekEl.innerHTML = [
-    card(iconBag, bagsCreated || '0', t('dash.ov.bagsCreated'), periodSub, '#2d6a4f', '#e6f2ec'),
-    card(
-      iconHarvest,
-      periodHarvestKg > 0 ? fmtKg(periodHarvestKg) : '—',
-      t('dash.ov.harvestThisWeek'),
-      periodHarvests.length + ' ' + t('dash.ov.harvests'),
-      '#c2703e',
-      '#faf0e6'
+// Was seit `seit` (dem Montag dieser Woche) getan wurde. Umgezogen zählt jeden
+// Beutel einmal, wie oft er auch ging, und nur die Umzüge, die jemand gescannt
+// hat: ein Eintrag mit Grund ist eine Meldung, ein Rückgängig oder eine
+// Umbuchung der App, kein Umzug.
+function zlWoche(seit) {
+  const ab = seit.getTime();
+  const neu = (x) => Date.parse(x.created) >= ab;
+  const beutel = (b) => b.qty || (b.bags || []).length;
+  const bloecke = batches.filter((b) => b.batchType !== 'grain' && neu(b));
+  const korn = batches.filter((b) => b.batchType === 'grain' && neu(b));
+  const mix = (_sbList || []).filter(neu);
+  const typ = new Map(batches.map((b) => [b.batchId, b.batchType]));
+  const umgezogen = new Set();
+  const kontam = new Map();
+  for (const e of scanLog) {
+    if (!e.bag || !(Date.parse(e.time) >= ab)) continue;
+    const bag = String(e.bag).toUpperCase();
+    if (_zlKontaminiert(e)) kontam.set(bag, typ.get(e.batch));
+    else if (e.action === 'MOVE' && !e.reason) umgezogen.add(bag);
+  }
+  let kontamKorn = 0;
+  for (const bt of kontam.values()) if (bt === 'grain') kontamKorn++;
+  return {
+    bloecke: bloecke.reduce((s, b) => s + beutel(b), 0),
+    bloeckeChargen: bloecke.length,
+    korn: korn.reduce((s, b) => s + beutel(b), 0),
+    kornKg: korn.reduce((s, b) => s + _zlKornKg(b), 0),
+    mix: mix.length,
+    mixKg: mix.reduce((s, x) => s + (Number(x.targetKg) || 0), 0),
+    umgezogen: umgezogen.size,
+    kontam: kontam.size,
+    kontamKorn,
+    kontamBloecke: kontam.size - kontamKorn
+  };
+}
+
+// Blöcke in Inkubation und in Fruchtung, wie sie zum Zeitpunkt `bis` (ms)
+// standen: der Scan-Log bis dahin, durch dieselbe Regel wie getStatus().
+function zlBloeckeAm(bis) {
+  const status = _buildStatusByBatch(bis);
+  const out = { incubation: 0, fruiting: 0 };
+  for (const b of batches) {
+    if (b.batchType === 'grain') continue;
+    const s = status.get(b.batchId);
+    if (!s) continue;
+    const st = _stageBagsOf(b, s);
+    out.incubation += st.incubation;
+    out.fruiting += st.fruiting;
+  }
+  return out;
+}
+
+// Die Punkte des Verlaufs: die Montage der letzten acht Wochen, der älteste
+// zuerst. Der letzte Punkt danach ist jetzt.
+function zlMontage(jetzt) {
+  const mo = getWeekStart(jetzt);
+  const out = [];
+  for (let w = 7; w >= 0; w--) {
+    const d = new Date(mo);
+    d.setDate(d.getDate() - 7 * w);
+    out.push(d);
+  }
+  return out;
+}
+
+// "+12 seit Montag", "−8 seit Montag", "wie am Montag".
+function _zlSeitMontag(d) {
+  if (!d) return t('zl.sameAsMonday');
+  return t('zl.sinceMonday', { n: (d > 0 ? '+' : '−') + Math.abs(d) });
+}
+
+function _zlKachel(art, zahl, was, dazu) {
+  return (
+    `<div class="zl-kachel zl-${art}">` +
+    `<div class="zl-zahl">${esc(zahl)}</div>` +
+    `<div class="zl-was">${esc(was)}</div>` +
+    (dazu ? `<div class="zl-dazu">${esc(dazu)}</div>` : '') +
+    '</div>'
+  );
+}
+
+function _zlKorn(s) {
+  const kg = _kgText(s.fertig + s.waechst);
+  if (!s.waechst) return esc(kg);
+  return `${esc(kg)}<small>${esc(t('zl.grainGrowing', { kg: _kgText(s.waechst) }))}</small>`;
+}
+
+function _zlSortenHtml(sorten) {
+  const imProgramm = sorten.filter((s) => s.imProgramm);
+  const aus = sorten.filter((s) => !s.imProgramm && s.fertig + s.waechst + s.incubation + s.fruiting > 0);
+  if (!imProgramm.length && !aus.length) return `<p class="empty">${esc(t('zl.noSorten'))}</p>`;
+  const zeile = (name, s, klasse, unter) =>
+    `<tr${klasse ? ` class="${klasse}"` : ''}><th scope="row">${esc(name)}` +
+    (unter ? `<small>${esc(unter)}</small>` : '') +
+    `</th><td>${_zlKorn(s)}</td><td>${s.incubation}</td><td>${s.fruiting}</td></tr>`;
+  const rows = imProgramm
+    .sort((a, b) => String(a.name).localeCompare(String(b.name), loc()))
+    .map((s) => zeile(s.name, s));
+  if (aus.length) {
+    const sum = { fertig: 0, waechst: 0, incubation: 0, fruiting: 0 };
+    for (const s of aus) for (const k in sum) sum[k] += s[k];
+    const namen = aus
+      .map((s) => s.name)
+      .sort((a, b) => String(a).localeCompare(String(b), loc()))
+      .join(', ');
+    rows.push(zeile(t('zl.outOfProgramme'), sum, 'zl-aus', namen));
+  }
+  return (
+    '<table class="zl-tab"><thead><tr>' +
+    `<th scope="col">${esc(t('zl.th.sorte'))}</th>` +
+    `<th scope="col">${esc(t('zl.th.grain'))}</th>` +
+    `<th scope="col">${esc(t('zl.th.inc'))}</th>` +
+    `<th scope="col">${esc(t('zl.th.fruit'))}</th>` +
+    `</tr></thead><tbody>${rows.join('')}</tbody></table>`
+  );
+}
+
+function _zlWocheHtml(w) {
+  const zeile = (was, wert, klasse, dazu) =>
+    `<li${klasse ? ` class="${klasse}"` : ''}><span class="zl-w-was">${esc(was)}</span>` +
+    `<span class="zl-w-wert">${esc(wert)}` +
+    (dazu ? `<small>${esc(dazu)}</small>` : '') +
+    '</span></li>';
+  return (
+    '<ul class="zl-woche">' +
+    zeile(t('zl.w.blocks'), tp('zl.bags', w.bloecke), '', w.bloeckeChargen ? tp('zl.batches', w.bloeckeChargen) : '') +
+    zeile(t('zl.w.grain'), tp('zl.bags', w.korn) + ' · ' + _kgText(w.kornKg)) +
+    zeile(t('zl.w.substrate'), tp('zl.mixes', w.mix) + ' · ' + _kgText(w.mixKg)) +
+    zeile(t('zl.w.moved'), tp('zl.bags', w.umgezogen)) +
+    zeile(
+      t('zl.w.contam'),
+      tp('zl.bags', w.kontam),
+      w.kontam ? 'rot' : '',
+      w.kontam ? t('zl.contamSplit', { b: w.kontamBloecke, g: w.kontamKorn }) : ''
+    ) +
+    '</ul>'
+  );
+}
+
+function renderZahlen() {
+  const jetztEl = document.getElementById('zl-jetzt');
+  if (!jetztEl) return;
+  const jetzt = new Date();
+  const { sorten, summe } = zlBestand();
+  const montage = zlMontage(jetzt);
+  const montag = montage[montage.length - 1];
+  const amMontag = zlBloeckeAm(montag.getTime());
+  const kult = zlKulturen();
+  const kultSumme = KB_ARTEN.reduce((s, k) => s + kult[k], 0);
+  const kornDazu = [t('zl.grainReady', { kg: _kgText(summe.fertig) })];
+  if (summe.waechst) kornDazu.push(t('zl.grainGrowing', { kg: _kgText(summe.waechst) }));
+  jetztEl.innerHTML = [
+    _zlKachel('korn', _kgText(summe.fertig + summe.waechst), t('zl.grain'), kornDazu.join(' · ')),
+    _zlKachel(
+      'myzel',
+      String(summe.incubation),
+      t('zl.incubation'),
+      _zlSeitMontag(summe.incubation - amMontag.incubation)
     ),
-    card(iconFlush, flush2Plus || '0', t('dash.ov.flush2Plus'), t('dash.ov.bagsOnSecondFlush'), '#3a7d7b', '#e6f2f1'),
-    card(iconYield, avgYield > 0 ? avgYield + 'g' : '—', t('dash.ov.avgYield'), yieldSub, '#5a8a32', '#eef4e5')
-  ].join('');
-
-  if (substratesEl)
-    substratesEl.innerHTML = [
-      card(
-        iconGrain,
-        grainUsed > 0 ? fmtKg(grainUsed) : '—',
-        t('dash.ov.grainUsed'),
-        t('dash.ov.fromBatches'),
-        '#6b7c3f',
-        '#f0f2e6'
-      ),
-      card(
-        iconSubstrate,
-        hardwoodUsed > 0 ? fmtKg(hardwoodUsed) : '—',
-        t('dash.ov.hardwoodUsed'),
-        t('dash.ov.fromBatches'),
-        '#8b5e3c',
-        '#f5ede6'
-      ),
-      card(
-        iconSubstrate,
-        wheatbranUsed > 0 ? fmtKg(wheatbranUsed) : '—',
-        t('dash.ov.wheatbranUsed'),
-        t('dash.ov.fromBatches'),
-        // Was #c9a227, the one card in this row that had been picked for its
-        // hue rather than its weight: 2.4:1 on the card and 2.2:1 as a glyph on
-        // its own chip, where its six neighbours run 3.7 to 6.4. Same gold, taken
-        // down to 4.7 — which lands it between the olive at 4.6 and the teal at
-        // 4.8, so the row reads as one set instead of six numbers and a faint one.
-        '#8f6f16',
-        '#faf5e0'
-      )
-    ].join('');
-
-  qualEl.innerHTML = [
-    card(
-      iconContam,
-      contamRate + '%',
-      t('dash.ov.contamRate'),
-      contamBagSet.size + ' / ' + allBagsPlaced + ' ' + t('dash.ov.bags'),
-      contamColor,
-      contamBg
-    ),
-    card(
-      iconStreak,
-      daysSinceContam !== null ? daysSinceContam : t('dash.ov.na'),
-      t('dash.ov.daysSinceContam'),
-      daysSinceLabel,
-      streakColor,
-      streakBg
+    _zlKachel('hut', String(summe.fruiting), t('zl.fruiting'), _zlSeitMontag(summe.fruiting - amMontag.fruiting)),
+    _zlKachel(
+      'labor',
+      String(kultSumme),
+      t('zl.cultures'),
+      KB_ARTEN.filter((k) => kult[k])
+        .map((k) => kult[k] + ' ' + t(KB_KURZ[k]))
+        .join(' · ')
     )
   ].join('');
-
-  renderOverviewCharts(periodStart);
+  const sortenEl = document.getElementById('zl-sorten');
+  if (sortenEl) sortenEl.innerHTML = _zlSortenHtml(sorten);
+  const wocheEl = document.getElementById('zl-woche');
+  if (wocheEl) wocheEl.innerHTML = _zlWocheHtml(zlWoche(montag));
+  const seitEl = document.getElementById('zl-woche-seit');
+  if (seitEl) seitEl.textContent = t('zl.weekSince', { date: fmtDayMonth(montag) });
+  // Die Montage aus dem Scan-Log, der letzte Punkt die Zahl der Kacheln.
+  const punkte = montage.map((d) => zlBloeckeAm(d.getTime()));
+  punkte.push({ incubation: summe.incubation, fruiting: summe.fruiting });
+  zlVerlaufZeichnen(montage.map((d) => fmtDayMonth(d)).concat(t('zl.today')), punkte);
 }
 
-let ovChartHarvestInst = null,
-  ovChartSpeciesInst = null,
-  ovChartSubstrateInst = null,
-  ovChartBagsInst = null;
+// Eine Farbe des Stylesheets für Chart.js, das keine var() lesen kann.
+function _zlFarbe(name) {
+  return window.getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
 
-function renderOverviewCharts(periodStart) {
-  // P-02: Chart.js is lazy-loaded. If the idle preload hasn't fired yet,
-  // skip this render and re-fire once the lib is ready. The page is fully
-  // usable in the meantime — just no charts. (renderOverviewCharts is
-  // already a no-op when the canvases aren't in the DOM, so callers don't
-  // need their own guard.)
+let _zlChart = null;
+function zlVerlaufZeichnen(labels, punkte) {
+  const el = document.getElementById('zl-verlauf');
+  if (!el) return;
+  // Chart.js lädt erst bei Bedarf (loadVendorLibs). Bis dahin steht der Rest
+  // der Seite schon da.
   if (typeof Chart === 'undefined') {
-    loadVendorLibs().then(() => renderOverviewCharts(periodStart));
+    loadVendorLibs().then(() => zlVerlaufZeichnen(labels, punkte));
     return;
   }
-  const nowDate = new Date();
-  const periodHarvests = harvests.filter((h) => new Date(h.time) >= periodStart);
-  // A day key is a local date; new Date('2026-09-28') would read it as UTC.
-  const dayOf = (k) => new Date(k + 'T00:00:00');
-
-  // ── Helpers: build time buckets depending on period ──────
-  function buildTimeBuckets() {
-    if (ovPeriod === 'week') {
-      // Full week Mon–Sun (7 days)
-      const days = [];
-      const cur = new Date(periodStart);
-      for (let i = 0; i < 7; i++) {
-        days.push(localDateStr(cur));
-        cur.setDate(cur.getDate() + 1);
-      }
-      return { keys: days, label: (k) => fmtWeekdayDayMonth(dayOf(k)), groupKey: (d) => localDateStr(d) };
-    }
-    if (ovPeriod === 'month') {
-      // Full month 1st to last day
-      const days = [];
-      const cur = new Date(periodStart);
-      const lastDay = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0);
-      while (cur <= lastDay) {
-        days.push(localDateStr(cur));
-        cur.setDate(cur.getDate() + 1);
-      }
-      return { keys: days, label: (k) => fmtDayMonth(dayOf(k)), groupKey: (d) => localDateStr(d) };
-    }
-    // year — monthly buckets Jan–Dec
-    const mKeys = Array.from({ length: 12 }, (_, i) => `${nowDate.getFullYear()}-${String(i + 1).padStart(2, '0')}`);
-    return {
-      keys: mKeys,
-      label: (k) => fmtMonthShort(parseInt(k.split('-')[1]) - 1),
-      groupKey: (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`
-    };
-  }
-  const { keys, label, groupKey } = buildTimeBuckets();
-
-  // ── Chart titles ─────────────────────────────────────────
-  const harvestLabel = document.getElementById('ov-chart-harvest-label');
-  const speciesLabel = document.getElementById('ov-chart-species-label');
-  const substrateLabel = document.getElementById('ov-chart-substrate-label');
-  const bagsLabel = document.getElementById('ov-chart-bags-label');
-  if (ovPeriod === 'week') {
-    if (harvestLabel) harvestLabel.textContent = t('dash.ov.dailyHarvest') || 'Daily harvest';
-    if (substrateLabel) substrateLabel.textContent = t('dash.ov.weeklySubstrate') || 'Substrate usage';
-    if (bagsLabel) bagsLabel.textContent = t('dash.ov.bagsCreated') || 'Bags created';
-  } else if (ovPeriod === 'month') {
-    if (harvestLabel) harvestLabel.textContent = t('dash.ov.dailyHarvest') || 'Daily harvest';
-    if (substrateLabel) substrateLabel.textContent = t('dash.ov.weeklySubstrate') || 'Substrate by week';
-    if (bagsLabel) bagsLabel.textContent = t('dash.ov.bagsCreated') || 'Bags created';
-  } else {
-    if (harvestLabel) harvestLabel.textContent = t('dash.ov.monthlyHarvest') || 'Monthly harvest';
-    if (substrateLabel) substrateLabel.textContent = t('dash.ov.weeklySubstrate') || 'Substrate by month';
-    if (bagsLabel) bagsLabel.textContent = t('dash.ov.monthlyBags') || 'Bags created by month';
-  }
-  if (speciesLabel) speciesLabel.textContent = t('dash.harvestBySpecies') || 'Harvest by species (kg)';
-
-  // ── 1. Harvest over time ─────────────────────────────────
-  const c1 = document.getElementById('ov-chart-harvest');
-  if (c1) {
-    const harvestMap = {};
-    periodHarvests.forEach((h) => {
-      const k = groupKey(new Date(h.time));
-      harvestMap[k] = (harvestMap[k] || 0) + (h.grams || 0);
+  const reihen = [
+    { label: t('zl.trendInc'), data: punkte.map((p) => p.incubation), farbe: _zlFarbe('--myzel') },
+    { label: t('zl.trendFruit'), data: punkte.map((p) => p.fruiting), farbe: _zlFarbe('--hut') }
+  ];
+  // Bei jedem Abgleich neu gezeichnet, solange die Seite offen ist: nur die
+  // Zahlen tauschen, sonst baut sich das Diagramm jedes Mal sichtbar neu auf.
+  if (_zlChart && _zlChart.canvas === el) {
+    _zlChart.data.labels = labels;
+    reihen.forEach((r, i) => {
+      _zlChart.data.datasets[i].label = r.label;
+      _zlChart.data.datasets[i].data = r.data;
     });
-    if (ovChartHarvestInst) {
-      ovChartHarvestInst.destroy();
-      ovChartHarvestInst = null;
-    }
-    const ctx = c1.getContext('2d');
-    const grad = ctx.createLinearGradient(0, 0, 0, 180);
-    grad.addColorStop(0, 'rgba(194,112,62,0.25)');
-    grad.addColorStop(1, 'rgba(194,112,62,0.02)');
-    const useBar = ovPeriod === 'year';
-    ovChartHarvestInst = new Chart(c1, {
-      type: useBar ? 'bar' : 'line',
-      data: {
-        labels: keys.map((k, i) => label(k, i)),
-        datasets: [
-          {
-            data: keys.map((k) => +((harvestMap[k] || 0) / 1000).toFixed(2)),
-            fill: !useBar,
-            backgroundColor: useBar
-              ? keys.map((k, i) =>
-                  ovPeriod === 'year' && i === nowDate.getMonth() ? '#c2703e' : 'rgba(194,112,62,0.55)'
-                )
-              : grad,
-            borderColor: '#c2703e',
-            borderWidth: 2,
-            pointRadius: keys.length > 20 ? 0 : 3,
-            pointBackgroundColor: '#c2703e',
-            borderRadius: useBar ? 6 : 0,
-            tension: 0.35
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => c.parsed.y.toFixed(2) + 'kg' } } },
-        scales: {
-          y: { ticks: { callback: (v) => v + 'kg', color: '#94a3b8' }, grid: { color: '#e2e8f0' }, beginAtZero: true },
-          x: { ticks: { font: { size: 9 }, color: '#94a3b8', maxTicksLimit: 14 }, grid: { display: false } }
-        }
-      }
-    });
-  }
-
-  // ── 2. Harvest by species ────────────────────────────────
-  const c2 = document.getElementById('ov-chart-species');
-  if (c2) {
-    const bySpecies = {};
-    periodHarvests.forEach((h) => {
-      bySpecies[h.species] = (bySpecies[h.species] || 0) + (h.grams || 0);
-    });
-    const spLabels = Object.keys(bySpecies);
-    const spData = spLabels.map((s) => bySpecies[s] / 1000);
-    if (ovChartSpeciesInst) {
-      ovChartSpeciesInst.destroy();
-      ovChartSpeciesInst = null;
-    }
-    if (!spLabels.length) {
-      const ctx = c2.getContext('2d');
-      ctx.clearRect(0, 0, c2.width, c2.height);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '12px system-ui';
-      ctx.textAlign = 'center';
-      ctx.fillText(t('harvest.noData'), c2.width / 2, 80);
-    } else {
-      const fmtKg = (v) => Math.round(v * 100) / 100 + 'kg';
-      const ctx = c2.getContext('2d');
-      const bgColors = spLabels.map((s) => {
-        const g = ctx.createLinearGradient(0, 0, 0, c2.clientHeight || 180);
-        g.addColorStop(0, spColor(s) + 'ee');
-        g.addColorStop(1, spColor(s) + '55');
-        return g;
-      });
-      const dataLabelPlugin = {
-        id: 'harvestDataLabels',
-        afterDatasetsDraw(chart) {
-          const { ctx: cc, data } = chart;
-          chart.getDatasetMeta(0).data.forEach((bar, i) => {
-            const val = data.datasets[0].data[i];
-            if (!val) return;
-            cc.save();
-            cc.fillStyle = '#475569';
-            cc.font = 'bold 11px system-ui';
-            cc.textAlign = 'center';
-            cc.textBaseline = 'bottom';
-            cc.fillText(fmtKg(val), bar.x, bar.y - 4);
-            cc.restore();
-          });
-        }
-      };
-      ovChartSpeciesInst = new Chart(c2, {
-        type: 'bar',
-        plugins: [dataLabelPlugin],
-        data: {
-          labels: spLabels,
-          datasets: [
-            {
-              data: spData,
-              backgroundColor: bgColors,
-              borderColor: spLabels.map((s) => spColor(s)),
-              borderWidth: 1.5,
-              borderRadius: 8,
-              borderSkipped: false
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          layout: { padding: { top: 22 } },
-          plugins: { legend: { display: false }, tooltip: { callbacks: { label: (c) => fmtKg(c.parsed.y) } } },
-          scales: {
-            y: {
-              ticks: { callback: (v) => fmtKg(v), color: '#94a3b8' },
-              grid: { color: '#e2e8f0' },
-              beginAtZero: true
-            },
-            x: { grid: { display: false }, ticks: { color: '#94a3b8' } }
-          }
-        }
-      });
-    }
-  }
-
-  // ── 3. Substrate usage ───────────────────────────────────
-  const c3 = document.getElementById('ov-chart-substrate');
-  if (c3) {
-    const hwMap = {},
-      wbMap = {},
-      grMap = {};
-    (inventory.log || []).forEach((e) => {
-      if (e.type !== 'batch') return;
-      if (e.mat !== 'hardwood' && e.mat !== 'wheatbran' && e.mat !== 'grain') return;
-      const d = new Date(e.time);
-      if (d < periodStart) return;
-      let k;
-      if (ovPeriod === 'year') {
-        k = groupKey(d);
-      } else {
-        // group by week (Monday)
-        const mon = new Date(d);
-        mon.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-        k = localDateStr(mon);
-      }
-      if (e.mat === 'hardwood') hwMap[k] = (hwMap[k] || 0) + Math.abs(e.deltaKg || 0);
-      else if (e.mat === 'wheatbran') wbMap[k] = (wbMap[k] || 0) + Math.abs(e.deltaKg || 0);
-      else if (e.mat === 'grain') grMap[k] = (grMap[k] || 0) + Math.abs(e.deltaKg || 0);
-    });
-    let subKeys, subLabels;
-    if (ovPeriod === 'year') {
-      subKeys = keys;
-      subLabels = keys.map((k, i) => label(k, i));
-    } else {
-      subKeys = [...new Set([...Object.keys(hwMap), ...Object.keys(wbMap), ...Object.keys(grMap)])].sort();
-      subLabels = subKeys.map((k) => t('dash.ov.weekNo', { n: isoWeekNumber(dayOf(k)) }));
-    }
-    if (ovChartSubstrateInst) {
-      ovChartSubstrateInst.destroy();
-      ovChartSubstrateInst = null;
-    }
-    if (!subKeys.length) {
-      const ctx = c3.getContext('2d');
-      ctx.clearRect(0, 0, c3.width, c3.height);
-      ctx.fillStyle = '#94a3b8';
-      ctx.font = '12px system-ui';
-      ctx.textAlign = 'center';
-      ctx.fillText(t('dash.noHarvestData'), c3.width / 2, 60);
-    } else {
-      ovChartSubstrateInst = new Chart(c3, {
-        type: 'bar',
-        data: {
-          labels: subLabels,
-          datasets: [
-            {
-              label: t('dash.ov.grain'),
-              data: subKeys.map((k) => +(grMap[k] || 0).toFixed(1)),
-              backgroundColor: '#6b7c3f',
-              borderRadius: 5
-            },
-            {
-              label: t('dash.ov.hardwood'),
-              data: subKeys.map((k) => +(hwMap[k] || 0).toFixed(1)),
-              backgroundColor: '#8b5e3c',
-              borderRadius: 5
-            },
-            {
-              label: t('dash.ov.wheatbran'),
-              data: subKeys.map((k) => +(wbMap[k] || 0).toFixed(1)),
-              backgroundColor: '#c9a227',
-              borderRadius: 5
-            }
-          ]
-        },
-        options: {
-          responsive: true,
-          plugins: {
-            legend: { position: 'bottom', labels: { boxWidth: 10, font: { size: 10 } } },
-            tooltip: { callbacks: { label: (c) => c.dataset.label + ': ' + c.parsed.y.toFixed(1) + 'kg' } }
-          },
-          scales: {
-            y: {
-              ticks: { callback: (v) => v + 'kg', color: '#94a3b8' },
-              grid: { color: '#e2e8f0' },
-              beginAtZero: true
-            },
-            x: { ticks: { color: '#94a3b8' }, grid: { display: false } }
-          }
-        }
-      });
-    }
-  }
-
-  // ── 4. Bags created ──────────────────────────────────────
-  const c4 = document.getElementById('ov-chart-bags');
-  if (c4) {
-    const bagMap = {};
-    batches
-      .filter((b) => new Date(b.created) >= periodStart)
-      .forEach((b) => {
-        const k = groupKey(new Date(b.created));
-        bagMap[k] = (bagMap[k] || 0) + (b.qty || 0);
-      });
-    if (ovChartBagsInst) {
-      ovChartBagsInst.destroy();
-      ovChartBagsInst = null;
-    }
-    ovChartBagsInst = new Chart(c4, {
-      type: 'bar',
-      data: {
-        labels: keys.map((k, i) => label(k, i)),
-        datasets: [
-          {
-            data: keys.map((k) => bagMap[k] || 0),
-            backgroundColor: keys.map((k, i) =>
-              ovPeriod === 'year' && i === nowDate.getMonth() ? '#2d6a4f' : 'rgba(45,106,79,0.55)'
-            ),
-            borderRadius: 6
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        plugins: {
-          legend: { display: false },
-          tooltip: { callbacks: { label: (c) => c.parsed.y + ' ' + t('dash.ov.bags') } }
-        },
-        scales: {
-          y: { ticks: { color: '#94a3b8' }, grid: { color: '#e2e8f0' }, beginAtZero: true },
-          x: { ticks: { font: { size: 9 }, color: '#94a3b8', maxTicksLimit: 14 }, grid: { display: false } }
-        }
-      }
-    });
-  }
-}
-
-// ── KPI History (daily snapshot trend charts) ───────────────
-let kpiHistoryData = null;
-let ovHistHarvestInst = null,
-  ovHistPipelineInst = null,
-  ovHistContamInst = null,
-  ovHistStockInst = null;
-
-async function loadKpiHistory() {
-  try {
-    const r = await fetch('/api/kpi-snapshots?limit=90');
-    if (!r.ok) return;
-    const j = await r.json();
-    kpiHistoryData = j.items || [];
-    renderKpiHistory();
-  } catch (e) {
-    console.warn('KPI history load failed', e);
-  }
-}
-
-function renderKpiHistory() {
-  const wrap = document.getElementById('ov-kpi-history');
-  const emptyEl = document.getElementById('ov-history-empty');
-  const chartsEl = document.getElementById('ov-history-charts');
-  if (!wrap) return;
-  // P-02: Chart.js may not be loaded yet (idle preload). Defer.
-  if (typeof Chart === 'undefined') {
-    loadVendorLibs().then(() => renderKpiHistory());
+    _zlChart.update('none');
     return;
   }
-
-  if (!kpiHistoryData || kpiHistoryData.length < 2) {
-    if (emptyEl) emptyEl.style.display = '';
-    if (chartsEl) chartsEl.style.display = 'none';
-    return;
-  }
-  if (emptyEl) emptyEl.style.display = 'none';
-  if (chartsEl) chartsEl.style.display = '';
-
-  // Filter snapshots by the selected overview period + build fixed date range
-  const nowDate = new Date();
-  let periodStart;
-  if (ovPeriod === 'week') {
-    periodStart = new Date(nowDate);
-    periodStart.setDate(periodStart.getDate() - ((periodStart.getDay() + 6) % 7));
-    periodStart.setHours(0, 0, 0, 0);
-  } else if (ovPeriod === 'month') {
-    periodStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
-  } else {
-    periodStart = new Date(nowDate.getFullYear(), 0, 1);
-  }
-  const periodKey = localDateStr(periodStart);
-  const filtered = kpiHistoryData.filter((s) => s.date >= periodKey);
-  if (!filtered.length) {
-    if (emptyEl) emptyEl.style.display = '';
-    if (chartsEl) chartsEl.style.display = 'none';
-    return;
-  }
-
-  // Build lookup + fixed date keys so x-axis always covers the full period
-  const snapshotMap = {};
-  filtered.forEach((s) => {
-    snapshotMap[s.date] = s;
-  });
-
-  const histKeys = []; // date keys for x-axis
-  const histLabels = []; // display labels
-  if (ovPeriod === 'week') {
-    // Mon–Sun (7 days)
-    const cur = new Date(periodStart);
-    for (let i = 0; i < 7; i++) {
-      histKeys.push(localDateStr(cur));
-      histLabels.push(fmtWeekdayDayMonth(cur));
-      cur.setDate(cur.getDate() + 1);
-    }
-  } else if (ovPeriod === 'month') {
-    // 1st to last day of month
-    const cur = new Date(periodStart);
-    const lastDay = new Date(nowDate.getFullYear(), nowDate.getMonth() + 1, 0);
-    while (cur <= lastDay) {
-      histKeys.push(localDateStr(cur));
-      histLabels.push(fmtDayMonth(cur));
-      cur.setDate(cur.getDate() + 1);
-    }
-  } else {
-    // Year — Jan to Dec monthly buckets, use last snapshot per month
-    for (let m = 0; m < 12; m++) {
-      histKeys.push(`${nowDate.getFullYear()}-${String(m + 1).padStart(2, '0')}`);
-      histLabels.push(fmtMonthShort(m));
-    }
-    // Build monthly lookup: last snapshot of each month
-    const monthSnap = {};
-    filtered.forEach((s) => {
-      const mk = s.date.slice(0, 7);
-      monthSnap[mk] = s;
-    });
-    // Override snapshotMap for monthly access
-    histKeys.forEach((mk) => {
-      if (monthSnap[mk]) snapshotMap[mk] = monthSnap[mk];
-    });
-  }
-
-  const snapVal = (key, field) => {
-    const s = snapshotMap[key];
-    return s ? s[field] || 0 : null;
-  };
-
-  const chartOpts = (yLabel, cb, extraOpts) => ({
-    responsive: true,
-    plugins: {
-      legend: { display: true, labels: { boxWidth: 12, font: { size: 11 } } },
-      tooltip: { callbacks: { label: cb || undefined } },
-      ...((extraOpts && extraOpts.plugins) || {})
+  if (_zlChart) _zlChart.destroy();
+  const leise = _zlFarbe('--c-text-muted');
+  const linie = _zlFarbe('--c-border-light');
+  _zlChart = new Chart(el, {
+    type: 'line',
+    data: {
+      labels,
+      datasets: reihen.map((r) => ({
+        label: r.label,
+        data: r.data,
+        borderColor: r.farbe,
+        backgroundColor: r.farbe,
+        borderWidth: 2,
+        pointRadius: 3,
+        tension: 0.25
+      }))
     },
-    scales: {
-      y: {
-        ticks: { color: '#94a3b8', callback: (v) => v + yLabel },
-        grid: { color: '#e2e8f0' },
-        beginAtZero: true,
-        ...(extraOpts && extraOpts.yMax ? { max: extraOpts.yMax } : {})
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      interaction: { mode: 'index', intersect: false },
+      plugins: {
+        legend: { position: 'bottom', labels: { boxWidth: 12, color: leise } }
       },
-      x: {
-        ticks: { color: '#94a3b8', maxRotation: 45, font: { size: 9 } },
-        grid: { display: false },
-        ...(extraOpts && extraOpts.xStacked ? { stacked: true } : {})
+      scales: {
+        y: { beginAtZero: true, ticks: { precision: 0, color: leise }, grid: { color: linie } },
+        x: { ticks: { color: leise }, grid: { display: false } }
       }
     }
   });
-  const lineDs = (label, data, color, fill) => ({
-    label,
-    data,
-    borderColor: color,
-    backgroundColor: fill || color + '33',
-    tension: 0.35,
-    pointRadius: 2,
-    pointBackgroundColor: color,
-    fill: !!fill,
-    spanGaps: true
-  });
-
-  // 1. Harvest chart
-  const c1 = document.getElementById('ov-history-harvest-chart');
-  if (c1) {
-    if (ovHistHarvestInst) {
-      ovHistHarvestInst.destroy();
-      ovHistHarvestInst = null;
-    }
-    ovHistHarvestInst = new Chart(c1, {
-      type: 'line',
-      data: {
-        labels: histLabels,
-        datasets: [
-          lineDs(
-            t('dash.ov.harvestThisWeek'),
-            histKeys.map((k) => {
-              const v = snapVal(k, 'harvest_kg');
-              return v !== null ? +v.toFixed(2) : null;
-            }),
-            '#c2703e',
-            'rgba(194,112,62,0.10)'
-          )
-        ]
-      },
-      options: chartOpts('kg', (c) => c.parsed.y.toFixed(2) + 'kg')
-    });
-  }
-
-  // 2. Pipeline chart — stacked area showing bag counts through stages
-  const c3 = document.getElementById('ov-history-pipeline-chart');
-  if (c3) {
-    if (ovHistPipelineInst) {
-      ovHistPipelineInst.destroy();
-      ovHistPipelineInst = null;
-    }
-    const pipeStages = ['bags_spawn', 'bags_incubation', 'bags_fruiting', 'bags_contaminated'];
-    const pipeFills = [
-      'rgba(124,82,149,0.45)',
-      'rgba(74,127,165,0.45)',
-      'rgba(61,122,74,0.45)',
-      'rgba(176,80,64,0.25)'
-    ];
-    const pipeBorders = ['#7c5295', '#4a7fa5', '#3d7a4a', '#b05040'];
-    const pipeNames = [t('dash.ov.spawn'), t('dash.ov.incubation'), t('dash.ov.fruiting'), t('dash.ov.contaminated')];
-    // Compute absolute bag counts + total line
-    const pipeAbsData = pipeStages.map((stage) =>
-      histKeys.map((k) => {
-        const s = snapshotMap[k];
-        return s ? s[stage] || 0 : null;
-      })
-    );
-    const totalData = histKeys.map((k) => {
-      const s = snapshotMap[k];
-      if (!s) return null;
-      // Contaminated bags are no part of the total; they have their own line.
-      return (s.bags_spawn || 0) + (s.bags_incubation || 0) + (s.bags_fruiting || 0);
-    });
-    ovHistPipelineInst = new Chart(c3, {
-      type: 'line',
-      data: {
-        labels: histLabels,
-        datasets: [
-          ...pipeStages.map((_, i) => ({
-            label: pipeNames[i],
-            data: pipeAbsData[i],
-            borderColor: pipeBorders[i],
-            backgroundColor: pipeFills[i],
-            borderWidth: 1.5,
-            fill: 'origin',
-            tension: 0.35,
-            pointRadius: 0,
-            spanGaps: true,
-            order: pipeStages.length - i
-          })),
-          {
-            label: 'Total',
-            data: totalData,
-            borderColor: '#555',
-            backgroundColor: 'transparent',
-            borderWidth: 2,
-            borderDash: [5, 3],
-            tension: 0.35,
-            pointRadius: 2,
-            pointBackgroundColor: '#555',
-            fill: false,
-            spanGaps: true,
-            order: 0
-          }
-        ]
-      },
-      options: {
-        responsive: true,
-        plugins: {
-          legend: { display: true, labels: { boxWidth: 12, font: { size: 11 } } },
-          tooltip: {
-            mode: 'index',
-            callbacks: {
-              label: (c) => c.dataset.label + ': ' + c.parsed.y + ' ' + t('dash.ov.bags'),
-              footer: (items) => {
-                const total = items.find((i) => i.dataset.label === 'Total');
-                return total ? '─── Total: ' + total.parsed.y + ' bags' : '';
-              }
-            }
-          }
-        },
-        interaction: { mode: 'index', intersect: false },
-        scales: {
-          y: { stacked: false, ticks: { color: '#94a3b8' }, grid: { color: '#e2e8f0' }, beginAtZero: true },
-          x: { ticks: { color: '#94a3b8', font: { size: 9 } }, grid: { display: false } }
-        }
-      }
-    });
-  }
-
-  // 4. Contamination rate chart
-  const c4 = document.getElementById('ov-history-contam-chart');
-  if (c4) {
-    if (ovHistContamInst) {
-      ovHistContamInst.destroy();
-      ovHistContamInst = null;
-    }
-    ovHistContamInst = new Chart(c4, {
-      type: 'line',
-      data: {
-        labels: histLabels,
-        datasets: [
-          lineDs(
-            t('dash.ov.contamRate'),
-            histKeys.map((k) => {
-              const v = snapVal(k, 'contam_rate_pct');
-              return v !== null ? +v.toFixed(1) : null;
-            }),
-            '#b05040',
-            'rgba(176,80,64,0.08)'
-          )
-        ]
-      },
-      options: chartOpts('%', (c) => c.parsed.y.toFixed(1) + '%')
-    });
-  }
-
-  // 5. Stock levels chart
-  const c5 = document.getElementById('ov-history-stock-chart');
-  if (c5) {
-    if (ovHistStockInst) {
-      ovHistStockInst.destroy();
-      ovHistStockInst = null;
-    }
-    ovHistStockInst = new Chart(c5, {
-      type: 'line',
-      data: {
-        labels: histLabels,
-        datasets: [
-          lineDs(
-            t('dash.ov.hardwoodUsed').replace(/ .*/, ''),
-            histKeys.map((k) => {
-              const v = snapVal(k, 'stock_hardwood_kg');
-              return v !== null ? +v.toFixed(1) : null;
-            }),
-            '#8b5e3c'
-          ),
-          lineDs(
-            t('dash.ov.wheatbranUsed').replace(/ .*/, ''),
-            histKeys.map((k) => {
-              const v = snapVal(k, 'stock_wheatbran_kg');
-              return v !== null ? +v.toFixed(1) : null;
-            }),
-            '#c9a227'
-          ),
-          lineDs(
-            t('dash.ov.grain'),
-            histKeys.map((k) => {
-              const v = snapVal(k, 'stock_grain_kg');
-              return v !== null ? +v.toFixed(1) : null;
-            }),
-            '#6b7c3f'
-          )
-        ]
-      },
-      options: chartOpts('kg', (c) => c.parsed.y.toFixed(1) + 'kg')
-    });
-  }
-}
-
-async function takeKpiSnapshot() {
-  try {
-    const r = await fetch('/api/kpi-snapshots/now', { method: 'POST' });
-    if (r.status === 401 || r.status === 403) {
-      toast(t('dash.ov.snapshotAuthErr') || 'Admin login required', 'err');
-      return;
-    }
-    if (!r.ok) throw new Error('Failed');
-    await loadKpiHistory();
-  } catch (e) {
-    console.error('Snapshot failed', e);
-    toast(t('dash.ov.snapshotErr') || 'Snapshot failed', 'err');
-  }
-}
-
-// One cell of a CSV export, quoted. Text that begins with =, +, -, @, a tab or
-// a carriage return is read as a formula by Excel and LibreOffice, and names in
-// an export are free text: a species called "=HYPERLINK(...)" was evaluated
-// when an admin opened the file. Such text gets an apostrophe in front, which
-// the spreadsheet shows as text. Numbers are left alone, negative ones too.
-function csvCell(c) {
-  let s = c == null ? '' : String(c);
-  if (typeof c !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
-  return '"' + s.replace(/"/g, '""') + '"';
-}
-function exportOverviewCSV() {
-  const nowDate = new Date();
-  const now = Date.now();
-  let periodStart, periodLabel;
-  if (ovPeriod === 'week') {
-    periodStart = new Date(nowDate);
-    periodStart.setDate(periodStart.getDate() - ((periodStart.getDay() + 6) % 7));
-    periodStart.setHours(0, 0, 0, 0);
-    periodLabel = 'KW ' + isoWeekNumber(nowDate);
-  } else if (ovPeriod === 'month') {
-    periodStart = new Date(nowDate.getFullYear(), nowDate.getMonth(), 1);
-    periodLabel = String(nowDate.getMonth() + 1).padStart(2, '0') + '.' + nowDate.getFullYear();
-  } else {
-    periodStart = new Date(nowDate.getFullYear(), 0, 1);
-    periodLabel = String(nowDate.getFullYear());
-  }
-
-  // Bags created
-  const bagsCreated = batches.filter((b) => new Date(b.created) >= periodStart).reduce((s, b) => s + (b.qty || 0), 0);
-
-  // Materials
-  let grainUsed = 0,
-    hardwoodUsed = 0,
-    wheatbranUsed = 0;
-  (inventory.log || []).forEach((e) => {
-    if (e.type !== 'batch' || new Date(e.time) < periodStart) return;
-    if (e.mat === 'grain') grainUsed += Math.abs(e.deltaKg || 0);
-    else if (e.mat === 'hardwood') hardwoodUsed += Math.abs(e.deltaKg || 0);
-    else if (e.mat === 'wheatbran') wheatbranUsed += Math.abs(e.deltaKg || 0);
-  });
-
-  // Harvests
-  const periodHarvests = harvests.filter((h) => new Date(h.time) >= periodStart);
-  const harvestKg = periodHarvests.reduce((s, h) => s + (h.grams || 0), 0) / 1000;
-
-  // Harvest by species
-  const bySpecies = {};
-  periodHarvests.forEach((h) => {
-    bySpecies[h.species] = (bySpecies[h.species] || 0) + (h.grams || 0);
-  });
-
-  // Harvest by day
-  const byDay = {};
-  periodHarvests.forEach((h) => {
-    const key = localDateStr(new Date(h.time));
-    byDay[key] = (byDay[key] || 0) + (h.grams || 0);
-  });
-
-  // Build CSV rows
-  const rows = [];
-  rows.push(['Overview Export — ' + periodLabel]);
-  rows.push([]);
-  rows.push(['KPI', 'Value']);
-  rows.push(['Bags created', bagsCreated]);
-  rows.push(['Grain used (kg)', +grainUsed.toFixed(2)]);
-  rows.push(['Harvest (kg)', +harvestKg.toFixed(2)]);
-  rows.push(['Hardwood used (kg)', +hardwoodUsed.toFixed(2)]);
-  rows.push(['Wheat bran used (kg)', +wheatbranUsed.toFixed(2)]);
-  rows.push(['Harvests logged', periodHarvests.length]);
-  rows.push([]);
-
-  // Harvest by species
-  rows.push(['Harvest by species', 'kg']);
-  Object.keys(bySpecies)
-    .sort()
-    .forEach((sp) => {
-      rows.push([sp, +(bySpecies[sp] / 1000).toFixed(2)]);
-    });
-  rows.push([]);
-
-  // Harvest by day
-  const dayKeys = Object.keys(byDay).sort();
-  if (dayKeys.length) {
-    rows.push(['Date', 'Harvest (kg)']);
-    dayKeys.forEach((k) => {
-      rows.push([fmtDtShort(k) + '.' + new Date(k).getFullYear(), +(byDay[k] / 1000).toFixed(2)]);
-    });
-  }
-
-  // KPI History snapshots for this period
-  if (kpiHistoryData && kpiHistoryData.length) {
-    const periodKey = localDateStr(periodStart);
-    const snaps = kpiHistoryData.filter((s) => s.date >= periodKey);
-    if (snaps.length) {
-      rows.push([]);
-      rows.push(['KPI History (daily snapshots)']);
-      rows.push([
-        'Date',
-        'Bags created',
-        'Harvest (kg)',
-        'Grain (kg)',
-        'Hardwood (kg)',
-        'Wheat bran (kg)',
-        'Contam rate (%)',
-        'Spawn',
-        'Incubation',
-        'Fruiting',
-        'Contaminated',
-        'Stock HW (kg)',
-        'Stock WB (kg)',
-        'Stock Grain (kg)'
-      ]);
-      snaps.forEach((s) => {
-        rows.push([
-          fmtDtShort(s.date) + '.' + s.date.slice(0, 4),
-          s.bags_created || 0,
-          +(s.harvest_kg || 0).toFixed(2),
-          +(s.grain_used_kg || 0).toFixed(2),
-          +(s.hardwood_used_kg || 0).toFixed(2),
-          +(s.wheatbran_used_kg || 0).toFixed(2),
-          +(s.contam_rate_pct || 0).toFixed(1),
-          s.bags_spawn || 0,
-          s.bags_incubation || 0,
-          s.bags_fruiting || 0,
-          s.bags_contaminated || 0,
-          +(s.stock_hardwood_kg || 0).toFixed(1),
-          +(s.stock_wheatbran_kg || 0).toFixed(1),
-          +(s.stock_grain_kg || 0).toFixed(1)
-        ]);
-      });
-    }
-  }
-
-  const csv = '\uFEFF' + rows.map((r) => r.map(csvCell).join(';')).join('\r\n');
-  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = 'overview_' + ovPeriod + '_' + nowDate.toISOString().slice(0, 10) + '.csv';
-  a.click();
 }
 
 let ZONE_LABELS = {};
@@ -5647,19 +4916,6 @@ let ZONE_COLORS = {};
 function rackLabel(id) {
   const m = id.match(/\d+$/);
   return m ? t('dash.rackN', { n: m[0] }) : id.replace(/_/g, ' ');
-}
-
-function setOvPeriod(p) {
-  ovPeriod = p;
-  localStorage.setItem('mp-ov-period', p);
-  renderOverviewKPIs();
-  renderKpiHistory();
-}
-function applyOvPeriod() {
-  ['week', 'month', 'year'].forEach((p) => {
-    const btn = document.getElementById('ov-p-' + p);
-    if (btn) btn.classList.toggle('active', ovPeriod === p);
-  });
 }
 
 // ─── WORK LIST (pick / walk sheet) ──────────────────────────

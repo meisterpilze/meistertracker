@@ -12,8 +12,7 @@
 // The colours also have to be legible. renderPipelineKPIs() paints the zone
 // colour as the strip's large bold number on white, and the previous
 // full-saturation values measured 2.77:1 (incubation) and 2.54:1 (fruiting) —
-// under the 3:1 that test/kpi-kontrast.test.js holds the Betrieb cards to for
-// exactly the same kind of text. Two of five numbers in a row were fainter than
+// under the 3:1 that WCAG asks of exactly this kind of text. Two of five numbers in a row were fainter than
 // their neighbours and no test could say so.
 //
 // Ratios are computed from the source values rather than asserted from a table,

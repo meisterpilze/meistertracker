@@ -8,8 +8,8 @@
 // we harvest" had two places to try, and Chargen had five views of which two
 // were not about doing anything.
 //
-// Now the Dashboard is called Zahlen and has three views: Übersicht (what the
-// page always showed), Ernten and Gute Blöcke. Chargen keeps the views that
+// Now the Dashboard is called Zahlen and has its views: Übersicht (what is in
+// stock, see zahlen-bestand.test.js), Ernten, Gute Blöcke and the scan log. Chargen keeps the views that
 // work on batches. This file holds that split, as text and with openStab()
 // lifted out of app.js and run against stand-ins. No browser.
 
@@ -53,7 +53,7 @@ describe('Zahlen holds the figures', () => {
   it('carries what each view draws into', () => {
     // openStab() only shows a panel; the lists and canvases are found by id, and
     // a panel left behind on another page would be drawn into behind display:none.
-    for (const id of ['ov-kpi-week', 'ov-chart-harvest', 'harvest-metrics', 'harvest-body', 'bb-summary', 'bb-good']) {
+    for (const id of ['zl-jetzt', 'zl-verlauf', 'harvest-metrics', 'harvest-body', 'bb-summary', 'bb-good']) {
       assert.ok(DASH.includes('id="' + id + '"'), `#${id} is not on Zahlen`);
     }
   });
@@ -84,7 +84,7 @@ describe('opening a view of Zahlen', () => {
   const src = APP.match(/function openStab\(page, sub\) \{[\s\S]*?\n\}/);
   assert.ok(src, 'openStab() not found');
 
-  function oeffne(sub, kpiHistoryData) {
+  function oeffne(sub) {
     const calls = [];
     const note = (name) => () => calls.push(name);
     // Not a page with a back row of its own (stab-drill), so openStab() ends
@@ -95,9 +95,7 @@ describe('opening a view of Zahlen', () => {
       'document',
       'zurueckMerk',
       'setPageTitle',
-      'kpiHistoryData',
-      'renderOverviewKPIs',
-      'loadKpiHistory',
+      'renderZahlen',
       'renderHarvests',
       'renderBlockBook',
       'loadBlockBook',
@@ -106,9 +104,7 @@ describe('opening a view of Zahlen', () => {
       document,
       () => {},
       () => {},
-      kpiHistoryData,
-      note('kpis'),
-      note('history'),
+      note('zahlen'),
       note('harvests'),
       note('blocks'),
       note('blocks-load')
@@ -117,17 +113,16 @@ describe('opening a view of Zahlen', () => {
     return calls;
   }
 
-  it('draws the Übersicht and loads its history once', () => {
-    assert.deepEqual(oeffne('overview', null), ['kpis', 'history']);
-    assert.deepEqual(oeffne('overview', []), ['kpis']);
+  it('draws the Übersicht', () => {
+    assert.deepEqual(oeffne('overview'), ['zahlen']);
   });
 
   it('draws Ernten', () => {
-    assert.deepEqual(oeffne('harvest', null), ['harvests']);
+    assert.deepEqual(oeffne('harvest'), ['harvests']);
   });
 
   it('draws Gute Blöcke and asks the server for them', () => {
-    assert.deepEqual(oeffne('blocks', null), ['blocks', 'blocks-load']);
+    assert.deepEqual(oeffne('blocks'), ['blocks', 'blocks-load']);
   });
 
   it('no longer answers under Chargen', () => {
@@ -151,18 +146,18 @@ describe('arriving on Zahlen', () => {
 
   it('opens the view that was showing, by its own tab', () => {
     // One wiring per view: the tab knows what its panel needs. go() drawing the
-    // Übersicht itself would draw four charts behind Ernten.
+    // Übersicht itself would draw it behind Ernten.
     assert.ok(go, 'go() not found');
     assert.match(
       go[0],
       /if \(page === 'dash'\) \{\s*const stab = document\.querySelector\('#p-dash \.stab\.active'\);\s*if \(stab\) stab\.click\(\);\s*\}/
     );
-    assert.doesNotMatch(go[0], /if \(page === 'dash'\) renderOverviewKPIs\(\)/);
+    assert.doesNotMatch(go[0], /if \(page === 'dash'\) renderZahlen\(\)/);
   });
 
   it('redraws the Übersicht on a sync only while it is the open view', () => {
     assert.ok(refresh, 'refresh() not found');
-    assert.match(refresh[0], /if \(id === 'dash' && dashUebersichtOffen\(\)\) renderOverviewKPIs\(\);/);
+    assert.match(refresh[0], /if \(id === 'dash' && dashUebersichtOffen\(\)\) renderZahlen\(\);/);
     const offen = APP.match(/function dashUebersichtOffen\(\) \{[\s\S]*?\n\}/);
     assert.ok(offen, 'dashUebersichtOffen() not found');
     const frage = (active) =>
