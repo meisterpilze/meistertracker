@@ -352,7 +352,7 @@ describe('Jetzt da und je Sorte', () => {
 
 describe('die Seite', () => {
   const HTML = quelle('index.html');
-  const panel = HTML.slice(HTML.indexOf('id="sp-dash-overview"'), HTML.indexOf('id="sp-dash-harvest"'));
+  const panel = HTML.slice(HTML.indexOf('id="sp-dash-overview"'), HTML.indexOf('id="sp-dash-blocks"'));
 
   it('hat die vier Teile, in dieser Reihenfolge', () => {
     const ids = ['zl-jetzt', 'zl-sorten', 'zl-woche', 'zl-verlauf'].map((id) => panel.indexOf('id="' + id + '"'));

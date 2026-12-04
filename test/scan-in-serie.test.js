@@ -1,10 +1,10 @@
 'use strict';
-// Vier Knöpfe in der Kamera, und Meldungen, die sagen, was los ist.
+// Drei Knöpfe in der Kamera, und Meldungen, die sagen, was los ist.
 //
-// Am Telefon gab es keinen Weg, viele Beutel hintereinander umzuziehen, zu
-// ernten oder zu entsorgen, ohne für jeden Beutel das Beutel-Fenster zu öffnen.
-// Der Scanner konnte es — ein gesetzter Vorgang bleibt stehen —, nur lag die
-// Tür hinter gedruckten Etiketten (MOVE, HARVEST, REMOVE) oder dem kleinen
+// Am Telefon gab es keinen Weg, viele Beutel hintereinander umzuziehen oder
+// zu entsorgen, ohne für jeden Beutel das Beutel-Fenster zu öffnen. Der
+// Scanner konnte es — ein gesetzter Vorgang bleibt stehen —, nur lag die
+// Tür hinter gedruckten Etiketten (MOVE, REMOVE) oder dem kleinen
 // "Nach"-Feld, und dessen Liste ging HINTER dem Kamerabild auf. Jetzt: Knopf
 // antippen, Beutel für Beutel scannen, bis der Knopf wieder aus ist. So einfach
 // muss es sein, sonst benutzt es niemand.
@@ -34,7 +34,6 @@ function werkbank(stand) {
     const gepostet = [];
     const nachgefragt = [];
     const beutelFenster = [];
-    const geerntet = [];
     const setTimeout = () => 0;
     const clearTimeout = () => {};
     const t = (k, p) => (p ? k + ' ' + JSON.stringify(p) : k);
@@ -42,7 +41,7 @@ function werkbank(stand) {
     const _scanBeep = () => {};
     const updateSD = () => {};
     const rememberDest = () => {};
-    const ACTIONS = ['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'HARVEST', 'CONTAM'];
+    const ACTIONS = ['ADD', 'MOVE', 'MOVE_BATCH', 'REMOVE', 'CONTAM'];
     const zones = [
       { id: 'INC', racks: [{ id: 'INC_R1' }] },
       { id: 'TENT1', racks: [] },
@@ -93,7 +92,6 @@ function werkbank(stand) {
     const bsToggleBag = () => ({ toggled: false });
     const spAbbrev = () => '';
     const openBagInfo = (bag) => beutelFenster.push(bag);
-    const showHarvestPanel = (bag) => geerntet.push(bag);
     const _crTargets = [];
     const crToggleTarget = () => ({ added: true, count: 1 });
     const _crRenderTargets = () => {};
@@ -127,7 +125,6 @@ function werkbank(stand) {
       raus,
       kulturFenster,
       beutelFenster,
-      geerntet,
       zustand: () => scan,
       lauf: () => _modeRun
     };
@@ -136,8 +133,8 @@ function werkbank(stand) {
 }
 
 const CHARGE = { batchId: 'LM-160926-01', species: 'Lions Mane', strain: 'X', bags: [] };
-const umzug = (to) => ({ action: 'MOVE', to: to, from: null, count: 0, harvestBag: null });
-const neutral = () => ({ action: null, to: null, from: null, count: 0, harvestBag: null });
+const umzug = (to) => ({ action: 'MOVE', to: to, from: null, count: 0 });
+const neutral = () => ({ action: null, to: null, from: null, count: 0 });
 const vorgang = (action) => ({ ...neutral(), action });
 const liegt = (bag, to, action) => ({ action: action || 'ADD', batch: 'LM-160926-01', bag, to });
 
@@ -237,12 +234,12 @@ describe('Umziehen — der Scan', () => {
     assert.equal(w.lauf().to, 'TENT1');
   });
 
-  it('sagt beim Ernten, warum ein Platz-Etikett nichts tut', () => {
-    const w = werkbank({ scan: vorgang('HARVEST') });
+  it('sagt beim Entsorgen, warum ein Platz-Etikett nichts tut', () => {
+    const w = werkbank({ scan: vorgang('REMOVE') });
     w.scan('TENT1');
     assert.equal(w.letzte().type, 'err');
     assert.match(w.letzte().msg, /^scanFb\.locNotNeeded .*"loc":"Zelt 1"/);
-    assert.equal(w.zustand().action, 'HARVEST', 'nichts umgestellt');
+    assert.equal(w.zustand().action, 'REMOVE', 'nichts umgestellt');
   });
 
   it('öffnet ohne Vorgang weiter das Beutel-Fenster', () => {
@@ -253,7 +250,7 @@ describe('Umziehen — der Scan', () => {
   });
 });
 
-describe('Entsorgen und Ernten — der Scan', () => {
+describe('Entsorgen — der Scan', () => {
   it('entsorgt jeden Beutel mit einem einzigen Scan und zählt mit', () => {
     // Vorher musste jeder Beutel zweimal gescannt werden, mit drei Sekunden
     // dazwischen — für eine Reihe verschimmelter Beutel benutzt das niemand.
@@ -290,11 +287,9 @@ describe('Entsorgen und Ernten — der Scan', () => {
     assert.match(w.letzte().msg, /^scanFb\.alreadyRemoved /);
   });
 
-  it('öffnet beim Ernten für jeden Beutel das Gewicht', () => {
-    const w = werkbank({ scan: vorgang('HARVEST'), batches: [CHARGE] });
-    w.scan('LM-160926-01-05');
-    assert.deepEqual(w.geerntet, ['LM-160926-01-05']);
-    assert.equal(w.zustand().action, 'HARVEST');
+  it('kennt kein gedrucktes HARVEST-Etikett mehr', () => {
+    // Ernten bucht die App nicht mehr (12/2026); ein altes Etikett stellt nichts scharf.
+    assert.doesNotMatch(APP, /const ACTIONS = \[[^\]]*'HARVEST'/);
   });
 });
 
@@ -564,7 +559,7 @@ function knoepfe(scanZustand, lauf, ziele) {
         classList: { toggle(c, an) { if (an) cls.add(c); else cls.delete(c); }, has: (c) => cls.has(c) }
       };
     };
-    for (const n of ['move', 'harvest', 'trash']) {
+    for (const n of ['move', 'trash']) {
       els['btn-cam-' + n] = mk();
       els['cam-' + n + '-count'] = mk();
     }
@@ -665,11 +660,8 @@ describe('Der Umziehen-Knopf', () => {
   });
 });
 
-describe('Die Knöpfe Ernten und Entsorgen', () => {
-  for (const [action, name, an, aus] of [
-    ['HARVEST', 'harvest', 'cam.harvestArmed', 'cam.harvestEnded'],
-    ['REMOVE', 'trash', 'cam.trashArmed', 'cam.trashEnded']
-  ]) {
+describe('Der Knopf Entsorgen', () => {
+  for (const [action, name, an, aus] of [['REMOVE', 'trash', 'cam.trashArmed', 'cam.trashEnded']]) {
     it(name + ': ein Tipp stellt scharf, ohne nach etwas zu fragen', () => {
       const k = knoepfe(neutral(), null);
       k.tippen(action);
@@ -728,10 +720,6 @@ describe('Ein Vorgang überlebt die geschlossene Kamera — eine Weile', () => {
     assert.equal(weiter(umzug('TENT1'), { action: 'MOVE', to: 'TENT1', n: 5, at: vor(3) }), true);
   });
 
-  it('nimmt eine Ernte von eben wieder auf', () => {
-    assert.equal(weiter(vorgang('HARVEST'), { action: 'HARVEST', to: null, n: 2, at: vor(3) }), true);
-  });
-
   it('nimmt Entsorgen nie wieder auf', () => {
     // Wer die Kamera später aufmacht, um nach einem Beutel zu sehen, darf ihn
     // nicht versehentlich wegbuchen.
@@ -753,7 +741,7 @@ describe('Ein Vorgang überlebt die geschlossene Kamera — eine Weile', () => {
     const rumpf = fab.slice(0, fab.indexOf('openCamScan();') + 400);
     assert.match(rumpf, /const weiter = modeRunResumable\(\);\s*if \(!weiter\) \{/);
     assert.match(rumpf, /t\('cam\.moveResumed'/);
-    assert.match(rumpf, /t\('cam\.harvestResumed'\)/);
+    assert.doesNotMatch(rumpf, /harvestResumed/);
   });
 
   it('zählt Rückgängig und abgelehnte Buchungen wieder ab', () => {
@@ -772,82 +760,21 @@ describe('Ein Vorgang überlebt die geschlossene Kamera — eine Weile', () => {
   });
 });
 
-describe('Ernten aus der Kamera geht in die Kamera zurück', () => {
-  // confirmHarvest() gegen Attrappen. Vorher öffnete "Speichern & weiter" die
-  // grüne Scan-Hülle für den Handscanner — am Telefon hieß das, für jeden Beutel
-  // die Kamera neu aufzumachen.
-  function ernte(ausKamera, weiterScannen) {
-    return new Function(
-      'ausKamera',
-      'weiterScannen',
-      `
-      const wege = [];
-      const felder = { 'hp-grams': { value: '250' }, 'hp-flush': { value: '1' }, 'hp-release': { value: '' } };
-      const panel = { style: { display: 'block' } };
-      const document = { getElementById: (id) => felder[id] || (id === 'harvest-panel' ? panel : null) };
-      const parseDecimal = (v) => parseFloat(v);
-      const fieldError = () => {};
-      const harvestRelease = { on: false };
-      let scan = { action: 'HARVEST', harvestBag: { bagId: 'LM-160926-01-01', batchId: 'LM-160926-01' }, count: 0 };
-      let _scanTempIdCounter = 0;
-      const harvests = [];
-      const apiPost = () => Promise.resolve({ ok: true });
-      const setFb = () => {};
-      const renderHarvests = () => {};
-      const updateSD = () => {};
-      let sessionStartTime = null;
-      const sessionEntries = [];
-      let _modeRun = null;
-      const t = (k) => k;
-      const openCamScan = () => wege.push('kamera');
-      const openScanModal = () => wege.push('huelle');
-      let _hpFromCam = ausKamera;
-      ${hebe('modeRunTally')}
-      ${hebe('confirmHarvest')}
-      confirmHarvest(weiterScannen);
-      return { wege, lauf: _modeRun, action: scan.action, panel: panel.style.display };
-    `
-    )(ausKamera, weiterScannen);
-  }
-
-  it('Enter und beide Knöpfe führen aus der Kamera in die Kamera zurück', () => {
-    for (const weiterScannen of [false, true]) {
-      const e = ernte(true, weiterScannen);
-      assert.deepEqual(e.wege, ['kamera']);
-      assert.equal(e.action, 'HARVEST', 'Ernten bleibt an');
-      assert.equal(e.lauf.n, 1, 'und zählt den Beutel');
-      assert.equal(e.panel, 'none');
-    }
-  });
-
-  it('am Handscanner bleibt es, wie es war', () => {
-    assert.deepEqual(ernte(false, true).wege, ['huelle']);
-    assert.deepEqual(ernte(false, false).wege, []);
-  });
-
-  it('merkt sich, ob die Kamera offen war, als der Beutel kam', () => {
-    assert.match(
-      hebe('showHarvestPanel'),
-      /_hpFromCam = document\.getElementById\('m-camscan'\)\.classList\.contains\('open'\);[\s\S]*closeCamScan\(\);/
-    );
-  });
-});
-
 describe('Kamera-Leiste: Aufbau und Stil', () => {
   const leiste = HTML.slice(HTML.indexOf('id="cam-scan-hud"'), HTML.indexOf('<!-- Sidebar -->'));
 
-  it('hat vier beschriftete Knöpfe in einer eigenen Reihe', () => {
+  it('hat drei beschriftete Knöpfe in einer eigenen Reihe', () => {
     const modi = leiste.slice(leiste.indexOf('id="cam-hud-modes"'), leiste.indexOf('class="cam-hud-btns"'));
     const ids = [...modi.matchAll(/id="(btn-cam-[a-z]+)"/g)].map((m) => m[1]);
-    assert.deepEqual(ids, ['btn-cam-move', 'btn-cam-harvest', 'btn-cam-contam', 'btn-cam-trash']);
-    for (const k of ['cam.move', 'cam.harvest', 'cam.contam', 'cam.trash']) {
+    assert.deepEqual(ids, ['btn-cam-move', 'btn-cam-contam', 'btn-cam-trash']);
+    for (const k of ['cam.move', 'cam.contam', 'cam.trash']) {
       assert.match(modi, new RegExp('data-i18n="' + k.replace('.', '\\.') + '"'), k + ' ohne Wort');
     }
   });
 
-  it('stellt den fünften Knopf mittig und so breit wie die anderen', () => {
-    // Vier Spalten, jede Kachel zwei: der fünfte allein in der dritten Reihe,
-    // mittig. Ohne die Regel stünde er links mit einem Loch daneben.
+  it('stellt einen letzten ungeraden Knopf mittig und so breit wie die anderen', () => {
+    // Vier Spalten, jede Kachel zwei: ein letzter ungerader allein in seiner
+    // Reihe, mittig. Ohne die Regel stünde er links mit einem Loch daneben.
     assert.match(CSS, /\.cam-hud-modes \{[^}]*grid-template-columns: repeat\(4, minmax\(0, 1fr\)\);/);
     assert.match(CSS, /\.cam-hud-modes > \.cam-mode-btn \{\s*grid-column: span 2;/);
     assert.match(CSS, /\.cam-hud-modes > \.cam-mode-btn:last-child:nth-child\(odd\) \{\s*grid-column: 2 \/ span 2;/);

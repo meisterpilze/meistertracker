@@ -51,7 +51,7 @@ const MAY_BE_UNLABELLED = /class="[^"]*(?:-actions|\bempty)\b/;
 
 describe('the cards a table becomes on a phone', () => {
   it('finds the row templates — a silent zero would make this file vacuous', () => {
-    assert.ok(ROW_TEMPLATES.length >= 10, `expected at least 10 labelled row templates, found ${ROW_TEMPLATES.length}`);
+    assert.ok(ROW_TEMPLATES.length >= 9, `expected at least 9 labelled row templates, found ${ROW_TEMPLATES.length}`);
   });
 
   // The floor above only says the pattern found enough rows. It cannot say that
@@ -123,7 +123,6 @@ describe('the cards a table becomes on a phone', () => {
     assert.deepEqual(marked, [
       't-catalog',
       't-customers',
-      't-harvest',
       't-harvestrelease',
       't-log',
       't-orders',

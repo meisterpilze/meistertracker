@@ -40,10 +40,9 @@ const zaehle = (open, labGroupOpen = false) =>
   new Function('dashLabGroupOpen', ZAEHLEN + '\nreturn wkTileDue;')(labGroupOpen)(open);
 
 describe('Heute: which job a row of the day list belongs to', () => {
-  it('counts a move, a harvest and a lab row on their jobs', () => {
-    assert.deepEqual(zaehle([{ kind: 'fruiting' }, { kind: 'fruiting' }, { kind: 'harvest' }, { kind: 'labmin' }]), {
+  it('counts a move and a lab row on their jobs', () => {
+    assert.deepEqual(zaehle([{ kind: 'fruiting' }, { kind: 'fruiting' }, { kind: 'labmin' }]), {
       move: { n: 2, late: 0 },
-      harvest: { n: 1, late: 0 },
       lab: { n: 1, late: 0 }
     });
   });
@@ -64,8 +63,8 @@ describe('Heute: which job a row of the day list belongs to', () => {
   });
 
   it('counts how many rows of the job are late', () => {
-    const d = zaehle([{ kind: 'harvest' }, { kind: 'harvest', overdue: true }]);
-    assert.deepEqual(d.harvest, { n: 2, late: 1 });
+    const d = zaehle([{ kind: 'fruiting' }, { kind: 'fruiting', overdue: true }]);
+    assert.deepEqual(d.move, { n: 2, late: 1 });
   });
 
   it('counts a bundled lab row as the species it stands for', () => {
@@ -81,6 +80,8 @@ describe('Heute: which job a row of the day list belongs to', () => {
 
   it('leaves out what no job on the page does', () => {
     assert.deepEqual(zaehle([{ kind: 'manual' }, { kind: 'chore' }, { kind: 'alert' }, { kind: 'left' }]), {});
+    // Harvests are no longer booked here (12/2026): a row of that kind has no job.
+    assert.deepEqual(zaehle([{ kind: 'harvest' }]), {});
   });
 });
 
@@ -108,7 +109,7 @@ describe('Heute: the figure on the job', () => {
       (x) => String(x),
       false,
       '>',
-      { move: 'work.move', harvest: 'work.harvest', batch: 'work.tileBatch', lab: 'work.lab', grain: 'work.grain' },
+      { move: 'work.move', batch: 'work.tileBatch', lab: 'work.lab', grain: 'work.grain' },
       kornZeilen,
       (tile) => tasten[tile] || null
     )(open);
@@ -116,11 +117,11 @@ describe('Heute: the figure on the job', () => {
   }
 
   it('says in words what it counts: what is late in red, the rest beside it', () => {
-    // A bare red "2" beside "Ernte erfassen" told nobody what it counted.
-    const els = zeichne([{ kind: 'harvest', overdue: true }, { kind: 'harvest' }, { kind: 'harvest' }]);
-    assert.equal(els['wk-due-harvest'].hidden, false);
+    // A bare red "2" beside a job told nobody what it counted.
+    const els = zeichne([{ kind: 'fruiting', overdue: true }, { kind: 'fruiting' }, { kind: 'fruiting' }]);
+    assert.equal(els['wk-due-move'].hidden, false);
     assert.equal(
-      els['wk-due-harvest'].innerHTML,
+      els['wk-due-move'].innerHTML,
       '<span class="wk-due-p rot">work.grp.late:1</span><span class="wk-due-p">work.dueN:2></span>'
     );
   });
@@ -138,7 +139,7 @@ describe('Heute: the figure on the job', () => {
 
   it('says on "Beutel beimpfen" for how many Sorten grain spawn is ready, never "überfällig"', () => {
     // Grain that is through is stock waiting to be used, not a mistake.
-    const open = [{ kind: 'grain', overdue: true }, { kind: 'grain', overdue: true }, { kind: 'harvest' }];
+    const open = [{ kind: 'grain', overdue: true }, { kind: 'grain', overdue: true }, { kind: 'fruiting' }];
     let gezaehlt = null;
     const els = zeichne(open, (items) => {
       gezaehlt = items;
@@ -151,7 +152,7 @@ describe('Heute: the figure on the job', () => {
 
   it('hides the figure of a job with nothing due, and takes an old one away', () => {
     const els = zeichne([]);
-    for (const tile of ['lab', 'grain', 'batch', 'move', 'harvest']) {
+    for (const tile of ['lab', 'grain', 'batch', 'move']) {
       assert.equal(els['wk-due-' + tile].hidden, true, tile);
     }
   });
@@ -159,22 +160,19 @@ describe('Heute: the figure on the job', () => {
   it('gives a keyboard and a screen reader a button of their own to the list, saying what it opens', () => {
     // The figure sits inside the job's button, and a button cannot hold one:
     // Enter on the job starts the job, so the list was out of reach.
-    const tasten = { harvest: { hidden: true }, move: { hidden: false }, batch: { hidden: true } };
-    zeichne([{ kind: 'harvest', overdue: true }, { kind: 'harvest' }, { kind: 'grain' }], () => [{}], tasten);
-    assert.equal(tasten.harvest.hidden, false);
-    assert.equal(
-      tasten.harvest.textContent,
-      'work.dueList{"job":"work.harvest","due":"work.grp.late:1 · work.dueN:1"}'
-    );
+    const tasten = { move: { hidden: true }, lab: { hidden: false }, batch: { hidden: true } };
+    zeichne([{ kind: 'fruiting', overdue: true }, { kind: 'fruiting' }, { kind: 'grain' }], () => [{}], tasten);
+    assert.equal(tasten.move.hidden, false);
+    assert.equal(tasten.move.textContent, 'work.dueList{"job":"work.move","due":"work.grp.late:1 · work.dueN:1"}');
     assert.equal(tasten.batch.textContent, 'work.dueList{"job":"work.tileBatch","due":"work.kbFor:1"}');
-    assert.equal(tasten.move.hidden, true, 'gone with the figure');
+    assert.equal(tasten.lab.hidden, true, 'gone with the figure');
   });
 
-  it('has a place for it on the five jobs the plan knows, and on no other', () => {
+  it('has a place for it on the four jobs the plan knows, and on no other', () => {
     const ids = [...HTML.matchAll(/<span class="wk-due" id="wk-due-([a-z]+)" hidden><\/span>/g)]
       .map((m) => m[1])
       .sort();
-    assert.deepEqual(ids, ['batch', 'grain', 'harvest', 'lab', 'move']);
+    assert.deepEqual(ids, ['batch', 'grain', 'lab', 'move']);
     for (const tile of ids) {
       const kachel = HTML.slice(HTML.indexOf('id="wk-t-' + tile + '"'));
       assert.ok(
