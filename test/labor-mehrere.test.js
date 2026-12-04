@@ -51,8 +51,8 @@ describe('Mehrere Arten: die eine Herkunft', () => {
     assert.deepEqual(herkunft(['MC', 'PD']), ['MC', 'PD', 'LC', 'SY']);
     // Körnerbrut wächst nicht aus einem Slant.
     assert.deepEqual(herkunft(['PD', 'LC', 'KB']), ['PD', 'LC', 'SY']);
-    // Und eine Spritze nicht aus einer Spritze.
-    assert.deepEqual(herkunft(['PD', 'SY', 'KB']), ['PD', 'LC']);
+    // Und eine Spritze auch aus einer Spritze: umgefüllt.
+    assert.deepEqual(herkunft(['PD', 'SY', 'KB']), ['PD', 'LC', 'SY']);
   });
 
   function scannen(arten, inoc, id) {
@@ -62,7 +62,8 @@ describe('Mehrere Arten: die eine Herkunft', () => {
       let _inoc = ${JSON.stringify(inoc)};
       const cultures = [
         { id: 'LC-BO-151026-01', type: 'LC', strainId: 7 },
-        { id: 'SY-BO-161026-01', type: 'SY', strainId: 7 }
+        { id: 'SY-BO-161026-01', type: 'SY', strainId: 7 },
+        { id: 'MC-BO-141026-01', type: 'MC', strainId: 7 }
       ];
       const document = { getElementById: () => ({ value: 'PD', selectedOptions: [{ textContent: 'Petrischalen-Transfer' }] }) };
       const t = (k, p) => k + (p ? ' ' + JSON.stringify(p) : '');
@@ -82,10 +83,11 @@ describe('Mehrere Arten: die eine Herkunft', () => {
   });
 
   it('was nicht zu allem passt, wird abgewiesen, und die Meldung sagt, was zu tun ist', () => {
-    const r = scannen(['PD', 'SY'], [], 'SY-BO-161026-01');
+    // Spritzen gehen aus einem Slant, Körnerbrut nicht.
+    const r = scannen(['SY', 'KB'], [], 'MC-BO-141026-01');
     assert.match(r.fehler, /^msq\.parentWrongTypeMulti /);
-    assert.match(r.fehler, /"art":"msq\.art\.PD, msq\.art\.SY"/);
-    assert.match(r.fehler, /"types":"MC, PD, LC"/);
+    assert.match(r.fehler, /"art":"msq\.art\.SY, msq\.art\.KB"/);
+    assert.match(r.fehler, /"types":"PD, LC, SY"/);
     assert.deepEqual(r.inoc, []);
   });
 

@@ -1738,6 +1738,10 @@ function checkShelf() {
     // steht dann bei 0, nicht darunter (db.floorShelfStock).
     const floorMoves = db.floorShelfStock(database);
     if (floorMoves) log('info', 'Shelf stock lifted to an empty slot', { moves: floorMoves });
+    // Spritzen: "Gepackt" bucht sie sofort (db.setOrderMark). Das hier nimmt,
+    // was verschickt ist, ohne dass jemand den Haken gesetzt hat.
+    const syringeMoves = db.syncSyringeOrders(database);
+    if (syringeMoves) log('info', 'Syringes booked out from orders', { moves: syringeMoves });
     const low = db.shelfLowAlerts(database);
     if (low.length) {
       const users = db.listUsers(database);
@@ -1757,7 +1761,7 @@ function checkShelf() {
     }
     // Nur wenn sich etwas bewegt hat, damit offene Seiten die neue Zahl holen.
     // Der nächste Lauf bucht nichts mehr, also kein Kreis.
-    if (moves || spawnMoves || floorMoves || low.length) broadcastSSE();
+    if (moves || spawnMoves || floorMoves || syringeMoves || low.length) broadcastSSE();
   } catch (e) {
     log('warn', 'Shelf check failed', { error: e.message });
   }

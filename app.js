@@ -9540,6 +9540,7 @@ function _lbZahlenHtml(i) {
 // Shop zuletzt gemeldet bekam.
 function _lbSub(i) {
   const teile = [];
+  if (i.opened) teile.push(t('lf.opened', { n: i.opened, ml: i.openedMl }));
   if (i.ordered) teile.push(t('vb.ordered', { n: i.ordered }));
   if (i.shop) {
     if (i.shop.lastError) teile.push(t('vb.notSent'));
@@ -19446,9 +19447,13 @@ function lfRender() {
   } else {
     document.getElementById('m-lf-stock').textContent = f.have;
     document.getElementById('m-lf-now').classList.toggle('shelf-low', !!f.low);
+    // Unter der Zahl: was noch wächst (Körnerbrut), oder bei Spritzen die
+    // angebrochenen dieser Größe mit dem, was noch drin ist.
     document.getElementById('m-lf-grow').textContent = f.growing
       ? t('lf.growing', { n: f.growing, date: f.readyAt ? fmtDtShort(f.readyAt) : '–' })
-      : '';
+      : f.opened
+        ? t('lf.opened', { n: f.opened, ml: f.openedMl })
+        : '';
     const amFach = _lfSollAmFach(f);
     const offen = amFach && !!_lfSheet.sollOffen;
     const knopf = document.getElementById('m-lf-soll');
@@ -19526,7 +19531,9 @@ function lfStep(d) {
 }
 
 // Was im Fach ist, das Älteste zuerst. Kulturen: aktiv und gelagert, wie
-// db.labFaecher zählt. Körnerbrut: fertige Beutel, die im Regal stehen.
+// db.labFaecher zählt. Körnerbrut: fertige Beutel, die im Regal stehen. Eine
+// angebrochene Spritze (restMl) zählt dort nicht als fertige ihrer Größe,
+// also nimmt das Fach sie auch nicht: sie geht über ihr eigenes Etikett raus.
 function _lfKulturen(f) {
   return cultures
     .filter(
@@ -19534,7 +19541,7 @@ function _lfKulturen(f) {
         c.type === f.kind &&
         (c.status === 'active' || c.status === 'stored') &&
         (c.strainId === f.strainId || (!c.strainId && c.species === f.name)) &&
-        (f.kind !== 'SY' || (Number(c.ml) || 10) === f.size)
+        (f.kind !== 'SY' || ((Number(c.ml) || 10) === f.size && c.restMl == null))
     )
     .sort((a, b) => String(a.created).localeCompare(String(b.created)) || a.id.localeCompare(b.id));
 }
@@ -26916,6 +26923,12 @@ async function msQuickConfirm() {
   // so kam ein gescanntes Elternteil bei der Laborarbeit nie an.
   const sourceCulture =
     (document.getElementById('ms-q-culture') && document.getElementById('ms-q-culture').value) || inocCultureId();
+  // Aus einer Spritze umgefüllt: mehr als drin ist, weist der Dialog ab.
+  const zuViel = syUmfuellenZuViel(sourceCulture, zahlen ? zahlen.sy : syN);
+  if (zuViel) {
+    toast(zuViel, 'err');
+    return;
+  }
   // msQuickClose() leert die Liste, damit ein abgebrochener Dialog nichts in die
   // nächste Charge trägt. Wer anlegt, nimmt sie mit hinüber.
   const inocMit = _inoc.slice();
@@ -27173,7 +27186,8 @@ const LAB_PARENT_TYPES = {
   MC: ['MC', 'PD', 'LC', 'SY'],
   PD: ['MC', 'PD', 'LC', 'SY'],
   LC: ['MC', 'PD', 'LC', 'SY'],
-  SY: ['MC', 'PD', 'LC'],
+  // Oder umgefüllt aus einer größeren Spritze: deren ml gehen dort ab (db.js).
+  SY: ['MC', 'PD', 'LC', 'SY'],
   KB: ['PD', 'LC', 'SY'],
   // Impfdübel: aus einer Kultur wie die Spritze, oder aus einem Körnerbeutel
   // (kornAlsHerkunft). Der Beutel ist dann verbraucht, wie bei der Körnerbrut.
@@ -27189,6 +27203,16 @@ function kornAlsHerkunft(types) {
 // ohne Angabe ist eine 10er: so war jede, bevor es die Wahl gab.
 const SY_ML = [10, 20, 50];
 const syMl = (c) => (c && c.type === 'SY' ? c.ml || 10 : null);
+// Aus einer Spritze umfüllen: mehr als drin ist, geht nicht. sy ist die Anzahl
+// je Größe. null, wenn es passt oder die Herkunft keine Spritze im Bestand ist
+// (dann bleibt sie nur die Herkunft), sonst der Satz dazu.
+function syUmfuellenZuViel(quelleId, sy) {
+  const q = quelleId && sy ? cultures.find((x) => x.id === quelleId) : null;
+  if (!q || q.type !== 'SY' || (q.status !== 'active' && q.status !== 'stored')) return null;
+  const ml = SY_ML.reduce((a, g) => a + (Number(sy[g]) || 0) * g, 0);
+  const drin = q.restMl != null ? q.restMl : syMl(q);
+  return ml > drin ? t('sy.zuViel', { rest: drin, ml }) : null;
+}
 // Drei Knöpfe, der gewählte gefüllt — dieselbe Form wie die Gewichte der
 // Körnerbrut (gs-wbtn). `attr` ist das data-Attribut, an dem der Klick hängt.
 function syMlKnoepfe(attr, aktiv) {
@@ -33034,7 +33058,13 @@ function ciGroesseHtml(c) {
   const inhalt = da
     ? `<div style="margin-top:4px">${syMlKnoepfe('ci-ml', syMl(c))}</div>`
     : `<div class="fs-base" style="font-weight:600">${syMl(c)} ml</div>`;
-  return `<div class="met" style="margin-bottom:12px"><div class="met-l">${esc(t('sy.size'))}</div>${inhalt}</div>`;
+  // Angebrochen: aus ihr wurde umgefüllt, für eine Bestellung (db.syncSyringeOrders)
+  // oder in kleinere Spritzen (Beimpfen, db._spritzeUmfuellen).
+  const rest =
+    c.restMl != null && da
+      ? `<div class="fs-meta" style="margin-top:4px">${esc(t('sy.restMl', { rest: c.restMl, ml: syMl(c) }))}</div>`
+      : '';
+  return `<div class="met" style="margin-bottom:12px"><div class="met-l">${esc(t('sy.size'))}</div>${inhalt}${rest}</div>`;
 }
 function setCultureMl(id, ml) {
   const c = cultures.find((x) => x.id === id);
@@ -33254,6 +33284,11 @@ function bmpRender() {
   if (!c) return;
   const knopf =
     'width:var(--tap);height:var(--tap);min-width:44px;min-height:44px;flex:none;border-radius:10px;border:1px solid var(--c-border);background:var(--c-surface);font-size:1.25rem;font-weight:600;cursor:pointer';
+  // Aus einer Spritze umfüllen: bei den Spritzen steht, wie viel noch drin ist.
+  const drin =
+    c.type === 'SY'
+      ? ` <span class="fs-meta" style="font-weight:400">${esc(t('sy.drin', { ml: c.restMl != null ? c.restMl : syMl(c) }))}</span>`
+      : '';
   document.getElementById('bmp-rows').innerHTML = bmpArten(c.type)
     .map((k) => {
       // Spritzen und Körnerbeutel zählen je Größe: drei Zähler unter einer
@@ -33261,7 +33296,7 @@ function bmpRender() {
       if (k === 'SY' || k === 'KB')
         return (
           `<div style="padding:8px 0;border-bottom:1px solid var(--c-border-light)">` +
-          `<div class="fs-base" style="font-weight:600;margin-bottom:6px">${esc(t('bmp.' + k))}</div>` +
+          `<div class="fs-base" style="font-weight:600;margin-bottom:6px">${esc(t('bmp.' + k))}${k === 'SY' ? drin : ''}</div>` +
           (k === 'SY' ? syMengenHtml('bmp', _bmp.sy) : kbMengenHtml('bmp', _bmp.kb)) +
           '</div>'
         );
@@ -33305,11 +33340,14 @@ function bmpPreview() {
           : [n + ' ' + t('bmp.' + k)]
     );
   const summe = Object.values(_bmp.n).reduce((a, n) => a + n, 0);
+  // Mehr umfüllen, als in der Spritze ist: der Satz statt der Vorschau.
+  const zuViel = syUmfuellenZuViel(_bmp.id, _bmp.sy);
   const prev = document.getElementById('bmp-preview');
-  if (prev) prev.textContent = teile.length ? t('bmp.preview', { list: teile.join(' · ') }) : t('bmp.nothing');
+  if (prev)
+    prev.textContent = zuViel || (teile.length ? t('bmp.preview', { list: teile.join(' · ') }) : t('bmp.nothing'));
   const go = document.getElementById('bmp-go');
   if (go) {
-    go.disabled = !summe;
+    go.disabled = !summe || !!zuViel;
     go.textContent = summe ? t('bmp.goN', { n: summe }) : t('bmp.go');
   }
 }
@@ -33325,6 +33363,11 @@ function bmpGo() {
   }
   const n = _bmp.n;
   if (!Object.values(n).some((x) => x > 0)) return;
+  const zuViel = syUmfuellenZuViel(c.id, _bmp.sy);
+  if (zuViel) {
+    toast(zuViel, 'err');
+    return;
+  }
   const angesetzt = anlageLesen('bmp');
   if (angesetzt === null) return;
   const wann = anlageZeitpunkt(angesetzt);

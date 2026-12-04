@@ -3637,6 +3637,40 @@ const MIGRATIONS = [
         db.exec('ALTER TABLE batches ADD COLUMN created_by INTEGER');
       }
     }
+  },
+  {
+    version: 133,
+    description: 'Spritzen: angebrochen (Rest in ml), von gepackten Bestellungen ausgebucht',
+    fn(db) {
+      // rest_ml: was in einer angebrochenen Spritze noch ist. NULL heisst voll.
+      // Aus einer 50er wird auf Bestellung eine 10er gefuellt; die 50er steht
+      // dann mit 40 da (syncSyringeOrders).
+      const spalten = db.prepare('PRAGMA table_info(cultures)').all();
+      if (!spalten.some((s) => s.name === 'rest_ml')) db.exec('ALTER TABLE cultures ADD COLUMN rest_ml INTEGER');
+      // Was eine gepackte Bestellung aus dem Labor genommen hat, damit
+      // "Gepackt" zuruecknehmen es zuruecklegt. Eine Zeile ohne Kultur heisst:
+      // erledigt, nichts zu buchen.
+      db.exec(`CREATE TABLE IF NOT EXISTS syringe_order_booked (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        order_id INTEGER NOT NULL,
+        culture_id TEXT,
+        ml INTEGER NOT NULL DEFAULT 0,
+        whole INTEGER NOT NULL DEFAULT 0,
+        prev_status TEXT,
+        booked_at TEXT NOT NULL
+      )`);
+      db.exec('CREATE INDEX IF NOT EXISTS idx_syringe_order_booked_order ON syringe_order_booked(order_id)');
+      // Was schon gepackt, verschickt oder storniert ist, bucht nichts mehr:
+      // das hat jemand von Hand ausgebucht oder nie.
+      db.prepare(
+        `INSERT INTO syringe_order_booked(order_id, booked_at)
+         SELECT o.id, ? FROM orders o
+          WHERE o.status <> 'new'
+             OR EXISTS (SELECT 1 FROM order_marks m
+                         WHERE m.channel = o.channel AND m.channel_order_id = o.channel_order_id
+                           AND m.kind = 'packed')`
+      ).run(new Date().toISOString());
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -4711,6 +4745,7 @@ function readAll(db, opts = {}) {
         strainDescriptor: ms ? ms.description || null : null,
         strainText: r.strain_text || '',
         ml: r.ml || null,
+        restMl: r.rest_ml == null ? null : r.rest_ml,
         stueck: r.stueck || null,
         parentId: r.parent_id,
         source: r.source,
@@ -7979,8 +8014,10 @@ const VALID_CULTURE_PARENT_TYPES = {
   G2G: ['MC', 'PD', 'LC', 'SY', 'G2G', 'GS'],
   GS: ['MC', 'PD', 'LC', 'SY', 'G2G', 'GS'],
   // A syringe is drawn from something liquid or from a plate — never from grain,
-  // which cannot be drawn into a syringe at all.
-  SY: ['MC', 'PD', 'LC'],
+  // which cannot be drawn into a syringe at all. Or it is refilled from a bigger
+  // syringe: its ml then leave that one (_spritzeUmfuellen), so a 50 split into
+  // a 20 and three 10s is still 50 ml in stock, not 100.
+  SY: ['MC', 'PD', 'LC', 'SY'],
   // Impfdübel: a bag of wooden dowels inoculated from a liquid culture, a
   // syringe or a plate. Grain spawn inoculates them too, but a grain bag is not
   // a culture; it is written off in the scan log as "spawn:<Dübel id>".
@@ -8014,6 +8051,35 @@ function validateCultureParent(db, type, parentId) {
     return type + ' parent must be one of [' + allowed.join(', ') + '], got ' + parent.type;
   }
   return null;
+}
+
+// Eine Spritze aus einer anderen gefuellt: was in die neue geht, fehlt in der
+// alten. ml > 0 nimmt, ml < 0 gibt zurueck (die neue wurde geloescht oder ihre
+// Groesse korrigiert). Die alte steht dann angebrochen da (rest_ml), leer ist
+// sie verbraucht. Aus einer, die schon raus ist, geht nichts mehr ab: sie
+// bleibt nur die Herkunft. Mehr als drin ist nimmt es nicht, leer ist leer.
+function _spritzeUmfuellen(db, parentId, ml) {
+  const p = db
+    .prepare('SELECT type, status, COALESCE(ml, 10) AS ml, rest_ml AS rest FROM cultures WHERE id = ?')
+    .get(parentId);
+  if (!p || p.type !== 'SY' || !ml) return;
+  if (ml > 0) {
+    if (!SYRINGE_STOCK_STATUSES.includes(p.status)) return;
+    const rest = Math.max(0, (p.rest == null ? p.ml : p.rest) - ml);
+    db.prepare(
+      "UPDATE cultures SET rest_ml = ?, status = CASE WHEN ? <= 0 THEN 'used' ELSE status END WHERE id = ?"
+    ).run(rest, rest, parentId);
+    return;
+  }
+  // Zurueck nur in eine, aus der genommen wurde: angebrochen im Bestand, oder
+  // vom Umfuellen leer und darum verbraucht.
+  if (p.rest == null) return;
+  const leer = p.status === 'used' && p.rest === 0;
+  if (!SYRINGE_STOCK_STATUSES.includes(p.status) && !leer) return;
+  const rest = p.rest - ml;
+  db.prepare(
+    "UPDATE cultures SET rest_ml = ?, status = CASE WHEN status = 'used' THEN 'active' ELSE status END WHERE id = ?"
+  ).run(rest >= p.ml ? null : rest, parentId);
 }
 
 function insertCultures(db, cultures) {
@@ -8091,6 +8157,8 @@ function insertCultures(db, cultures) {
         continue;
       }
       ins.run(...row);
+      // Aus einer Spritze umgefuellt: die ml gehen dort ab.
+      if (c.type === 'SY' && c.parentId) _spritzeUmfuellen(db, c.parentId, row[11]);
     }
     if (taken.length) {
       if (same < cultures.length) throw _idTaken('culture', taken);
@@ -8154,6 +8222,14 @@ function updateCulture(db, id, fields) {
       throw new Error('Spritzen gibt es in ' + SYRINGE_SIZES.join(', ') + ' ml, nicht in ' + fields.ml);
     }
     fields.ml = Number(fields.ml);
+    // Umgefuellt und die Groesse war falsch: die Herkunft bekommt den
+    // Unterschied zurueck oder gibt ihn ab.
+    const alt = db.prepare('SELECT parent_id, COALESCE(ml, 10) AS ml, status FROM cultures WHERE id = ?').get(id);
+    if (alt.parent_id && SYRINGE_STOCK_STATUSES.includes(alt.status)) {
+      _spritzeUmfuellen(db, alt.parent_id, fields.ml - alt.ml);
+    }
+    // Ein Rest, der in die neue Groesse nicht passt, war keiner.
+    db.prepare('UPDATE cultures SET rest_ml = NULL WHERE id = ? AND rest_ml >= ?').run(id, fields.ml);
   }
   // In die Forschung und wieder heraus: true setzt den Zeitpunkt, false loescht
   // ihn. Ein zweites true laesst den ersten Zeitpunkt stehen.
@@ -8227,6 +8303,7 @@ function getCultureById(db, id) {
     strainKuerzel,
     strainText: r.strain_text || '',
     ml: r.ml || null,
+    restMl: r.rest_ml == null ? null : r.rest_ml,
     stueck: r.stueck || null,
     parentId: r.parent_id,
     parent: parent || null,
@@ -8251,7 +8328,15 @@ function cultureHasOffspring(db, id) {
 function deleteCulture(db, id, wer) {
   return withSavepoint(db, 'mt_kultur_weg', () => {
     _verknuepfungGeht(db, 'cultureId', [id], wer);
+    // Eine umgefuellte, die noch da ist, gibt ihre ml der Spritze zurueck, aus
+    // der sie kam. Eine verkaufte oder verbrauchte nicht: die ml sind weg.
+    const sy = db
+      .prepare("SELECT parent_id, COALESCE(ml, 10) AS ml, status FROM cultures WHERE id = ? AND type = 'SY'")
+      .get(id);
     const info = db.prepare('DELETE FROM cultures WHERE id=?').run(id);
+    if (info.changes > 0 && sy && sy.parent_id && SYRINGE_STOCK_STATUSES.includes(sy.status)) {
+      _spritzeUmfuellen(db, sy.parent_id, -sy.ml);
+    }
     if (info.changes > 0) incrementDataVersion(db);
     return info.changes > 0;
   });
@@ -14213,6 +14298,7 @@ function getAllCultures(db) {
         strainKuerzel,
         strainText: r.strain_text || '',
         ml: r.ml || null,
+        restMl: r.rest_ml == null ? null : r.rest_ml,
         stueck: r.stueck || null,
         parentId: r.parent_id,
         source: r.source,
@@ -16151,6 +16237,8 @@ function setOrderMark(db, orderId, kind, on, user) {
     }
     for (const id of shelf) floorShelfStock(db, id, o.id);
     if (kind === 'packed' && !on) _unfloorShelfStock(db, o.id);
+    // Gepackt nimmt die Spritzen aus dem Labor, Zuruecknehmen legt sie zurueck.
+    if (kind === 'packed') syncSyringeOrders(db, { orderId: o.id });
     incrementDataVersion(db);
   });
   return true;
@@ -16548,6 +16636,154 @@ function saleNeed({ count, growing = 0, ordered = 0, soll = null }) {
   return { make, urgency: ordered > count ? 'now' : 'low' };
 }
 
+// Offene Bestellungen, deren Spritzen schon ausgebucht sind: gepackt, aber
+// noch nicht verschickt. Billbee zieht sie noch ab, das Labor hat sie nicht
+// mehr. Je SKU.
+function _bookedOpenBySku(db) {
+  const out = new Map();
+  const rows = db
+    .prepare(
+      `SELECT i.channel_sku AS sku, SUM(i.qty) AS n
+         FROM order_items i JOIN orders o ON o.id = i.order_id
+        WHERE o.status = 'new' AND i.qty > 0 AND i.channel_sku IS NOT NULL AND i.channel_sku <> ''
+          AND EXISTS (SELECT 1 FROM syringe_order_booked b WHERE b.order_id = o.id AND b.culture_id IS NOT NULL)
+        GROUP BY i.channel_sku`
+    )
+    .all();
+  for (const r of rows) out.set(r.sku, r.n);
+  return out;
+}
+
+// ── Gepackt bucht die Spritzen aus ──
+// Eine Bestellung, die gepackt oder verschickt ist, nimmt ihre Spritzen aus dem
+// Labor. Je Spritze ihrer Groesse geht eine fertige als verkauft raus, die
+// aelteste zuerst. Gibt es keine, wird aus der Spritze umgefuellt, in der am
+// wenigsten noch reicht, wie der Shop rechnet (_spritzenVorrat): sie steht dann
+// mit ihrem Rest da (rest_ml) und geht raus, wenn sie leer ist. Gross zuerst,
+// damit eine 20er-Bestellung nicht hinter zwei 10ern ohne passende Spritze steht.
+//
+// Jede Bestellung wird einmal gebucht; syringe_order_booked haelt fest, was sie
+// genommen hat. Ist sie wieder ungepackt und nicht verschickt, geht alles
+// zurueck. Gepackt und danach storniert bleibt gebucht: das Paket ist raus.
+// Was vor dieser Regel schon gepackt, verschickt oder storniert war, hat dort
+// eine Zeile ohne Kultur (Migration 133) und bucht nichts.
+//
+// `orderId` nimmt nur diese eine Bestellung (setOrderMark); ohne alle, die eine
+// Spritzen-SKU haben (checkShelf in server.js, fuer Verschicktes ohne Haken).
+function syncSyringeOrders(db, { orderId = null, now = new Date() } = {}) {
+  const at = now.toISOString();
+  const orders = db
+    .prepare(
+      `SELECT o.id, o.status,
+              EXISTS (SELECT 1 FROM order_marks m
+                       WHERE m.channel = o.channel AND m.channel_order_id = o.channel_order_id
+                         AND m.kind = 'packed') AS packed,
+              EXISTS (SELECT 1 FROM syringe_order_booked b WHERE b.order_id = o.id) AS booked
+         FROM orders o
+        WHERE (? IS NULL OR o.id = ?)
+          AND EXISTS (SELECT 1 FROM order_items i JOIN syringe_stock_sku s ON s.sku = i.channel_sku AND s.type = 'SY'
+                       WHERE i.order_id = o.id AND i.qty > 0)`
+    )
+    .all(orderId, orderId);
+  let n = 0;
+  for (const o of orders) {
+    const raus = !!o.packed || o.status === 'shipped';
+    if (raus && !o.booked) n += _bookSyringeOrder(db, o.id, at);
+    else if (!raus && o.booked) n += _unbookSyringeOrder(db, o.id);
+  }
+  if (n) incrementDataVersion(db);
+  return n;
+}
+
+// Die Spritze, aus der eine Bestellung von `ml` gefuellt wird: eine fertige
+// dieser Groesse, die aelteste; sonst die mit dem kleinsten Inhalt, der reicht,
+// eine angebrochene vor einer vollen gleichen Inhalts.
+function _syringeToTake(db, strainId, ml) {
+  const st = SYRINGE_STOCK_STATUSES.map(() => '?').join(',');
+  const alle = db
+    .prepare(
+      `SELECT c.id, c.status, COALESCE(c.ml, 10) AS ml, c.rest_ml AS rest, c.created
+         FROM cultures c JOIN mushroom_strains ms
+           ON c.strain_id = ms.id OR (c.strain_id IS NULL AND c.species = ms.name)
+        WHERE ms.id = ? AND c.type = 'SY' AND c.status IN (${st}) AND c.research_at IS NULL
+        ORDER BY c.created, c.id`
+    )
+    .all(strainId, ...SYRINGE_STOCK_STATUSES);
+  const fertig = alle.find((c) => c.rest == null && c.ml === ml);
+  if (fertig) return { ...fertig, whole: true };
+  let best = null;
+  for (const c of alle) {
+    const drin = c.rest == null ? c.ml : c.rest;
+    if (drin < ml) continue;
+    const bestDrin = best && (best.rest == null ? best.ml : best.rest);
+    if (!best || drin < bestDrin || (drin === bestDrin && best.rest == null && c.rest != null)) best = c;
+  }
+  return best ? { ...best, whole: false, drin: best.rest == null ? best.ml : best.rest } : null;
+}
+
+function _bookSyringeOrder(db, orderId, at) {
+  const lines = db
+    .prepare(
+      `SELECT s.strain_id, s.ml, SUM(i.qty) AS qty
+         FROM order_items i JOIN syringe_stock_sku s ON s.sku = i.channel_sku AND s.type = 'SY'
+        WHERE i.order_id = ? AND i.qty > 0
+        GROUP BY s.strain_id, s.ml
+        ORDER BY s.ml DESC`
+    )
+    .all(orderId);
+  const ins = db.prepare(
+    'INSERT INTO syringe_order_booked(order_id, culture_id, ml, whole, prev_status, booked_at) VALUES(?, ?, ?, ?, ?, ?)'
+  );
+  const verkauft = db.prepare("UPDATE cultures SET status = 'sold' WHERE id = ?");
+  const rest = db.prepare(
+    "UPDATE cultures SET rest_ml = ?, status = CASE WHEN ? <= 0 THEN 'sold' ELSE status END WHERE id = ?"
+  );
+  let n = 0;
+  for (const l of lines) {
+    for (let k = 0; k < l.qty; k++) {
+      const c = _syringeToTake(db, l.strain_id, l.ml);
+      if (!c) break;
+      if (c.whole) verkauft.run(c.id);
+      else rest.run(c.drin - l.ml, c.drin - l.ml, c.id);
+      ins.run(orderId, c.id, l.ml, c.whole ? 1 : 0, c.status, at);
+      n++;
+    }
+  }
+  // Nichts da, was es fuellen koennte: erledigt, sonst versuchte es jeder Lauf.
+  if (!n) ins.run(orderId, null, 0, 0, null, at);
+  return n;
+}
+
+function _unbookSyringeOrder(db, orderId) {
+  const rows = db
+    .prepare('SELECT * FROM syringe_order_booked WHERE order_id = ? AND culture_id IS NOT NULL ORDER BY id DESC')
+    .all(orderId);
+  for (const r of rows) {
+    const c = db.prepare('SELECT status, COALESCE(ml, 10) AS ml, rest_ml FROM cultures WHERE id = ?').get(r.culture_id);
+    if (!c) continue;
+    // Verkauft durch diese Bestellung: zurueck, wie sie war. Danach leer
+    // umgefuellt (_spritzeUmfuellen): mit den ml wieder im Bestand.
+    const status =
+      c.status === 'sold' && r.prev_status
+        ? r.prev_status
+        : c.status === 'used' && c.rest_ml === 0 && !r.whole
+          ? 'active'
+          : c.status;
+    if (r.whole) {
+      db.prepare('UPDATE cultures SET status = ? WHERE id = ?').run(status, r.culture_id);
+      continue;
+    }
+    const drin = (c.rest_ml == null ? c.ml : c.rest_ml) + r.ml;
+    db.prepare('UPDATE cultures SET rest_ml = ?, status = ? WHERE id = ?').run(
+      drin >= c.ml ? null : drin,
+      status,
+      r.culture_id
+    );
+  }
+  db.prepare('DELETE FROM syringe_order_booked WHERE order_id = ?').run(orderId);
+  return rows.length;
+}
+
 // Die Spritzen einer Art als ein Vorrat. Aus einer 50er werden zwei 20er und
 // eine 10er, oder fuenf 10er; aus zwei 10ern wird keine 20er. Darum bietet der
 // Shop eine Groesse an, solange eine Spritze dieser Groesse oder eine groessere
@@ -16589,6 +16825,10 @@ function _spritzenVorrat(have, ordered) {
 function listSyringeStock(db, now = new Date()) {
   const grain = _grainSaleStock(db, now.toISOString());
   const ordered = _openOrderedBySku(db);
+  // Gepackt, aber noch nicht verschickt: die Spritzen sind schon ausgebucht
+  // (syncSyringeOrders), Billbee zieht die Bestellung aber noch ab.
+  const gebucht = _bookedOpenBySku(db);
+  const ungepackt = (sku) => Math.max(0, (ordered.get(sku) || 0) - (gebucht.get(sku) || 0));
   const st = SYRINGE_STOCK_STATUSES.map(() => '?').join(',');
   const slots = STOCK_SLOTS.map(() => '(?, ?)').join(',');
   const rows = db
@@ -16597,15 +16837,28 @@ function listSyringeStock(db, now = new Date()) {
        SELECT ms.id AS strain_id, ms.name, ms.im_programm, sz.type, sz.ml,
               (SELECT COUNT(*) FROM cultures c
                 WHERE sz.type <> 'GS' AND c.type = sz.type AND c.status IN (${st}) AND c.research_at IS NULL
-                  AND (sz.type = 'PD' OR COALESCE(c.ml, 10) = sz.ml)
+                  AND (sz.type = 'PD' OR (COALESCE(c.ml, 10) = sz.ml AND c.rest_ml IS NULL))
                   AND (c.strain_id = ms.id OR (c.strain_id IS NULL AND c.species = ms.name))) AS n,
+              (SELECT COUNT(*) FROM cultures c
+                WHERE sz.type = 'SY' AND c.type = 'SY' AND c.status IN (${st}) AND c.research_at IS NULL
+                  AND COALESCE(c.ml, 10) = sz.ml AND c.rest_ml IS NOT NULL
+                  AND (c.strain_id = ms.id OR (c.strain_id IS NULL AND c.species = ms.name))) AS opened_n,
+              (SELECT COALESCE(SUM(c.rest_ml), 0) FROM cultures c
+                WHERE sz.type = 'SY' AND c.type = 'SY' AND c.status IN (${st}) AND c.research_at IS NULL
+                  AND COALESCE(c.ml, 10) = sz.ml AND c.rest_ml IS NOT NULL
+                  AND (c.strain_id = ms.id OR (c.strain_id IS NULL AND c.species = ms.name))) AS opened_ml,
               s.sku, s.pushed_count, s.pushed_at, s.billbee_stock, s.last_error, s.last_try, s.soll, ms.min_pd
          FROM mushroom_strains ms
          CROSS JOIN sz
          LEFT JOIN syringe_stock_sku s ON s.strain_id = ms.id AND s.type = sz.type AND s.ml = sz.ml
         ORDER BY ms.name COLLATE NOCASE, CASE sz.type WHEN 'SY' THEN 0 WHEN 'PD' THEN 1 ELSE 2 END, sz.ml`
     )
-    .all(...STOCK_SLOTS.flatMap((s) => [s.type, s.ml]), ...SYRINGE_STOCK_STATUSES);
+    .all(
+      ...STOCK_SLOTS.flatMap((s) => [s.type, s.ml]),
+      ...SYRINGE_STOCK_STATUSES,
+      ...SYRINGE_STOCK_STATUSES,
+      ...SYRINGE_STOCK_STATUSES
+    );
   for (const r of rows) {
     if (r.type !== 'GS') continue;
     const z = grain.get(r.strain_id + ':' + r.ml);
@@ -16616,23 +16869,41 @@ function listSyringeStock(db, now = new Date()) {
   // Je Art ein Vorrat aus allen Spritzengroessen, auch denen ohne SKU: eine
   // 50er, die niemand als 50er verkauft, fuellt trotzdem 10er.
   const vorrat = new Map();
+  const dazu = (m, ml, n) => m.set(ml, (m.get(ml) || 0) + n);
   for (const r of rows) {
     if (r.type !== 'SY') continue;
     if (!vorrat.has(r.strain_id)) vorrat.set(r.strain_id, { have: new Map(), ordered: new Map() });
     const v = vorrat.get(r.strain_id);
-    v.have.set(r.ml, r.n);
-    if (r.sku) v.ordered.set(r.ml, ordered.get(r.sku) || 0);
+    dazu(v.have, r.ml, r.n);
+    if (r.sku) v.ordered.set(r.ml, ungepackt(r.sku));
+  }
+  // Eine angebrochene Spritze ist ein Stueck mit ihrem Rest: 40 ml fuellen
+  // noch vier 10er oder zwei 20er.
+  for (const a of db
+    .prepare(
+      `SELECT ms.id AS strain_id, c.rest_ml AS rest
+         FROM cultures c JOIN mushroom_strains ms
+           ON c.strain_id = ms.id OR (c.strain_id IS NULL AND c.species = ms.name)
+        WHERE c.type = 'SY' AND c.status IN (${st}) AND c.research_at IS NULL AND c.rest_ml > 0`
+    )
+    .all(...SYRINGE_STOCK_STATUSES)) {
+    const v = vorrat.get(a.strain_id);
+    if (v) dazu(v.have, a.rest, 1);
   }
   for (const [id, v] of vorrat) vorrat.set(id, _spritzenVorrat(v.have, v.ordered));
   // Was Billbee je Artikel bekommt. Billbee zieht die offenen Bestellungen
   // dieses Artikels selbst ab (syringe-stock.js); damit der Shop genau das
-  // Freie zeigt, sind sie hier wieder drin, soweit der Vorrat sie deckt. Eine
+  // Freie zeigt, sind sie hier wieder drin: die ungepackten, soweit der Vorrat
+  // sie deckt, und die gepackten, deren Spritzen schon raus sind. Eine
   // Petrischale und ein Beutel Koernerbrut teilen sich nicht: ihre Laborzahl.
   const zuMelden = (r) => {
-    if (r.type !== 'SY' || !r.sku) return { report: r.n };
+    if (r.type !== 'SY') return { report: r.n };
+    const auf = { opened: r.opened_n, openedMl: r.opened_ml };
+    if (!r.sku) return { report: r.n, ...auf };
     const v = vorrat.get(r.strain_id);
     const offen = v.offen.get(r.ml) || 0;
-    return { report: v.frei(r.ml) + (ordered.get(r.sku) || 0) - offen, uncovered: offen };
+    const report = v.frei(r.ml) + ungepackt(r.sku) - offen + (gebucht.get(r.sku) || 0);
+    return { report, uncovered: offen, ...auf };
   };
   const zeigen = new Set(rows.filter((r) => r.im_programm !== 0 || r.sku || r.n > 0).map((r) => r.strain_id));
   return rows
@@ -16650,7 +16921,9 @@ function listSyringeStock(db, now = new Date()) {
       // Nur ein Artikel mit SKU wird verkauft; nur er hat Bestellungen und ein Soll.
       ...(r.sku
         ? (() => {
-            const auf = ordered.get(r.sku) || 0;
+            // Bei Spritzen nur, was noch nicht gepackt ist: das Gepackte ist
+            // schon aus dem Labor (syncSyringeOrders).
+            const auf = r.type === 'SY' ? ungepackt(r.sku) : ordered.get(r.sku) || 0;
             // Die Petrischale hat ihr Soll an der Sorte (Migration 108); eine
             // Sorte ausser Programm hat keins, nur ihre Bestellungen zaehlen.
             const roh = r.type === 'PD' ? r.min_pd || null : r.soll == null ? null : r.soll;
@@ -17248,8 +17521,16 @@ function labStock(db, now = new Date()) {
       feld('LC', kulturen.get(ms.id + ':LC') || 0, ms.min_lc),
       feld('PD', pd ? pd.count : 0, ms.min_pd, { ordered: (pd && pd.ordered) || 0, shop: shop(pd) })
     ];
-    for (const r of mine.filter((x) => x.type === 'SY' && (x.sku || x.count > 0)))
-      items.push(feld('SY' + r.ml, r.count, r.soll, { ml: r.ml, ordered: r.ordered || 0, shop: shop(r) }));
+    for (const r of mine.filter((x) => x.type === 'SY' && (x.sku || x.count > 0 || x.opened > 0)))
+      items.push(
+        feld('SY' + r.ml, r.count, r.soll, {
+          ml: r.ml,
+          ordered: r.ordered || 0,
+          shop: shop(r),
+          opened: r.opened || 0,
+          openedMl: r.openedMl || 0
+        })
+      );
     const g = kg.get(ms.id) || { ready: 0, growing: 0, readyAt: null };
     // Das Soll des kg-Vorrats rechnet der Koernerbrut-Plan, sobald die Art in
     // den letzten acht Wochen etwas verbraucht hat oder einen Plan hat; sonst
@@ -17357,7 +17638,10 @@ function _labFachCounts(db, nowIso) {
   const st = SYRINGE_STOCK_STATUSES.map(() => '?').join(',');
   const kulturen = db
     .prepare(
-      `SELECT ms.id AS strain_id, c.type, CASE WHEN c.type = 'SY' THEN COALESCE(c.ml, 10) ELSE 0 END AS ml, COUNT(*) AS n
+      `SELECT ms.id AS strain_id, c.type, CASE WHEN c.type = 'SY' THEN COALESCE(c.ml, 10) ELSE 0 END AS ml,
+              SUM(CASE WHEN c.rest_ml IS NULL THEN 1 ELSE 0 END) AS n,
+              SUM(CASE WHEN c.rest_ml IS NULL THEN 0 ELSE 1 END) AS opened,
+              COALESCE(SUM(c.rest_ml), 0) AS opened_ml
          FROM cultures c JOIN mushroom_strains ms
            ON c.strain_id = ms.id OR (c.strain_id IS NULL AND c.species = ms.name)
         WHERE c.type IN ('LC', 'PD', 'SY') AND c.status IN (${st}) AND c.research_at IS NULL
@@ -17366,7 +17650,14 @@ function _labFachCounts(db, nowIso) {
     .all(...SYRINGE_STOCK_STATUSES);
   for (const r of kulturen) {
     const slot = r.type === 'SY' ? 'SY' + r.ml : r.type;
-    out.set(r.strain_id + ':' + slot, { have: r.n, growing: 0, readyAt: null });
+    // Eine angebrochene Spritze ist keine fertige ihrer Groesse: sie steht
+    // daneben, mit ihrem Rest (rest_ml).
+    out.set(r.strain_id + ':' + slot, {
+      have: r.n,
+      growing: 0,
+      readyAt: null,
+      ...(r.opened ? { opened: r.opened, openedMl: r.opened_ml } : {})
+    });
   }
   const imRegal = getStockBagZoneMap(db);
   const beutel = db
@@ -17486,6 +17777,8 @@ function _fachView(ctx, ms, slot, row) {
     have: c.have,
     growing: c.growing,
     readyAt: c.readyAt,
+    opened: c.opened || 0,
+    openedMl: c.openedMl || 0,
     soll,
     ordered,
     sku: sku ? sku.sku : '',
@@ -18237,6 +18530,7 @@ module.exports = {
   syringeStockSyncEnabled,
   setSyringeStockSyncEnabled,
   listSyringeStock,
+  syncSyringeOrders,
   setSyringeSku,
   recordSyringePush,
   SYRINGE_SIZES,
