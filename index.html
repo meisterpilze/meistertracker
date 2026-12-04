@@ -335,31 +335,6 @@
                 </label>
               </div>
               <div class="fs-xs" id="ms-rec-ref" style="color: var(--c-text-muted); margin-top: 6px"></div>
-              <!-- What the lab should never be without while this Sorte is
-                   being grown. Per Sorte because shiitake needs two months of
-                   notice and an oyster needs a fortnight. -->
-              <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 10px">
-                <label class="fs-meta" style="color: var(--c-text-muted)">
-                  <span data-i18n="strains.minSpawn">Mindestbestand Körnerbrut (kg)</span>
-                  <input id="ms-min-spawn" type="number" min="0" step="1" value="0" />
-                </label>
-                <label class="fs-meta" style="color: var(--c-text-muted)">
-                  <span data-i18n="strains.minLc">Mindestbestand Flüssigkultur (Gläser)</span>
-                  <input id="ms-min-lc" type="number" min="0" step="1" value="0" />
-                </label>
-                <!-- A slant is the long-term backup, a plate is what you
-                     work from, a jar of LC is what goes into grain. Three
-                     reasons to keep something, stocked in three different
-                     numbers — so three figures, not one shared with LC. -->
-                <label class="fs-meta" style="color: var(--c-text-muted)">
-                  <span data-i18n="strains.minMc">Mindestbestand Slants (Stück)</span>
-                  <input id="ms-min-mc" type="number" min="0" step="1" value="0" />
-                </label>
-                <label class="fs-meta" style="color: var(--c-text-muted)">
-                  <span data-i18n="strains.minPd">Mindestbestand Petrischalen (Stück)</span>
-                  <input id="ms-min-pd" type="number" min="0" step="1" value="0" />
-                </label>
-              </div>
             </div>
             <div id="ms-rec-graingroup" style="display: none; margin-top: 8px">
               <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px">
@@ -440,8 +415,8 @@
             </div>
             <p class="fs-meta muted" data-i18n="strains.planHelp">
               Leer heißt: die letzten 8 Wochen. Daraus, aus „Körnerbrut % vom Substrat“ und dem Online-Verkauf
-              rechnet die App, wie viel Körnerbrut die Sorte pro Woche braucht. Das ersetzt den Mindestbestand
-              Körnerbrut, sobald es etwas zu rechnen gibt.
+              rechnet die App, wie viel Körnerbrut die Sorte pro Woche braucht. Das ersetzt das Soll Körnerbrut
+              von Hand, sobald es etwas zu rechnen gibt.
             </p>
           </div>
           <div class="modal-btns">
@@ -713,7 +688,7 @@
       </div>
     </div>
 
-    <!-- Ein Laborfach: eine Art in einem Gefäß, mit Etikett und Alarm (lfRender).
+    <!-- Ein Laborfach: eine Art in einem Gefäß, mit Etikett und Soll (lfRender).
          Gezählt werden die Schalen, Spritzen und Beutel selbst; Add legt neue an,
          Remove und Verkauft nehmen die ältesten. -->
     <div class="modal-bg" id="m-labfach" role="dialog" aria-modal="true" aria-labelledby="m-lf-title" hidden>
@@ -728,17 +703,10 @@
           <span data-i18n="lf.there">da</span>
           <small id="m-lf-grow" class="shelf-alarm"></small>
         </div>
-        <div class="shelf-alarmrow" id="m-lf-alarmrow">
-          <span id="m-lf-alarm"></span>
-          <span class="shelf-mini">
-            <button type="button" class="btn btn-sm" data-lf-min="-1" data-i18n-aria-label="shelf.alarmLess" aria-label="Alarm niedriger">
-              −
-            </button>
-            <b id="m-lf-minv" aria-live="polite">0</b>
-            <button type="button" class="btn btn-sm" data-lf-min="1" data-i18n-aria-label="shelf.alarmMore" aria-label="Alarm höher">
-              +
-            </button>
-          </span>
+        <!-- Das Soll steht hier zum Lesen. Geändert wird es an einer Stelle, im
+             Blatt der Sorte: ein Tipp führt dorthin (lfSollAendern). -->
+        <div class="lf-sollrow" id="m-lf-sollrow">
+          <button type="button" class="lb-soll-btn" id="m-lf-soll" data-lf-soll></button>
         </div>
         <div class="shelf-amt" id="m-lf-amt">
           <button type="button" class="btn" data-lf-step="-1" data-i18n-aria-label="shelf.less" aria-label="Weniger">
@@ -3776,9 +3744,6 @@
               <div class="card-head" style="--wk-c: var(--c-green-dark); --wk-cl: var(--c-primary-light)">
                 <span class="card-head-art" aria-hidden="true"><svg viewBox="0 0 140 110" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M40 34h60v58a10 10 0 0 1-10 10H50a10 10 0 0 1-10-10z" fill="currentColor" opacity=".16"/><path d="M40 34l-9-14 15 5 12-7 12 7 15-5-9 14z" fill="currentColor" opacity=".28"/><circle cx="70" cy="64" r="11" fill="currentColor" opacity=".20"/><circle cx="70" cy="64" r="4" fill="currentColor" opacity=".26"/><path d="M50 86h40" stroke="currentColor" stroke-width="3" opacity=".18" stroke-linecap="round"/></svg></span>
                 <div class="sec" style="margin: 0" data-i18n="batch.createNew">Growbags Batch</div>
-                <button type="button" class="btn btn-sm btn-p" id="nb-guided" data-i18n="batch.guided">
-                  Schritt für Schritt
-                </button>
               </div>
               <div class="fs-meta"
                 id="nb-source-banner"
@@ -3812,23 +3777,6 @@
                   <select id="nb-strain-sel" onchange="nbStrainChanged()">
                     <option value="" data-i18n="strains.selectPlaceholder">— Pilzsorte wählen —</option>
                   </select>
-                  <div class="fs-xs"
-                    id="nb-no-strains-hint"
-                    style="display: none; color: var(--c-red); margin-top: 4px"
-                  >
-                    <span data-i18n="strains.noStrainsHint"
-                      >Keine Pilzsorten angelegt. Bitte zuerst eine Pilzsorte anlegen.</span
-                    >
-                    <button
-                      type="button"
-                      id="nb-create-strain-btn"
-                      class="btn btn-sm btn-p fs-xs"
-                      style="margin-left: 6px"
-                      data-i18n="strains.createNow"
-                    >
-                      Jetzt Pilzsorte anlegen →
-                    </button>
-                  </div>
                 </div>
                 <div>
                   <label data-i18n="batch.strainLabel">Strain</label>
@@ -3843,19 +3791,6 @@
                        setzen es — bei der Inventur für Bestand, der schon stand.
                        createBatch() liest und leert es als Erstes. -->
                   <input type="hidden" id="nb-created" value="" />
-                </div>
-                <div>
-                  <label data-i18n="batch.fromProduct">Aus Produkt (optional)</label>
-                  <select id="nb-product" onchange="_nbProductChanged()">
-                    <option value="" data-i18n="batch.noProduct">— ohne Produkt —</option>
-                  </select>
-                  <div class="fs-xs"
-                    id="nb-product-hint"
-                    style="color: var(--c-text-muted); margin-top: 2px"
-                    data-i18n="batch.fromProductHint"
-                  >
-                    Produkt wählen → Substrat, Kokos & Grain werden automatisch berechnet.
-                  </div>
                 </div>
                 <!-- v67: pick a mix and this Charge is portioned out of it —
                      no substrate is booked, only the spawn. -->
@@ -3934,17 +3869,7 @@
                      used up (see inocAskConsume). -->
                 <div>
                   <label data-i18n="inoc.label">Beimpft mit (optional)</label>
-                  <div style="display: flex; gap: 6px; align-items: center">
-                    <button
-                      type="button"
-                      class="btn btn-sm"
-                      id="nb-inoc-scan"
-                      style="flex: none; white-space: nowrap"
-                    >
-                      <span aria-hidden="true">📷</span> <span data-i18n="inoc.scan">Scannen</span>
-                    </button>
-                    <select id="nb-inoc-pick" style="flex: 1; min-width: 0" onchange="inocPicked('nb')"></select>
-                  </div>
+                  <select id="nb-inoc-pick" onchange="inocPicked('nb')"></select>
                   <div id="nb-inoc-chips" style="display: flex; flex-wrap: wrap; gap: 4px; margin-top: 5px"></div>
                   <div class="fs-xs" style="color: var(--c-text-muted); margin-top: 3px" data-i18n="inoc.hint">
                     Flüssigkultur, Petrischale, Mutterkultur oder Körnerbrut — scannen oder wählen
@@ -4605,7 +4530,7 @@
             <div class="card" id="lb-card" hidden>
               <div class="sec" data-i18n="lb.title">Laborbestand</div>
               <p class="lb-tap" data-i18n="lb.tapHint">
-                Tipp auf eine Sorte: ansetzen, Soll, Im Programm. Tipp auf eine Zahl: Add, Remove, Verkauft, Alarm.
+                Tipp auf eine Sorte: ansetzen, Soll, Im Programm. Tipp auf eine Zahl: Add, Remove, Verkauft.
               </p>
               <div id="lb-list"></div>
               <div class="vb-legend">
@@ -4832,23 +4757,6 @@
                        ends in m-batch-print and every path that makes cultures
                        in m-culture-print, wherever the person is standing. -->
                   <button id="btn-26" class="btn btn-p" data-i18n="lab.logWorkBtn">Log work</button>
-                </div>
-              </div>
-              <div class="card">
-                <div class="sec" data-i18n="lab.recentEntries">Recent lab entries</div>
-                <div style="overflow-x: auto">
-                  <table>
-                    <thead>
-                      <tr>
-                        <th data-i18n="th.date">Date</th>
-                        <th data-i18n="th.type">Type</th>
-                        <th>ID</th>
-                        <th data-i18n="th.parent">Parent</th>
-                        <th data-i18n="th.species">Species</th>
-                      </tr>
-                    </thead>
-                    <tbody id="lab-log-body"></tbody>
-                  </table>
                 </div>
               </div>
             </div>
