@@ -144,6 +144,7 @@ function blatt(zoneId, { beutel = 0, zones = ZONEN } = {}) {
     const t = (k, p) => k + (p ? JSON.stringify(p) : '');
     const tp = (k, n) => k + ':' + n;
     const esc = (x) => String(x);
+    const currentUser = { role: 'admin' };
     const getZoneBags = () => Object.fromEntries(Array.from({ length: beutel }, (_, i) => ['b' + i, {}]));
     const zoneDisplayName = (id) => zones.find((z) => z.id === id).name;
     const reorderZoneWithinRole = (...a) => aufrufe.push(['reorder', ...a]);

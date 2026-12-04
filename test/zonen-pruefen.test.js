@@ -71,6 +71,7 @@ describe('the stock check of a room starts on Zonen', () => {
       't',
       'zonenReihe',
       'esc',
+      'currentUser',
       hebe('zoneEditZeichne') + '\nzoneEditZeichne();'
     );
     zeichne(
@@ -83,7 +84,8 @@ describe('the stock check of a room starts on Zonen', () => {
       (k, n) => k + ':' + n,
       (k) => k,
       () => [zone],
-      (s) => String(s)
+      (s) => String(s),
+      { role: 'admin' }
     );
     return out['m-zone-edit-body'].innerHTML;
   }

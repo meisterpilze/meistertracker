@@ -2561,6 +2561,9 @@ window.LANG['pt'] = {
   'chpw.required': 'Ambos os campos s\u00e3o obrigat\u00f3rios.',
   'chpw.minLength': 'A nova senha deve ter pelo menos 8 caracteres.',
   'chpw.success': 'Senha alterada com sucesso.',
+  'chpw.wrongCurrent': 'A palavra-passe atual não está certa.',
+  'chpw.tooMany': 'Demasiadas tentativas. Aguarde um momento.',
+  'inv.configSaveErr': 'Não guardado: {err}',
   // Strains
   'strains.saveChanges': 'Guardar altera\u00e7\u00f5es',
   'strains.required': 'Nome e abrevia\u00e7\u00f5es s\u00e3o campos obrigat\u00f3rios.',

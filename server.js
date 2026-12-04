@@ -8459,6 +8459,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         username: session.username,
         role: session.role,
         canMix: db.mayMix(session),
+        // Wie requireShipping: Admin oder can_ship. Die App blendet damit aus,
+        // was der Server diesem Benutzer verweigern würde (Eingang: Manuell, CSV).
+        canShip: session.role === 'admin' || session.can_ship === 1,
         tileOrder: db.getUserTileOrder(database, session.user_id)
       })
     );

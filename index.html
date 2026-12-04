@@ -616,15 +616,17 @@
       <div class="modal">
         <h3 id="m-rack-edit-title"></h3>
         <p class="fs-meta zone-sheet-sub" id="m-rack-edit-sub"></p>
-        <label class="brett-feld" for="m-rack-edit-levels">
+        <!-- Fächer, Art, Löschen und Speichern nur für einen Admin (der Server
+             verlangt ihn); Etiketten drucken für jeden. -->
+        <label class="brett-feld nur-admin" for="m-rack-edit-levels">
           <span data-i18n="rackEdit.levels">Fächer</span>
           <input type="number" id="m-rack-edit-levels" inputmode="numeric" min="0" max="20" step="1" value="0" />
         </label>
-        <label class="brett-feld" for="m-rack-edit-strain">
+        <label class="brett-feld nur-admin" for="m-rack-edit-strain">
           <span data-i18n="rackEdit.strain">Art auf diesem Regal</span>
           <select id="m-rack-edit-strain"></select>
         </label>
-        <p class="fs-meta" data-i18n="rackEdit.help">
+        <p class="fs-meta nur-admin" data-i18n="rackEdit.help">
           Jedes Fach bekommt ein eigenes Etikett. Ein Fach, in dem noch Beutel stehen, lässt sich nicht wegnehmen.
         </p>
         <div class="zone-sheet-row">
@@ -633,7 +635,7 @@
           </button>
           <button
             type="button"
-            class="btn btn-sm btn-r"
+            class="btn btn-sm btn-r nur-admin"
             id="m-rack-edit-del"
             data-rack-edit="delete"
             data-i18n="rackEdit.delete"
@@ -644,7 +646,9 @@
         </div>
         <div class="modal-btns">
           <button type="button" class="btn" data-rack-edit="close" data-i18n="common.cancel">Abbrechen</button>
-          <button type="button" class="btn btn-p" data-rack-edit="save" data-i18n="common.save">Speichern</button>
+          <button type="button" class="btn btn-p nur-admin" data-rack-edit="save" data-i18n="common.save">
+            Speichern
+          </button>
         </div>
       </div>
     </div>
@@ -2792,6 +2796,27 @@
             /></svg
           ><span data-i18n="nav.admin">Admin</span>
         </button>
+        <!-- Passwort ändern, für jeden: der Knopf stand nur unter Admin › Benutzer,
+             den nur ein Admin erreicht, und der Server lässt jeden sein eigenes
+             Passwort ändern (PATCH /api/auth/password). -->
+        <button class="sb-btn sb-passwort" id="sb-passwort" type="button">
+          <svg
+            width="18"
+            height="18"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <circle cx="8" cy="15" r="4" />
+            <path d="M10.85 12.15 19 4" />
+            <path d="m18 5 2 2" />
+            <path d="m15 8 2 2" /></svg
+          ><span data-i18n="chpw.title">Passwort ändern</span>
+        </button>
         <!-- Abmelden, für jeden: der Knopf stand nur unter Admin › Benutzer, und den
              Eintrag Admin sieht nur, wer Admin ist. Wer es nicht ist, kam aus der
              App nicht mehr heraus. Daneben steht, wer angemeldet ist
@@ -3694,8 +3719,9 @@
               </div>
               <!-- Wie feucht Pellets und Kleie ankommen. Gilt für alle Ansätze,
                    deshalb zugeklappt: es ändert sich mit der Lieferung, nicht
-                   mit dem Ansatz. Speichern darf nur ein Admin. -->
-              <details id="sb-resid" style="margin-top: 10px">
+                   mit dem Ansatz. Speichern darf nur ein Admin, und nur er
+                   sieht es (.nur-admin): die Wassermenge rechnet die App. -->
+              <details id="sb-resid" class="nur-admin" style="margin-top: 10px">
                 <summary class="fs-meta" style="cursor: pointer; color: var(--c-text-sec)">
                   <span data-i18n="sub.residTitle">Restfeuchte Sackware</span>
                   <span id="sb-resid-sum"></span>
@@ -4137,7 +4163,9 @@
                     Versandbereit
                   </button>
                 </div>
-                <div style="display: flex; gap: 6px; flex-wrap: wrap">
+                <!-- Nur mit Versandrecht: der Import schreibt Lieferadressen
+                     (requireShipping). -->
+                <div class="nur-versand" style="display: flex; gap: 6px; flex-wrap: wrap">
                   <button class="btn btn-sm" data-action="oh-manual-toggle" data-i18n="orders.addManual">
                     + Manuell
                   </button>
@@ -6770,7 +6798,9 @@
         <div class="page" id="p-zones">
           <div class="zonen-kopf">
             <div class="sec" data-i18n="zones.title">Zonen</div>
-            <button type="button" class="btn btn-sm" id="btn-zone-add-open" data-i18n="zones.addRoom">+ Raum</button>
+            <button type="button" class="btn btn-sm nur-admin" id="btn-zone-add-open" data-i18n="zones.addRoom">
+              + Raum
+            </button>
           </div>
           <div id="zones-list"></div>
         </div>

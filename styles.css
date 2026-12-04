@@ -697,6 +697,14 @@ body:not(.ist-admin) .sb-admin-nav .sb-group-label:not(.fuer-alle) {
     display: none;
   }
 }
+/* What the server lets only an admin do (requireAdmin), only an admin sees;
+   the same for the right to ship (requireShipping). Before, these were
+   buttons that ended in a refusal and fields whose saving failed without a
+   word. showAdminNav() sets the two classes on the body. */
+body:not(.ist-admin) .nur-admin,
+body:not(.darf-versenden) .nur-versand {
+  display: none !important;
+}
 /* The footer button is the door, and one door needs one place: the same spot
    leads in and back out again. Solid green while inside says which side of it
    you are standing on, and the arrow replacing the gear says what pressing it
