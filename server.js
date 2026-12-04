@@ -13893,6 +13893,8 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
         soll: r.soll,
         make: r.make,
         urgency: r.urgency,
+        // Was Billbee bekommt: bei Spritzen aus allen Groessen gerechnet.
+        report: r.report,
         pushedCount: r.pushedCount,
         pushedAt: r.pushedAt,
         billbeeStock: r.billbeeStock,

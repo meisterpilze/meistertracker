@@ -16536,8 +16536,9 @@ function _openOrderedBySku(db) {
 // dem Soll ist knapp ('low'), auch bei null; sonst waere bei vierzig Luecken
 // fast alles rot, und Rot hiesse nichts mehr.
 //
-// Billbee bekommt weiter die Laborzahl, nicht "frei": Billbee zieht offene
-// Bestellungen selbst ab (syringe-stock.js), zweimal abgezogen waere falsch.
+// Das Soll rechnet mit den fertigen Spritzen dieser Groesse. Was der Shop
+// anbietet, rechnet anders: aus einer grossen Spritze werden kleine
+// (_spritzenVorrat).
 // Gewichte (Koernerbrut in kg) auf ein Zehntel, damit 3 x 1,2 kg gegen 3,6
 // nicht als 0,0000001 fehlend stehen bleibt.
 function saleNeed({ count, growing = 0, ordered = 0, soll = null }) {
@@ -16545,6 +16546,44 @@ function saleNeed({ count, growing = 0, ordered = 0, soll = null }) {
   const make = Math.max(0, Math.round(((soll || 0) - verfuegbar) * 10) / 10);
   if (!make) return { make: 0, urgency: null };
   return { make, urgency: ordered > count ? 'now' : 'low' };
+}
+
+// Die Spritzen einer Art als ein Vorrat. Aus einer 50er werden zwei 20er und
+// eine 10er, oder fuenf 10er; aus zwei 10ern wird keine 20er. Darum bietet der
+// Shop eine Groesse an, solange eine Spritze dieser Groesse oder eine groessere
+// da ist, und nicht nur die fertigen.
+//
+// Zuerst gehen die offenen Bestellungen ab, die groessten zuerst, jede aus dem
+// kleinsten Stueck, das noch reicht; was von einer angebrochenen Spritze
+// bleibt, ist wieder ein Stueck. Was dann noch da ist, ist frei, je Groesse
+// gezaehlt. Jede Groesse rechnet fuer sich: kauft jemand fuenf 10er aus der
+// letzten 50er, sinkt die 50er erst mit der naechsten Zaehlung, und die kommt
+// Sekunden nach dem Abgleich der Bestellungen (broadcastSSE in server.js).
+//
+// have und ordered: ml -> Anzahl. Gibt frei(ml) zurueck und je Groesse, wie
+// viele Bestellungen kein Stueck mehr fanden (offen).
+function _spritzenVorrat(have, ordered) {
+  const stuecke = new Map();
+  for (const [ml, n] of have) if (n > 0) stuecke.set(ml, n);
+  const offen = new Map();
+  for (const ml of [...ordered.keys()].sort((x, y) => y - x)) {
+    for (let k = 0; k < ordered.get(ml); k++) {
+      let best = null;
+      for (const [s, n] of stuecke) if (n > 0 && s >= ml && (best == null || s < best)) best = s;
+      if (best == null) {
+        offen.set(ml, (offen.get(ml) || 0) + 1);
+        continue;
+      }
+      stuecke.set(best, stuecke.get(best) - 1);
+      if (best > ml) stuecke.set(best - ml, (stuecke.get(best - ml) || 0) + 1);
+    }
+  }
+  const frei = (ml) => {
+    let n = 0;
+    for (const [s, k] of stuecke) n += k * Math.floor(s / ml);
+    return n;
+  };
+  return { frei, offen };
 }
 
 function listSyringeStock(db, now = new Date()) {
@@ -16574,6 +16613,27 @@ function listSyringeStock(db, now = new Date()) {
     r.growing = z ? z.growing : 0;
     r.ready_at = z ? z.readyAt : null;
   }
+  // Je Art ein Vorrat aus allen Spritzengroessen, auch denen ohne SKU: eine
+  // 50er, die niemand als 50er verkauft, fuellt trotzdem 10er.
+  const vorrat = new Map();
+  for (const r of rows) {
+    if (r.type !== 'SY') continue;
+    if (!vorrat.has(r.strain_id)) vorrat.set(r.strain_id, { have: new Map(), ordered: new Map() });
+    const v = vorrat.get(r.strain_id);
+    v.have.set(r.ml, r.n);
+    if (r.sku) v.ordered.set(r.ml, ordered.get(r.sku) || 0);
+  }
+  for (const [id, v] of vorrat) vorrat.set(id, _spritzenVorrat(v.have, v.ordered));
+  // Was Billbee je Artikel bekommt. Billbee zieht die offenen Bestellungen
+  // dieses Artikels selbst ab (syringe-stock.js); damit der Shop genau das
+  // Freie zeigt, sind sie hier wieder drin, soweit der Vorrat sie deckt. Eine
+  // Petrischale und ein Beutel Koernerbrut teilen sich nicht: ihre Laborzahl.
+  const zuMelden = (r) => {
+    if (r.type !== 'SY' || !r.sku) return { report: r.n };
+    const v = vorrat.get(r.strain_id);
+    const offen = v.offen.get(r.ml) || 0;
+    return { report: v.frei(r.ml) + (ordered.get(r.sku) || 0) - offen, uncovered: offen };
+  };
   const zeigen = new Set(rows.filter((r) => r.im_programm !== 0 || r.sku || r.n > 0).map((r) => r.strain_id));
   return rows
     .filter((r) => zeigen.has(r.strain_id))
@@ -16585,6 +16645,7 @@ function listSyringeStock(db, now = new Date()) {
       kg: r.type === 'GS' ? r.ml : null,
       slot: r.type === 'PD' ? 'pd' : r.type === 'GS' ? 'kb' + r.ml : r.ml,
       count: r.n,
+      ...zuMelden(r),
       ...(r.type === 'GS' ? { growing: r.growing, readyAt: r.ready_at } : {}),
       // Nur ein Artikel mit SKU wird verkauft; nur er hat Bestellungen und ein Soll.
       ...(r.sku
@@ -16690,7 +16751,9 @@ function saleAlerts(db, now = new Date()) {
   for (const r of rows) {
     const { type, ml } = _stockSlot(r.slot);
     const alt = vorher.get(r.strainId + ':' + type + ':' + ml);
-    const offen = r.ordered > r.count;
+    // Eine Spritze ist gedeckt, solange eine groessere sie fuellen kann
+    // (_spritzenVorrat); alles andere, wenn genug fertig im Labor ist.
+    const offen = r.uncovered != null ? r.uncovered > 0 : r.ordered > r.count;
     const soll = offen ? r.ordered : null;
     if (offen && r.ordered > (alt || 0)) {
       const teile = [r.ordered + ' bestellt', r.count + ' im Labor'];
@@ -17171,6 +17234,7 @@ function labStock(db, now = new Date()) {
       r && r.sku
         ? {
             sku: r.sku,
+            report: r.report,
             pushedCount: r.pushedCount,
             pushedAt: r.pushedAt,
             billbeeStock: r.billbeeStock,

@@ -864,7 +864,7 @@ window.LANG['en'] = {
   'channels.billbeeApiPassword': 'API password',
   'channels.billbeeStandsIn': 'Billbee stands in: {list} paused, so no order arrives twice',
   'syr.title': 'Lab stock to Billbee',
-  'syr.desc': 'Reports syringes, petri dishes and ready grain spawn per SKU to Billbee. Mark shipped items sold or scan them out.',
+  'syr.desc': 'Reports syringes, petri dishes and ready grain spawn per SKU to Billbee; a small syringe also counts what bigger ones can fill. Mark shipped items sold or scan them out.',
   'syr.enable': 'Report syringes, petri dishes and grain spawn to Billbee',
   'syr.petri': 'Petri dish',
   'syr.grain': 'Grain spawn {kg} kg',

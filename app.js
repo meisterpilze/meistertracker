@@ -9267,7 +9267,11 @@ function renderLabStock() {
   bb.hidden = !shop.length;
   if (!shop.length) return;
   const fehler = shop.filter((i) => i.shop.lastError).length;
-  const wartet = shop.filter((i) => !i.shop.lastError && (!i.shop.pushedAt || i.shop.pushedCount !== i.have)).length;
+  // Gemeldet wird bei Spritzen, was alle Größen zusammen füllen (report), nicht
+  // nur die fertigen; ein älterer Server schickt das nicht mit.
+  const wartet = shop.filter(
+    (i) => !i.shop.lastError && (!i.shop.pushedAt || i.shop.pushedCount !== (i.shop.report ?? i.have))
+  ).length;
   const zuletzt = shop.reduce((m, i) => (i.shop.pushedAt && i.shop.pushedAt > m ? i.shop.pushedAt : m), '');
   let text;
   if (!d.enabled) text = t('vb.off');
