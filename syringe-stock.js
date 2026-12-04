@@ -16,9 +16,12 @@
 // what is on the shelf, and letting Billbee subtract what is sold but not yet
 // shipped (AutosubtractReservedAmount), counts every sale exactly once.
 //
-// The consequence to know: **a shipped syringe has to be scanned out.** Until it
-// is, the lab still counts it, and once Billbee marks the order shipped it stops
-// subtracting it — so the shops would offer it again.
+// The consequence to know: **a sold syringe has to leave the lab's count.**
+// Until it does, the lab still counts it, and once Billbee marks the order
+// shipped it stops subtracting it — so the shops would offer it again. For an
+// online order that happens on its own: "Gepackt", or the order arriving as
+// shipped, books its syringes out (db.syncSyringeOrders). A syringe sold any
+// other way is booked by hand (Verkauft).
 //
 // ── A syringe size is offered from the bigger ones too ──────────────────────
 // A 50 ml syringe fills two 20s and a 10, or five 10s, in a minute. So a size
@@ -28,9 +31,10 @@
 // which Billbee takes off again. Two 10s never make a 20. Petri dishes and
 // grain spawn are not split: they report the lab's count.
 //
-// The second consequence: **a syringe filled from a bigger one has to be booked**
-// — the big one out, the small ones in. Until then the lab still counts the big
-// one whole.
+// When an order is filled from a bigger syringe, packing books that too: the
+// big one stays in the lab with what is left in it (rest_ml) and counts as that
+// much, not as a full one. Filled for any other reason, it is booked by hand —
+// the big one out, the small ones in — or the lab counts the big one whole.
 //
 // ── Why recount instead of hooking every write ──────────────────────────────
 // Syringes change through a dozen paths: the lab form, the beimpfen window, a

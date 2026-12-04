@@ -21,8 +21,8 @@ const LAB = APP.match(/const LAB_PARENT_TYPES = \{[\s\S]*?\n\};/)[0];
 const arten = (type) => new Function(`${LAB}\n${hebe('bmpArten')}\nreturn bmpArten(${JSON.stringify(type)});`)();
 
 describe('Beimpfen: was woraus', () => {
-  it('eine Spritze beimpft Körnerbrut, Flüssigkultur, Petrischale und Slant, aber keine Spritze', () => {
-    assert.deepEqual(arten('SY'), ['KB', 'LC', 'PD', 'MC']);
+  it('eine Spritze beimpft Körnerbrut, Flüssigkultur, Petrischale und Slant, und füllt Spritzen ab', () => {
+    assert.deepEqual(arten('SY'), ['KB', 'LC', 'PD', 'MC', 'SY']);
   });
   it('eine Flüssigkultur alles fünf', () => {
     assert.deepEqual(arten('LC'), ['KB', 'LC', 'PD', 'MC', 'SY']);
@@ -59,6 +59,7 @@ describe('Beimpfen: ein Tipp legt alles an', () => {
       let _inoc = [];
       const t = (k) => k;
       const toast = () => {};
+      const syUmfuellenZuViel = () => null;
       const fieldError = () => {};
       const _bmpLesen = () => {};
       // Wie das echte: das Fenster ist zu, _bmp ist weg. Was danach noch aus _bmp
@@ -136,6 +137,7 @@ describe('Beimpfen: Spritzen in mehreren Größen auf einmal', () => {
       let _bmp = { id: LC.id, n: { KB: 0, LC: 0, PD: 0, SY: 11 }, sy: { 10: 3, 20: 5, 50: 3 }, kb: { 1: 0, 2: 0, 5: 0 } };
       const t = (k) => k;
       const toast = () => {};
+      const syUmfuellenZuViel = () => null;
       const fieldError = () => {};
       const _bmpLesen = () => {};
       const bmpClose = () => { _bmp = null; };
@@ -283,10 +285,9 @@ describe('Beimpfen: der Server nimmt eine Spritze als Herkunft', () => {
       db.insertCultures(d, [k(type + '-KO-021026-01', type, 'SY-KO-011026-01')]);
     });
   }
-  it('aber keine Spritze aus einer Spritze', () => {
-    assert.throws(
-      () => db.insertCultures(d, [k('SY-KO-021026-09', 'SY', 'SY-KO-011026-01')]),
-      /SY parent must be one of/
-    );
+  it('eine Spritze aus einer Spritze ist umgefüllt', () => {
+    db.insertCultures(d, [k('SY-KO-021026-09', 'SY', 'SY-KO-011026-01')]);
+    // Beide 10er: die neue nimmt alles, die alte ist verbraucht.
+    assert.equal(d.prepare('SELECT status FROM cultures WHERE id = ?').get('SY-KO-011026-01').status, 'used');
   });
 });
