@@ -622,9 +622,6 @@ async function apiGet(path) {
 async function invDelta(mat, deltaKg, type, ref) {
   return apiPost('/api/inventory/delta', { mat, deltaKg, type, ref });
 }
-async function invDeltas(deltas) {
-  for (const d of deltas) await invDelta(d.mat, d.deltaKg, d.type, d.ref);
-}
 async function invSetAbsolute(mat, value, type, ref) {
   return apiPost('/api/inventory/set', { mat, value, type, ref });
 }
@@ -1817,17 +1814,6 @@ if (sbPhone) {
 }
 
 // ─── NAV ─────────────────────────────────────────────────────
-const PAGES = {
-  dash: 'n-dash',
-  batch: 'n-batch',
-  lab: 'n-lab',
-  print: 'n-print',
-  cal: 'n-cal',
-  settings: 'n-settings',
-  strains: 'n-strains',
-  orders: 'n-orders',
-  pickups: 'n-pickups'
-};
 // ─── AUS DEM BLICK ───────────────────────────────────────────
 // Was die App kann, aber gerade niemand braucht, steht hier an einer Stelle
 // (12/2026): der Kalender, Admin › Kamera (es hängt keine Kamera), Gute Blöcke
@@ -2043,9 +2029,8 @@ function go(page, btnId) {
   // same thirteen entries on top of the thirteen behind it.
   sbCloseMobile();
 }
-// Die Laboransichten, über denen "+ Laborarbeit anlegen" steht. 'work' ist das
-// Formular hinter dem Dialog.
-const LAB_WORK_VIEWS = ['stock', 'grain', 'cultures', 'work'];
+// Die Laboransichten, über denen "+ Laborarbeit anlegen" steht.
+const LAB_WORK_VIEWS = ['stock', 'grain', 'cultures'];
 function openStab(page, sub) {
   zurueckMerk(page, sub);
   document.querySelectorAll(`#p-${page} .stab`).forEach((b) => b.classList.remove('active'));
@@ -2066,7 +2051,6 @@ function openStab(page, sub) {
   if (page === 'batch' && sub === 'list') {
     renderBatches();
   }
-  if (page === 'batch' && sub === 'new') nbEnsureReady();
   if (page === 'batch' && sub === 'substrate') renderSubstrateTab();
   if (page === 'dash' && sub === 'overview') renderZahlen();
   if (page === 'dash' && sub === 'blocks') {
@@ -2075,10 +2059,6 @@ function openStab(page, sub) {
   }
   if (page === 'dash' && sub === 'log') renderLog();
   if (page === 'lab' && sub === 'cultures') renderCultures();
-  if (page === 'lab' && sub === 'work') {
-    lwUpdate();
-    renderLabLog();
-  }
   if (page === 'lab' && sub === 'lineage') fillLineageSelect();
   if (page === 'lab' && sub === 'contam') renderContamReports();
   // "+ Laborarbeit anlegen" steht über den Ansichten, in denen etwas angelegt
@@ -8790,11 +8770,12 @@ function strainsInProduction() {
   return out;
 }
 
-// Welche Spalte einer Pilzsorte die Untergrenze eines Kulturtyps traegt.
-//
-// GS heisst min_spawn_kg und nicht min_gs, weil die Spalte aus v69 stammt; die
-// Tabelle bruecht den Unterschied, damit ihn sonst niemand kennen muss.
-const STRAIN_MIN_FIELD = { GS: 'minSpawnKg', LC: 'minLc', MC: 'minMc', PD: 'minPd' };
+// Welches Feld einer Pilzsorte das Soll eines Kulturtyps trägt, für die
+// Laborliste (GS) und das Blatt der Sorte (GSKG) zugleich: eine Tabelle, ein
+// Name. Die Felder heißen in der Datenbank noch min_*, weil sie aus v69 stammen,
+// als das Soll Mindestbestand hieß; die Tabelle trägt den Unterschied, damit
+// ihn sonst niemand kennen muss. Eine Verkaufsgröße hat ihr Soll an der SKU.
+const SOLL_FELD = { GS: 'minSpawnKg', GSKG: 'minSpawnKg', LC: 'minLc', MC: 'minMc', PD: 'minPd' };
 // Die Pilzsorten-Zeile hinter einem Eintrag der Aufschlüsselung.
 //
 // Über das Kürzel zuerst, dann über den bereinigten Namen — `m.name === entry.name`
@@ -8876,7 +8857,7 @@ function getLabStrainBreakdown() {
     for (const entry of Object.values(breakdown[type])) {
       const ms = _strainOfEntry(entry);
       entry.msId = ms ? ms.id : null;
-      entry.min = ms ? ms[STRAIN_MIN_FIELD[type]] || 0 : 0;
+      entry.min = ms ? ms[SOLL_FELD[type]] || 0 : 0;
     }
   }
   return breakdown;
@@ -9412,8 +9393,10 @@ function lbAnsetzen(strainId, menge) {
 // Das Soll steht klein unter dem Bestand und geht auf einen Tipp mit eigenem
 // − und + auf. Ein Tipp gilt sofort, ohne Rückfrage, und wird kurz nach dem
 // letzten gespeichert. Es steht, wo es immer stand: an der Sorte für Slants,
-// Flüssigkultur, Petrischale und den kg-Vorrat (dieselben Felder wie auf der
-// Pilzsorten-Seite), an der SKU für eine Verkaufsgröße. "Im Programm" aus
+// Flüssigkultur, Petrischale und den kg-Vorrat (SOLL_FELD), an der SKU für eine
+// Verkaufsgröße. Geändert wird es nur hier: die Pilzsorten-Seite und das
+// Laborfach hatten dafür eigene Felder unter anderen Namen, Mindestbestand und
+// Alarm, und haben sie seit 12/2026 nicht mehr. "Im Programm" aus
 // heißt: die Art fehlt nirgends, nur ihre offenen Bestellungen zählen noch.
 //
 // Der kg-Vorrat hat keinen Zähler zum Ansetzen: in welche Beutel er geht,
@@ -9425,7 +9408,6 @@ function lbAnsetzen(strainId, menge) {
 // 'ch'). Jeder Ort hat seinen eigenen Stand und seine eigenen ids ('m-lb-…',
 // 'ch-lb-…'): die Seite Chargen bleibt im Hintergrund, wenn das Blatt über
 // Labor aufgeht, und ihre Zahlen sollen dort nicht mitgehen.
-const LB_SORTE_FELD = { MC: 'minMc', LC: 'minLc', PD: 'minPd', GSKG: 'minSpawnKg' };
 let _lbSheet = null;
 let _lbNeben = null;
 const _lbVon = (ort) => (ort === 'ch' ? _lbNeben : _lbSheet);
@@ -9752,7 +9734,6 @@ function kulturenLoeschen(weg, zurueck) {
   const ids = new Set(weg.map((c) => c.id));
   cultures = cultures.filter((c) => !ids.has(c.id));
   const neu = () => {
-    renderLabLog();
     renderLabStock();
     renderCultures();
     if (_lbSheet) lbSheetRender();
@@ -9875,12 +9856,12 @@ function lbSollStep(key, d, ort) {
   _lbTimer[tk] = setTimeout(() => lbSollSave(sp.strainId, i, neu), 500);
 }
 async function lbSollSave(strainId, i, soll) {
-  const feld = LB_SORTE_FELD[i.key];
+  const feld = SOLL_FELD[i.key];
   let r;
   if (feld) {
     r = await apiPatch('/api/mushroom-strains/' + strainId, { [feld]: soll });
-    // Die Pilzsorten-Seite zeigt dieselbe Zahl; sie soll nicht bis zum nächsten
-    // Abgleich die alte zeigen.
+    // Die Laborliste liest dieselbe Zahl aus mushroomStrains; sie soll nicht bis
+    // zum nächsten Abgleich die alte nehmen.
     const ms = !r.error && (mushroomStrains || []).find((x) => x.id === strainId);
     if (ms) ms[feld] = soll;
   } else {
@@ -11972,54 +11953,6 @@ function nbOtherWeight() {
   field.focus();
   field.select();
 }
-// Charge form ← product: fill the substrate/grain fields from a saved product
-// spec so a charge can be made straight from "what was ordered". The product
-// drives an internally-block batch that also deducts coir + raw grain.
-let _nbProducts = [];
-function _fillNbProducts() {
-  const sel = document.getElementById('nb-product');
-  if (!sel) return;
-  apiGet('/api/products?active=1')
-    .then((d) => {
-      _nbProducts = (d.items || []).filter((p) => (p.prodType || 'buy') !== 'buy');
-      const cur = sel.value;
-      sel.innerHTML =
-        `<option value="">${esc(t('batch.noProduct'))}</option>` +
-        _nbProducts.map((p) => `<option value="${p.id}">${esc(p.name)}</option>`).join('');
-      sel.value = cur;
-    })
-    .catch(() => {});
-}
-function _nbProductChanged() {
-  const sel = document.getElementById('nb-product');
-  const id = sel && sel.value ? parseInt(sel.value, 10) : null;
-  if (!id) {
-    nbPreview();
-    return;
-  }
-  apiGet('/api/products/' + id)
-    .then((p) => {
-      if (!p || p.error) return;
-      const set = (eid, val) => {
-        const el = document.getElementById(eid);
-        if (el) el.value = val;
-      };
-      const isCvg = (p.prodSubstrate || 'holzkleie') === 'cvg';
-      // Über setBagWeight, sonst bleibt das Feld unsichtbar und ein Knopf
-      // behauptet ein Gewicht, das nicht gebucht wird.
-      if (p.prodBagKg != null) setBagWeight(parseDecimal(p.prodBagKg) || 0);
-      set('nb-rh', p.prodRhPct != null ? p.prodRhPct : 0);
-      set('nb-hw', isCvg ? 0 : p.prodHardwoodPct || 0);
-      set('nb-wb', isCvg ? 0 : p.prodWheatbranPct || 0);
-      set('nb-coir', isCvg ? p.prodCoirPct || 100 : 0);
-      set('nb-grainkg', p.prodGrainKg || 0);
-      set('nb-grainrh', p.prodGrainRhPct != null ? p.prodGrainRhPct : 52);
-      const gyp = document.getElementById('nb-gyp');
-      if (gyp) gyp.checked = !!p.prodGypsum;
-      nbSubSum();
-    })
-    .catch(() => {});
-}
 function nbPreview() {
   const strainSel = document.getElementById('nb-strain-sel');
   const strainId = strainSel ? parseInt(strainSel.value) || null : null;
@@ -12349,7 +12282,6 @@ let _nbDefaultsApplied = false;
 // überschrieben, was sie gerade gesetzt hatten. Jetzt bleiben sie, wo sie sind:
 // das Formular ist ihre Ablage, nicht ihr Ziel.
 function nbEnsureReady() {
-  _fillNbProducts();
   if (!_nbDefaultsApplied) {
     nbApplyDefaults();
     _nbDefaultsApplied = true;
@@ -12430,8 +12362,8 @@ function nbApplyDefaults() {
   };
   put('nb-qty', d.qty);
   put('nb-days', d.days);
-  // Siehe _nbProductChanged: das Gewicht geht immer durch setBagWeight, damit
-  // Knopf, Feld und gebuchter Wert dasselbe sagen.
+  // Das Gewicht geht immer durch setBagWeight, damit Knopf, Feld und gebuchter
+  // Wert dasselbe sagen.
   if (d.weight != null && d.weight !== '') setBagWeight(parseDecimal(d.weight) || 0);
   put('nb-hw', d.hw);
   put('nb-wb', d.wb);
@@ -19401,12 +19333,8 @@ async function _lfHolen(strainId, slot) {
 
 function lfOpen(strainId, slot) {
   strainId = Number(strainId);
-  if (_lfSheet && _lfSheet.minTimer) {
-    clearTimeout(_lfSheet.minTimer);
-    lfMinSave();
-  }
   const f = _lfFind(strainId, slot) || _lfLeer(strainId, slot);
-  _lfSheet = { strainId, slot, fach: f, min: f.soll || 0, minTimer: null };
+  _lfSheet = { strainId, slot, fach: f };
   document.getElementById('m-lf-n').value = '0';
   lfRender();
   document.getElementById('m-labfach').classList.add('open');
@@ -19414,15 +19342,10 @@ function lfOpen(strainId, slot) {
   _lfHolen(strainId, slot).then((fach) => {
     if (!fach || !_lfSheet || _lfSheet.slot !== slot || _lfSheet.strainId !== strainId) return;
     _lfSheet.fach = fach;
-    if (!_lfSheet.minTimer) _lfSheet.min = fach.soll || 0;
     lfRender();
   });
 }
 function lfClose() {
-  if (_lfSheet && _lfSheet.minTimer) {
-    clearTimeout(_lfSheet.minTimer);
-    lfMinSave();
-  }
   document.getElementById('m-labfach').classList.remove('open');
   _lfSheet = null;
 }
@@ -19432,7 +19355,6 @@ function lfRefresh() {
   const f = _lfFind(_lfSheet.strainId, _lfSheet.slot);
   if (!f) return;
   _lfSheet.fach = { ...f, barcode: f.barcode || _lfSheet.fach.barcode, id: f.id || _lfSheet.fach.id };
-  if (!_lfSheet.minTimer) _lfSheet.min = f.soll || 0;
   lfRender();
 }
 // Die Größen einer Art als Knöpfe, mit ihrer Zahl: "10 ml · 3".
@@ -19468,7 +19390,7 @@ function lfRender() {
   const sizes = document.getElementById('m-lf-sizes');
   sizes.innerHTML = f.kind === 'SY' || f.kind === 'KB' ? _lfSizesHtml(f) : '';
   sizes.hidden = !sizes.innerHTML;
-  for (const id of ['m-lf-now', 'm-lf-alarmrow', 'm-lf-amt', 'm-lf-acts']) document.getElementById(id).hidden = gruppe;
+  for (const id of ['m-lf-now', 'm-lf-sollrow', 'm-lf-amt', 'm-lf-acts']) document.getElementById(id).hidden = gruppe;
   // Scannen bei jeder Kultur, bei Spritzen auch ohne Größe. Körnerbrut hat dafür
   // die Zählung und den Raum.
   document.getElementById('m-lf-scanrow').hidden = f.kind === 'KB';
@@ -19480,14 +19402,8 @@ function lfRender() {
     document.getElementById('m-lf-grow').textContent = f.growing
       ? t('lf.growing', { n: f.growing, date: f.readyAt ? fmtDtShort(f.readyAt) : '–' })
       : '';
-    const min = _lfSheet.min;
-    document.getElementById('m-lf-minv').textContent = min;
-    document.getElementById('m-lf-alarm').textContent = !f.imProgramm
-      ? t('lf.alarmPaused')
-      : min
-        ? t('lf.alarmUnder', { n: min })
-        : t('lf.alarmOff');
-    for (const b of document.querySelectorAll('#m-labfach [data-lf-min]')) b.disabled = !f.id;
+    document.getElementById('m-lf-soll').textContent =
+      (!f.imProgramm ? t('lf.sollPaused') : f.soll ? t('lb.soll', { n: f.soll }) : t('lb.sollNone')) + ' \u203a';
     document.getElementById('m-lf-help').textContent = t(f.kind === 'KB' ? 'lf.helpKB' : 'lf.help');
   }
   // Gedruckt wird bei Spritzen und Körnerbrut immer das eine Etikett der Art,
@@ -19498,30 +19414,19 @@ function lfRender() {
   lfPreview(etikett);
 }
 
-// Der Alarm: − und + gelten sofort, gespeichert wird kurz nach dem letzten Tipp.
-function lfMinStep(d) {
-  if (!_lfSheet || !_lfSheet.fach.id || _lfSheet.fach.group) return;
-  _lfSheet.min = Math.max(0, Math.min(500, _lfSheet.min + d));
-  lfRender();
-  clearTimeout(_lfSheet.minTimer);
-  _lfSheet.minTimer = setTimeout(lfMinSave, 700);
-}
-async function lfMinSave() {
-  const sheet = _lfSheet;
-  if (!sheet || !sheet.fach.id || sheet.fach.group) return;
-  sheet.minTimer = null;
-  const n = sheet.min;
-  const r = await apiPatch('/api/lab-fach/' + sheet.fach.id, { soll: n });
-  if (!r || r.error) {
-    toast(r && r.error ? r.error : t('shelf.saveFailed'), 'err');
-    return;
-  }
-  toast(n ? t('lf.alarmUnder', { n }) : t('lf.alarmOff'));
-  if (_lfSheet === sheet && !sheet.minTimer) {
-    sheet.fach = { ...r.fach, barcode: r.fach.barcode || sheet.fach.barcode };
-    lfRender();
-  }
-  loadLabStock();
+// Das Soll ändert man an einer Stelle, im Blatt der Sorte (12/2026); hier gab
+// es dafür ein zweites − und + unter dem Namen "Alarm". Ein Tipp aufs Soll führt
+// jetzt dorthin, mit der Zeile dieses Fachs aufgeklappt, wie kbpOeffnen() es für
+// den kg-Vorrat tut.
+function lfSollAendern() {
+  if (!_lfSheet) return;
+  const { strainId, slot } = _lfSheet;
+  lfClose();
+  lbSheetOpen(strainId);
+  if (!_lbSheet) return;
+  // Die Größen der Körnerbrut heißen im Fach KB2, in der Laborliste kb2.
+  _lbSheet.sollOffen = slot.startsWith('KB') ? 'kb' + slot.slice(2) : slot;
+  lbSheetRender();
 }
 
 function _lfN() {
@@ -19878,8 +19783,7 @@ function lfWire() {
     if (size && _lfSheet) return lfOpen(_lfSheet.strainId, size.dataset.lfSize);
     const step = e.target.closest('[data-lf-step]');
     if (step) return lfStep(Number(step.dataset.lfStep));
-    const min = e.target.closest('[data-lf-min]');
-    if (min) return lfMinStep(Number(min.dataset.lfMin));
+    if (e.target.closest('[data-lf-soll]')) return lfSollAendern();
     const act = e.target.closest('[data-lf-act]');
     if (act) lfAct(act.dataset.lfAct);
   });
@@ -25124,7 +25028,6 @@ function fillStrainSelects() {
     t('strains.selectPlaceholder') +
     '</option>' +
     mushroomStrains.map((ms) => `<option value="${ms.id}">${esc(ms.name)} (${esc(ms.kuerzel)})</option>`).join('');
-  const hint = mushroomStrains.length === 0;
   ['nb-strain-sel', 'lw-st'].forEach((id) => {
     const el = document.getElementById(id);
     if (!el) return;
@@ -25137,8 +25040,6 @@ function fillStrainSelects() {
     el.innerHTML = opts;
     if (cur) el.value = cur;
   });
-  const nbHint = document.getElementById('nb-no-strains-hint');
-  if (nbHint) nbHint.style.display = hint ? 'block' : 'none';
 }
 
 // Navigate to the Pilzsorten page and focus the name input so the user can
@@ -25328,10 +25229,6 @@ function saveMStrain() {
     recCornPct: num(rec.recCornPct, 0),
     recGypsumPct: num(rec.recGypsumPct, 0),
     recSpawnPct: num(rec.recSpawnPct, 0),
-    minSpawnKg: num(rec.minSpawnKg, 0),
-    minLc: num(rec.minLc, 0),
-    minMc: num(rec.minMc, 0),
-    minPd: num(rec.minPd, 0),
     ...grenzen,
     ...plan
   };
@@ -25395,10 +25292,6 @@ function editMStrain(id) {
   sv('ms-rec-corn', ms.recCornPct || 0);
   sv('ms-rec-gyppct', ms.recGypsumPct || 0);
   sv('ms-rec-spawn', ms.recSpawnPct || 0);
-  sv('ms-min-spawn', ms.minSpawnKg || 0);
-  sv('ms-min-lc', ms.minLc || 0);
-  sv('ms-min-mc', ms.minMc || 0);
-  sv('ms-min-pd', ms.minPd || 0);
   msRecShowRef(ms);
   const gyp = document.getElementById('ms-rec-gyp');
   if (gyp) gyp.checked = !!ms.recGypsum;
@@ -25438,10 +25331,6 @@ function cancelMStrain() {
   sv('ms-rec-corn', 0);
   sv('ms-rec-gyppct', 1);
   sv('ms-rec-spawn', 5);
-  sv('ms-min-spawn', 0);
-  sv('ms-min-lc', 0);
-  sv('ms-min-mc', 0);
-  sv('ms-min-pd', 0);
   msRecShowRef(null);
   const gyp = document.getElementById('ms-rec-gyp');
   if (gyp) gyp.checked = false;
@@ -26061,10 +25950,6 @@ function _msReadRecipe() {
     // per-bag way would skip gypsum that the mix puts in — same recipe, two
     // answers depending on which screen made it.
     recGypsum: chk('ms-rec-gyp') || v('ms-rec-gyppct') > 0,
-    minSpawnKg: v('ms-min-spawn'),
-    minLc: v('ms-min-lc'),
-    minMc: v('ms-min-mc'),
-    minPd: v('ms-min-pd'),
     recGrainKg: v('ms-rec-grainkg'),
     recGrainRhPct: v('ms-rec-grainrh'),
     recIncDays: v('ms-rec-days'),
@@ -26162,10 +26047,6 @@ function msRecCopyFrom() {
   sv('ms-rec-corn', src.recCornPct || 0);
   sv('ms-rec-gyppct', src.recGypsumPct || 0);
   sv('ms-rec-spawn', src.recSpawnPct || 0);
-  sv('ms-min-spawn', src.minSpawnKg || 0);
-  sv('ms-min-lc', src.minLc || 0);
-  sv('ms-min-mc', src.minMc || 0);
-  sv('ms-min-pd', src.minPd || 0);
   msRecShowRef(src);
   const gyp = document.getElementById('ms-rec-gyp');
   if (gyp) gyp.checked = !!src.recGypsum;
@@ -27046,7 +26927,6 @@ function msqMehrereAnlegen(spec) {
     _inoc = spec.inoc.slice();
     korn = createGrainBatch({ ohneFenster: true }) || null;
   }
-  renderLabLog();
   const stand = speicherStand(saves);
   stand.then((st) => meldeSpeicherFehler(st, ids, korn));
   etikettenFuerAlles(ids, stand, korn);
@@ -27547,7 +27427,6 @@ function kulturenAnlegen(spec) {
     if (r && (r.error || vergeben)) {
       const ids = new Set(newC.map((c) => c.id));
       cultures = cultures.filter((c) => !ids.has(c.id));
-      renderLabLog();
       if (vergeben) syncNow();
       // spec.leise: einer von mehreren Posten in einem Fenster (Beimpfen,
       // Mehrere). Dann sagt meldeSpeicherFehler(), was fehlt, und das Fenster
@@ -27572,7 +27451,6 @@ function kulturenAnlegen(spec) {
     }
   });
   saved.catch(() => {}); // gemeldet im then oben; gedruckt wird nur nach Erfolg
-  renderLabLog();
   fillCultureSelect('nb-culture', ['PD', 'LC', 'G2G', 'GS']);
   fillCultureSelect('gs-culture', ['PD', 'LC', 'SY', 'GS']);
   return { newC, saved };
@@ -27605,19 +27483,6 @@ function meldeSpeicherFehler(st, ids, korn) {
       : t('lab.saveFailed', { msg: st.grund }),
     'err'
   );
-}
-function renderLabLog() {
-  const body = document.getElementById('lab-log-body');
-  const rows = [...cultures].sort((a, b) => b.created.localeCompare(a.created)).slice(0, 50);
-  body.innerHTML = rows.length
-    ? rows
-        .map((c) => {
-          const name = c.strainName || c.species || '';
-          const kz = c.strainKuerzel || c.strain || '';
-          return `<tr><td class="fs-micro" style="color:var(--c-text-muted)">${fmtDt(c.created)}</td><td>${ctBadge(c.type)}</td><td class="fs-xs" style="font-family:monospace">${esc(c.id)}</td><td class="fs-micro" style="font-family:monospace;color:var(--c-text-muted)">${esc(c.parentId) || '\u2014'}</td><td>${spDot(name)}${esc(name)}${kz ? ' / ' + esc(kz) : ''}</td></tr>`;
-        })
-        .join('')
-    : '<tr><td colspan="5" class="empty">' + t('lab.noLabWork') + '</td></tr>';
 }
 
 // ─── GRAIN SPAWN (Lab tab) ──────────────────────────────────
@@ -32559,31 +32424,6 @@ function processScan(raw, opts) {
         return;
       }
       closeCamScan();
-      // If new-batch form is visible, auto-fill source + strain
-      const nbPanel = document.getElementById('sp-batch-new');
-      if (nbPanel && nbPanel.classList.contains('active')) {
-        const cultureSel = document.getElementById('nb-culture');
-        if (cultureSel) cultureSel.value = c.id;
-        if (c.strainId) document.getElementById('nb-strain-sel').value = String(c.strainId);
-        const nbStInput = document.getElementById('nb-strain-text');
-        if (nbStInput && c.strainText) nbStInput.value = c.strainText;
-        renderNbGrainBanner();
-        setFb('ok', t('scanFb.cultureAutofilled', { id: c.id }));
-        return;
-      }
-      // If lab work form is visible, auto-fill parent instead of opening lineage
-      const lwPanel = document.getElementById('sp-lab-work');
-      const parentSel = document.getElementById('lw-parent');
-      const parentRow = document.getElementById('lw-parent-row');
-      if (lwPanel && lwPanel.classList.contains('active') && parentRow && parentRow.style.display !== 'none') {
-        parentSel.value = c.id;
-        if (c.strainId) document.getElementById('lw-st').value = String(c.strainId);
-        const stInput = document.getElementById('lw-strain-text');
-        if (stInput && c.strainText) stInput.value = c.strainText;
-        lwPreview();
-        setFb('ok', 'Parent gesetzt: ' + c.id);
-        return;
-      }
       // Ein Fenster mit Knöpfen, wie beim Beutel. Vorher ging die Kamera zu und
       // der Stammbaum auf, ohne einen Knopf — gescannt, und dann nichts.
       openCultureSheet(c);
@@ -33458,7 +33298,6 @@ function bmpGo() {
     _inoc = [{ kind: 'culture', id: c.id }];
     korn = createGrainBatch({ ohneFenster: true }) || null;
   }
-  renderLabLog();
   const stand = speicherStand(saves);
   stand.then((st) => meldeSpeicherFehler(st, ids, korn));
   etikettenFuerAlles(ids, stand, korn);
@@ -36476,11 +36315,6 @@ const GS_TYPES = [
 ];
 const GS_ORDER = GS_TYPES.map((k) => k.type);
 const GS_KIND = (type) => GS_TYPES.find((k) => k.type === type);
-const gsSetValue = (ids, v) =>
-  ids.forEach((id) => {
-    const el = document.getElementById(id);
-    if (el) el.value = v;
-  });
 const GS_CULTURE_STATUS = { active: 'lab.active', stored: 'lab.stored', used: 'lab.usedUp', sold: 'lab.sold', contam: 'lab.contaminated' };
 // Seven fits the box without a scrollbar. A list that scrolls is a filtered
 // table, and every page worth having one already has one.
@@ -38992,14 +38826,6 @@ function initEventListeners() {
   // "Beimpft mit" — one control, two places. The quick dialog hides itself for
   // the camera (msqOpenScan); the manual form just arms and opens.
   $('ms-q-inoc-scan').addEventListener('click', () => msqOpenScan('ms-q'));
-  $('nb-inoc-scan').addEventListener('click', () => {
-    _inocScanPrefix = 'nb';
-    scan.action = null;
-    scan.to = null;
-    scan.from = null;
-    updateSD();
-    openCamScan();
-  });
   ['nb', 'ms-q'].forEach((prefix) => {
     const chips = document.getElementById(prefix + '-inoc-chips');
     if (!chips) return;
@@ -39010,8 +38836,6 @@ function initEventListeners() {
       inocRender(prefix);
     });
   });
-  const strainShortcut = document.getElementById('nb-create-strain-btn');
-  if (strainShortcut) strainShortcut.addEventListener('click', goCreateStrain);
   $('prt-25').addEventListener('click', printBatchLabelsInline);
   $('prt-25-opts').addEventListener('click', () => {
     nbpClose();
@@ -40686,12 +40510,6 @@ async function wkbCreate() {
     else if (id === 'wkb-wb') setz('wkb-hw', rest - Math.min(rest, v));
     else setz('wkb-hw', rest - Math.min(rest, g('wkb-wb') ? parseDecimal(g('wkb-wb').value) || 0 : r.wb));
   });
-  // Derselbe Weg aus der Karte heraus, wo das lange Formular steht: wer dort
-  // landet, soll nicht erst auf die Startseite zurückmüssen, um geführt zu werden.
-  const guided = document.getElementById('nb-guided');
-  if (guided) {
-    guided.addEventListener('click', wkbOpen);
-  }
 })();
 
 // ═══ SUBSTRAT ANSETZEN ALS ARBEITSGANG ═══════════════════════════════════════

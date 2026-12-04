@@ -74,11 +74,12 @@ describe('Etiketten nach Laborarbeit', () => {
         name + ': Vorgaben nach dem Rezept — sie überschreiben es'
       );
     }
-    // openStab nimmt denselben Helfer, damit es nur eine Fassung davon gibt.
-    assert.match(
+    // openStab schlägt das Formular gar nicht mehr als Ansicht auf (12/2026):
+    // nbEnsureReady() bleibt die eine Vorbereitung, und nur der Ablauf ruft sie.
+    assert.doesNotMatch(
       hebeFunktion('openStab', SRC),
-      /sub === 'new'\) nbEnsureReady\(\)/,
-      'openStab hat seine eigene Fassung der Vorbereitung'
+      /sub === 'new'|nbEnsureReady|sub === 'work'/,
+      'openStab bereitet das lange Formular wieder als Ansicht vor'
     );
   });
 
