@@ -711,3 +711,118 @@ describe('Spritzenbestand: „Jetzt melden" während eines Laufs', () => {
     assert.equal(row(d, a).pushedCount, 3);
   });
 });
+
+describe('Eine Spritzengröße füllt sich auch aus größeren', () => {
+  let d, dir, a, b, sent, n;
+  const r = (strainId, ml) => db.listSyringeStock(d).find((x) => x.strainId === strainId && x.ml === ml);
+  const gemeldet = (strainId) => [10, 20, 50].map((ml) => r(strainId, ml).report);
+  const bestellung = (sku, qty) => {
+    n++;
+    db.upsertOrder(d, {
+      channel: 'billbee',
+      channelOrderId: String(n),
+      status: 'new',
+      customerName: 'Erika Musterfrau',
+      items: [{ channelSku: sku, title: 'Testartikel', qty }]
+    });
+    return String(n);
+  };
+  before(() => {
+    ({ d, dir } = freshDb());
+    a = Number(db.createMushroomStrain(d, { name: 'Testart Kappa', kuerzel: 'TK' }));
+    b = Number(db.createMushroomStrain(d, { name: 'Testart Lambda', kuerzel: 'TL' }));
+    for (const ml of [10, 20, 50]) {
+      db.setSyringeSku(d, a, ml, 'SPRI-TEST-KAPPA' + ml);
+      db.setSyringeSku(d, b, ml, 'SPRI-TEST-LAMBDA' + ml);
+    }
+    n = 2000;
+  });
+  after(() => {
+    d.close();
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('eine 50er bietet fünf 10er und zwei 20er an, gezählt bleibt sie als 50er', () => {
+    syringe(d, a, 'active', { ml: 50 });
+    assert.deepEqual(gemeldet(a), [5, 2, 1]);
+    assert.deepEqual(
+      [10, 20, 50].map((ml) => r(a, ml).count),
+      [0, 0, 1]
+    );
+  });
+
+  it('zwei 10er werden keine 20er', () => {
+    syringe(d, b, 'active', { ml: 10 });
+    syringe(d, b, 'active', { ml: 10 });
+    assert.deepEqual(gemeldet(b), [2, 0, 0]);
+  });
+
+  it('eine 20er-Bestellung nimmt die 50 an; Billbee zieht die eigene Bestellung selbst ab', () => {
+    bestellung('SPRI-TEST-KAPPA20', 2);
+    // 50 − 2 × 20 = 10 ml frei. Die 20er meldet ihre zwei Bestellungen mit,
+    // Billbee nimmt sie wieder ab, der Shop zeigt 0.
+    assert.deepEqual(gemeldet(a), [1, 2, 0]);
+    assert.equal(r(a, 20).uncovered, 0);
+    assert.deepEqual(db.saleAlerts(d), [], 'covered from the 50, nothing to tell');
+  });
+
+  it('was keine Spritze mehr füllen kann, ist offen und meldet sich', () => {
+    bestellung('SPRI-TEST-KAPPA20', 1);
+    assert.equal(r(a, 20).uncovered, 1);
+    assert.deepEqual(gemeldet(a), [1, 2, 0], 'only the covered orders are added back');
+    const m = db.saleAlerts(d);
+    assert.equal(m.length, 1);
+    assert.equal(m[0].slot, 20);
+  });
+
+  it('eine fertige 10er geht vor der angebrochenen 50er', () => {
+    syringe(d, a, 'active', { ml: 10 });
+    bestellung('SPRI-TEST-KAPPA10', 1);
+    // Die 10er deckt die 10er-Bestellung; die 50er geht ganz an die 20er
+    // (zwei, die dritte bleibt offen), 10 ml bleiben frei.
+    assert.deepEqual(gemeldet(a), [2, 2, 0]);
+    assert.equal(r(a, 10).uncovered, 0);
+  });
+
+  it('Petrischale und Körnerbrut melden ihre Laborzahl', () => {
+    db.setSyringeSku(d, b, 'pd', 'PETRI-TEST-LAMBDA');
+    const pd = db.listSyringeStock(d).find((x) => x.strainId === b && x.type === 'PD');
+    assert.equal(pd.report, pd.count);
+    assert.equal(pd.uncovered, undefined);
+  });
+
+  it('der Abgleich schickt die gerechnete Zahl und sagt es in Billbees Verlauf', async () => {
+    db.updateChannelConfig(d, 'billbee', BILLBEE_CFG);
+    db.setSyringeStockSyncEnabled(d, true);
+    const sync = createSyringeStockSync({
+      getDatabase: () => d,
+      dbApi: db,
+      channels: {
+        getChannelProvider: () => ({
+          async setStock(cfg, args) {
+            sent.push(args);
+            return { ok: true, currentStock: args.count };
+          }
+        })
+      },
+      log: () => {},
+      skip: false
+    });
+    sent = [];
+    await sync.runOnce();
+    const bySku = Object.fromEntries(sent.map((s) => [s.sku, s]));
+    assert.equal(bySku['SPRI-TEST-LAMBDA10'].count, 2);
+    assert.match(bySku['SPRI-TEST-LAMBDA10'].reason, /^Meistertracker: 2 Spritzen 10 ml Testart Lambda im Labor$/);
+    assert.equal(bySku['SPRI-TEST-KAPPA10'].count, 2);
+    assert.match(
+      bySku['SPRI-TEST-KAPPA10'].reason,
+      /^Meistertracker: 2 Spritzen 10 ml Testart Kappa aus allen Größen gerechnet, 1 fertig im Labor$/
+    );
+    assert.equal(r(a, 10).pushedCount, 2);
+    // Nichts bewegt: der nächste Lauf vergleicht mit der gemeldeten Zahl, nicht der Laborzahl.
+    sent = [];
+    await sync.runOnce();
+    sync.stop();
+    assert.equal(sent.length, 0);
+  });
+});

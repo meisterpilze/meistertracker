@@ -2279,7 +2279,7 @@ window.LANG['pt'] = {
   'channels.billbeeApiPassword': 'Palavra-passe da API',
   'channels.billbeeStandsIn': 'O Billbee assume: {list} em pausa, para nenhuma encomenda chegar duas vezes',
   'syr.title': 'Stock do laboratório para o Billbee',
-  'syr.desc': 'Envia ao Billbee as seringas, placas de Petri e o spawn de grão pronto, por SKU. Marque o enviado como vendido ou dê-lhe saída.',
+  'syr.desc': 'Envia ao Billbee as seringas, placas de Petri e o spawn de grão pronto, por SKU; uma seringa pequena conta também o que as maiores enchem. Marque o enviado como vendido ou dê-lhe saída.',
   'syr.enable': 'Enviar seringas, placas de Petri e spawn de grão ao Billbee',
   'syr.petri': 'Placa de Petri',
   'syr.grain': 'Spawn de grão {kg} kg',

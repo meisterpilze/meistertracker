@@ -20,6 +20,18 @@
 // is, the lab still counts it, and once Billbee marks the order shipped it stops
 // subtracting it — so the shops would offer it again.
 //
+// ── A syringe size is offered from the bigger ones too ──────────────────────
+// A 50 ml syringe fills two 20s and a 10, or five 10s, in a minute. So a size
+// is not reported as the finished syringes of that size, but as what the
+// species' syringes of that size and larger can still fill once the open orders
+// are covered (db.js, _spritzenVorrat), plus this article's own open orders,
+// which Billbee takes off again. Two 10s never make a 20. Petri dishes and
+// grain spawn are not split: they report the lab's count.
+//
+// The second consequence: **a syringe filled from a bigger one has to be booked**
+// — the big one out, the small ones in. Until then the lab still counts the big
+// one whole.
+//
 // ── Why recount instead of hooking every write ──────────────────────────────
 // Syringes change through a dozen paths: the lab form, the beimpfen window, a
 // scan "raus", undo, stocktake, delete, the bulk import, the MCP tools. Hooking
@@ -44,6 +56,14 @@ function _what(r) {
   if (r.type === 'PD') return 'Petrischalen';
   if (r.type === 'GS') return 'Beutel Körnerbrut ' + r.kg + ' kg';
   return 'Spritzen ' + r.ml + ' ml';
+}
+
+// The line in Billbee's stock history. A figure worked out across sizes says
+// so, or the history would not match what is in the fridge.
+function _reason(r) {
+  const was = _what(r) + ' ' + r.name;
+  if (r.report === r.count) return r.count + ' ' + was + ' im Labor';
+  return r.report + ' ' + was + ' aus allen Größen gerechnet, ' + r.count + ' fertig im Labor';
 }
 
 // getDatabase, not the handle: a backup restore reopens the database and the
@@ -77,7 +97,7 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
     if (!cfg.enabled || !cfg.apiKey || !cfg.clientId || !cfg.clientSecret) return { skipped: 'billbee' };
 
     const rows = dbApi.listSyringeStock(database).filter((r) => r.sku);
-    const due = rows.filter((r) => force || resend || r.pushedCount !== r.count || r.lastError);
+    const due = rows.filter((r) => force || resend || r.pushedCount !== r.report || r.lastError);
     if (!due.length) return { pushed: 0, errors: [] };
 
     // Every mapped species dropping to zero at once is not a run on syringes, it
@@ -85,7 +105,7 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
     // import. Sending that would empty the shops while the fridge is full. Held
     // back and said so; "Jetzt melden" sends it if it is true.
     const before = rows.reduce((s, r) => s + (r.pushedCount || 0), 0);
-    if (!force && before > 0 && rows.every((r) => r.count === 0)) {
+    if (!force && before > 0 && rows.every((r) => r.report === 0)) {
       const msg =
         'Nicht gemeldet: alle Spritzen sind auf einmal weg. Das sieht nach Zurücksetzen oder Import aus. Stimmt es, „Jetzt an Billbee melden" drücken.';
       for (const r of due) dbApi.recordSyringePush(database, r.strainId, r.slot, { error: msg });
@@ -101,13 +121,13 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
       try {
         const res = await prov.setStock(cfg, {
           sku: r.sku,
-          count: r.count,
-          reason: 'Meistertracker: ' + r.count + ' ' + _what(r) + ' ' + r.name + ' im Labor',
+          count: r.report,
+          reason: 'Meistertracker: ' + _reason(r),
           // A change Billbee forwards on its own; the button and the periodic
           // resend make it pass unchanged figures on as well.
           resend: force || resend
         });
-        dbApi.recordSyringePush(database, r.strainId, r.slot, { count: r.count, billbeeStock: res.currentStock });
+        dbApi.recordSyringePush(database, r.strainId, r.slot, { count: r.report, billbeeStock: res.currentStock });
         pushed++;
         inARow = 0;
       } catch (e) {

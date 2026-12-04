@@ -868,7 +868,7 @@ window.LANG['de'] = {
   'channels.billbeeApiPassword': 'API-Passwort',
   'channels.billbeeStandsIn': 'Billbee übernimmt: {list} pausiert, damit keine Bestellung doppelt ankommt',
   'syr.title': 'Laborbestand an Billbee',
-  'syr.desc': 'Meldet Spritzen, Petrischalen und fertige Körnerbrut je SKU an Billbee. Verschicktes als verkauft markieren oder rausscannen.',
+  'syr.desc': 'Meldet Spritzen, Petrischalen und fertige Körnerbrut je SKU an Billbee; eine kleine Spritze zählt auch, was größere füllen. Verschicktes als verkauft markieren oder rausscannen.',
   'syr.enable': 'Spritzen, Petrischalen und Körnerbrut an Billbee melden',
   'syr.petri': 'Petrischale',
   'syr.grain': 'Körnerbrut {kg} kg',
