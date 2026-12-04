@@ -12141,9 +12141,24 @@ button.wk-kb-zeile:active .wk-kb-los {
 }
 /* The alarm, right under the stock number: the level as words, then − n +.
    The Regal sheet uses it. The lab Fach sheet shows its Soll there instead,
-   as the link the Sorte sheet uses (.lb-soll-btn); it is changed there. */
+   as the link the Sorte sheet uses (.lb-soll-btn); it is changed there, except
+   for a size without a shop SKU, whose − n + opens under the link. */
 .lf-sollrow {
   margin: -6px 0 10px;
+}
+#m-lf-sollstep[hidden] {
+  display: none;
+}
+/* Die Abholfenster auf der Seite Abholungen: eine Zeile je Fenster, als Link,
+   mit genug Höhe für einen Daumen. */
+.pickupwin-list {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+}
+.pickupwin-list .lb-soll-btn {
+  padding: 8px 0;
+  text-align: left;
 }
 .shelf-alarmrow {
   display: flex;

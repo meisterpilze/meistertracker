@@ -355,6 +355,10 @@ window.LANG['pt'] = {
   'exp.hist.f.work_package.title': 'Título',
   'exp.hist.f.work_package.archived': 'Oculto',
   // Pickups — reported back by the harvest feed receiver
+  'pickupWin.title': 'Janelas de levantamento',
+  'pickupWin.add': '+ Janela de levantamento',
+  'pickupWin.desc': 'Quando se pode levantar. O feed de colheita oferece as próximas.',
+  'pickupWin.none': 'Nenhuma a seguir. Sem janela de levantamento, o feed não oferece hora de levantamento.',
   'pickups.title': 'Levantamentos',
   'pickups.desc': 'Levantamentos comunicados pelo destinatário do feed de colheita, em hora local. Só para consulta.',
   'pickups.th.when': 'Quando',
@@ -1786,6 +1790,7 @@ window.LANG['pt'] = {
   'scanFb.logged': 'Registrado: {action} {val}{to} [{n} nesta sess\u00e3o]',
   'scanFb.bagNotPlaced': '{bag} ainda não tem lugar no sistema, por isso não pode ser movido junto.',
   'scanFb.bagAlreadyAt': '{bag} já está em {loc} — nada a fazer.',
+  'scanFb.harvestGone': 'A app já não regista colheitas. Esta etiqueta pode ir fora.',
   'scanFb.unknown':
     '"{val}" não é uma etiqueta deste sistema — leitura errada? Escaneie de novo, com a etiqueta firme e reta.',
   'scanFb.unknownFormat':

@@ -291,6 +291,14 @@ describe('Entsorgen — der Scan', () => {
     // Ernten bucht die App nicht mehr (12/2026); ein altes Etikett stellt nichts scharf.
     assert.doesNotMatch(APP, /const ACTIONS = \[[^\]]*'HARVEST'/);
   });
+
+  it('sagt bei einem alten HARVEST-Etikett, was los ist, statt "unbekannt"', () => {
+    const w = werkbank({ scan: neutral(), barcodes: [] });
+    w.scan('HARVEST');
+    assert.equal(w.gepostet.length, 0);
+    assert.equal(w.letzte().type, 'info');
+    assert.match(w.letzte().msg, /^scanFb\.harvestGone/);
+  });
 });
 
 describe('Unbekannt heißt: erst nachfragen, dann sagen, was los ist', () => {

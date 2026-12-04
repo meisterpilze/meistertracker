@@ -698,10 +698,32 @@
           <span data-i18n="lf.there">da</span>
           <small id="m-lf-grow" class="shelf-alarm"></small>
         </div>
-        <!-- Das Soll steht hier zum Lesen. Geändert wird es an einer Stelle, im
-             Blatt der Sorte: ein Tipp führt dorthin (lfSollAendern). -->
+        <!-- Das Soll ändert man im Blatt der Sorte: ein Tipp führt dorthin
+             (lfSollAendern). Eine Größe ohne Shop-SKU steht dort nicht; ihr
+             Soll hängt am Fach und klappt hier auf. -->
         <div class="lf-sollrow" id="m-lf-sollrow">
-          <button type="button" class="lb-soll-btn" id="m-lf-soll" data-lf-soll></button>
+          <button type="button" class="lb-soll-btn" id="m-lf-soll" data-lf-soll aria-expanded="false"></button>
+          <div class="lb-step lb-step-soll" id="m-lf-sollstep" hidden>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-lf-sollstep="-1"
+              data-i18n-aria-label="vb.sollLess"
+              aria-label="Soll eins weniger"
+            >
+              −
+            </button>
+            <b id="m-lf-sollv" aria-live="polite">0</b>
+            <button
+              type="button"
+              class="btn btn-sm"
+              data-lf-sollstep="1"
+              data-i18n-aria-label="vb.sollMore"
+              aria-label="Soll eins mehr"
+            >
+              +
+            </button>
+          </div>
         </div>
         <div class="shelf-amt" id="m-lf-amt">
           <button type="button" class="btn" data-lf-step="-1" data-i18n-aria-label="shelf.less" aria-label="Weniger">
@@ -6765,6 +6787,21 @@
               id="harvestrelease-result"
               style="color: var(--c-text-muted); padding: 6px 10px; background: var(--c-bg); border-radius: 7px; display: none; margin-top: 8px"
             ></div>
+          </div>
+          <!-- Abholfenster sind Termine der Kategorie pickup; der Ernte-Feed bietet
+               die kommenden an. Angelegt wurden sie im Kalender, und der ist
+               ausgeblendet (AUSGEBLENDET in app.js). Darum stehen sie hier. -->
+          <div class="card" id="pickupwin-card">
+            <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">
+              <div class="sec" data-i18n="pickupWin.title" style="margin: 0">Abholfenster</div>
+              <button type="button" class="btn btn-sm" id="pickupwin-add" data-i18n="pickupWin.add">
+                + Abholfenster
+              </button>
+            </div>
+            <p class="fs-meta" style="color: var(--c-text-muted); margin-bottom: 8px" data-i18n="pickupWin.desc">
+              Wann abgeholt werden kann. Der Ernte-Feed bietet die kommenden an.
+            </p>
+            <div id="pickupwin-list" class="pickupwin-list"></div>
           </div>
           <div class="card">
             <div style="display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px">

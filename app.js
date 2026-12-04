@@ -3161,7 +3161,37 @@ function showPickupLocations() {
   card.style.display = admin ? '' : 'none';
   if (admin) renderPickupLocations();
 }
+// Die kommenden Abholfenster, je eine Zeile; ein Tipp öffnet den Termin, wie
+// im Kalender. Eine Serie steht, solange sie noch läuft. Gezeichnet aus
+// calendarEvents, das jeder Abgleich mitbringt, auch bei ausgeblendetem
+// Kalender; nach dem Speichern zeichnet renderCalendar() die Liste neu.
+function renderPickupWindows() {
+  const box = document.getElementById('pickupwin-list');
+  if (!box) return;
+  const heute = localDateStr(new Date());
+  const laeuft = (ev) =>
+    ev.recurrence ? !ev.recurrenceUntil || ev.recurrenceUntil >= heute : (ev.endDate || ev.startDate) >= heute;
+  const fenster = (calendarEvents || [])
+    .filter((ev) => ev.category === 'pickup' && ev.startDate && laeuft(ev))
+    .sort((x, y) => (x.startDate + (x.startTime || '')).localeCompare(y.startDate + (y.startTime || '')));
+  if (!fenster.length) {
+    box.innerHTML = `<div class="fs-meta" style="color: var(--c-text-muted)">${esc(t('pickupWin.none'))}</div>`;
+    return;
+  }
+  box.innerHTML = fenster
+    .map((ev) => {
+      const tag = ev.startDate.slice(8, 10) + '.' + ev.startDate.slice(5, 7) + '.';
+      const zeit = ev.startTime ? ' ' + ev.startTime + (ev.endTime ? '–' + ev.endTime : '') : '';
+      const ort = (pickupLocations || []).find((l) => l.id === ev.locationId);
+      const teile = [tag + zeit, ev.title, ort ? ort.name : '', ev.recurrence ? t('calEntry.rec.' + ev.recurrence) : '']
+        .filter(Boolean)
+        .join(' · ');
+      return `<button type="button" class="lb-soll-btn" data-pickupwin="${esc(ev.id)}">${esc(teile)} <span aria-hidden="true">\u203a</span></button>`;
+    })
+    .join('');
+}
 function renderPickups() {
+  renderPickupWindows();
   // The upper half of the page. Not awaited: the two halves come from different
   // routes and neither needs the other, so making the bookings wait on the
   // release table would only add a stall to the half people open this page for.
@@ -4682,12 +4712,16 @@ function zlWoche(seit) {
   const korn = batches.filter((b) => b.batchType === 'grain' && neu(b));
   const mix = (_sbList || []).filter(neu);
   const typ = new Map(batches.map((b) => [b.batchId, b.batchType]));
+  // Eine Meldung nur mit dem Beutel, ohne Charge, gehört zur Charge, in deren
+  // Liste der Beutel steht. Sonst zählte ein Körnerbrut-Beutel als Block.
+  const beutelTyp = new Map();
+  for (const b of batches) for (const x of b.bags || []) beutelTyp.set(String(x).toUpperCase(), b.batchType);
   const umgezogen = new Set();
   const kontam = new Map();
   for (const e of scanLog) {
     if (!e.bag || !(Date.parse(e.time) >= ab)) continue;
     const bag = String(e.bag).toUpperCase();
-    if (_zlKontaminiert(e)) kontam.set(bag, typ.get(e.batch));
+    if (_zlKontaminiert(e)) kontam.set(bag, typ.get(e.batch) || beutelTyp.get(bag));
     else if (e.action === 'MOVE' && !e.reason) umgezogen.add(bag);
   }
   let kontamKorn = 0;
@@ -4816,7 +4850,10 @@ function renderZahlen() {
   const { sorten, summe } = zlBestand();
   const montage = zlMontage(jetzt);
   const montag = montage[montage.length - 1];
-  const amMontag = zlBloeckeAm(montag.getTime());
+  // Je Montag einmal durch den Scan-Log; der letzte ist dieser Montag, und die
+  // Kacheln vergleichen mit ihm.
+  const punkte = montage.map((d) => zlBloeckeAm(d.getTime()));
+  const amMontag = punkte[punkte.length - 1];
   const kult = zlKulturen();
   const kultSumme = KB_ARTEN.reduce((s, k) => s + kult[k], 0);
   const kornDazu = [t('zl.grainReady', { kg: _kgText(summe.fertig) })];
@@ -4846,7 +4883,6 @@ function renderZahlen() {
   const seitEl = document.getElementById('zl-woche-seit');
   if (seitEl) seitEl.textContent = t('zl.weekSince', { date: fmtDayMonth(montag) });
   // Die Montage aus dem Scan-Log, der letzte Punkt die Zahl der Kacheln.
-  const punkte = montage.map((d) => zlBloeckeAm(d.getTime()));
   punkte.push({ incubation: summe.incubation, fruiting: summe.fruiting });
   zlVerlaufZeichnen(montage.map((d) => fmtDayMonth(d)).concat(t('zl.today')), punkte);
 }
@@ -9621,10 +9657,14 @@ function _lbSheetZeile(i, sp, ort) {
     `<b id="${id}-soll-${k}" aria-live="polite">${esc(_lbZahl(i, i.soll || 0))}${i.key === 'GSKG' ? ' kg' : ''}</b>` +
     `<button type="button" class="btn btn-sm" data-lb-step="1" data-lb-key="${k}" aria-label="${esc(t('vb.sollMore'))}">+</button></div>` +
     (i.key === 'GSKG' && i.plan ? `<small class="lb-tap">${esc(t('kbp.manual'))}</small>` : '');
-  const soll =
-    `<button type="button" class="lb-soll-btn" data-lb-soll="${k}" aria-expanded="${offen}">` +
-    `<span id="${id}-sollt-${k}">${esc(_lbSollText(i))}</span> <span aria-hidden="true">${offen ? '‹' : '›'}</span></button>` +
-    (offen ? (i.auto && i.plan ? _kbPlanHtml(i) : stepper) : '');
+  // Eine Spritzengröße ohne Shop-SKU hat hier kein Soll: speichern ließe es sich
+  // nicht (setSaleTarget), es hängt am Fach (lfSollAendern).
+  const ohneSoll = i.key.startsWith('SY') && !i.shop;
+  const soll = ohneSoll
+    ? ''
+    : `<button type="button" class="lb-soll-btn" data-lb-soll="${k}" aria-expanded="${offen}">` +
+      `<span id="${id}-sollt-${k}">${esc(_lbSollText(i))}</span> <span aria-hidden="true">${offen ? '‹' : '›'}</span></button>` +
+      (offen ? (i.auto && i.plan ? _kbPlanHtml(i) : stepper) : '');
   const n = st.make[i.key] || 0;
   const make = _lbAnsetzbar(i)
     ? `<div class="lb-step"><button type="button" class="btn" data-lb-make="-1" data-lb-key="${k}" aria-label="${esc(t('lb.makeLess'))}">−</button>` +
@@ -19268,7 +19308,7 @@ function shelfWire() {
 //
 // Der Alarm ist das Soll, an derselben Stelle gespeichert (db.setLabFachAlarm),
 // und ein Tipp auf − oder + gilt gleich, ohne Speichern-Knopf.
-let _lfSheet = null; // { strainId, slot, fach, min, minTimer }
+let _lfSheet = null; // { strainId, slot, fach, sollOffen, sollTimer }
 function _lfSlotKind(slot) {
   const s = String(slot);
   return s.startsWith('SY') ? 'SY' : s.startsWith('KB') ? 'KB' : s;
@@ -19390,7 +19430,10 @@ function lfRender() {
   const sizes = document.getElementById('m-lf-sizes');
   sizes.innerHTML = f.kind === 'SY' || f.kind === 'KB' ? _lfSizesHtml(f) : '';
   sizes.hidden = !sizes.innerHTML;
-  for (const id of ['m-lf-now', 'm-lf-sollrow', 'm-lf-amt', 'm-lf-acts']) document.getElementById(id).hidden = gruppe;
+  for (const id of ['m-lf-now', 'm-lf-sollrow', 'm-lf-amt', 'm-lf-acts']) {
+    const el = document.getElementById(id);
+    if (el) el.hidden = gruppe;
+  }
   // Scannen bei jeder Kultur, bei Spritzen auch ohne Größe. Körnerbrut hat dafür
   // die Zählung und den Raum.
   document.getElementById('m-lf-scanrow').hidden = f.kind === 'KB';
@@ -19402,8 +19445,20 @@ function lfRender() {
     document.getElementById('m-lf-grow').textContent = f.growing
       ? t('lf.growing', { n: f.growing, date: f.readyAt ? fmtDtShort(f.readyAt) : '–' })
       : '';
-    document.getElementById('m-lf-soll').textContent =
-      (!f.imProgramm ? t('lf.sollPaused') : f.soll ? t('lb.soll', { n: f.soll }) : t('lb.sollNone')) + ' \u203a';
+    const amFach = _lfSollAmFach(f);
+    const offen = amFach && !!_lfSheet.sollOffen;
+    const knopf = document.getElementById('m-lf-soll');
+    const stepper = document.getElementById('m-lf-sollstep');
+    if (knopf) {
+      knopf.textContent =
+        (!f.imProgramm ? t('lf.sollPaused') : f.soll ? t('lb.soll', { n: f.soll }) : t('lb.sollNone')) +
+        (offen ? ' \u2039' : ' \u203a');
+      knopf.setAttribute('aria-expanded', String(offen));
+    }
+    if (stepper) {
+      stepper.hidden = !offen;
+      document.getElementById('m-lf-sollv').textContent = String(f.soll || 0);
+    }
     document.getElementById('m-lf-help').textContent = t(f.kind === 'KB' ? 'lf.helpKB' : 'lf.help');
   }
   // Gedruckt wird bei Spritzen und Körnerbrut immer das eine Etikett der Art,
@@ -19418,8 +19473,19 @@ function lfRender() {
 // es dafür ein zweites − und + unter dem Namen "Alarm". Ein Tipp aufs Soll führt
 // jetzt dorthin, mit der Zeile dieses Fachs aufgeklappt, wie kbpOeffnen() es für
 // den kg-Vorrat tut.
+//
+// Nur eine Spritzen- oder Beutelgröße ohne Shop-SKU steht im Blatt der Sorte
+// nicht, und dort ließe sich ihr Soll auch nicht speichern (setSaleTarget kennt
+// nur Artikel mit SKU). Ihr Soll hängt am Fach (setLabFachAlarm); für sie klappt
+// das − und + hier auf.
+const _lfSollAmFach = (f) => !f.group && (f.kind === 'SY' || f.kind === 'KB') && !f.sku;
 function lfSollAendern() {
   if (!_lfSheet) return;
+  if (_lfSollAmFach(_lfSheet.fach)) {
+    _lfSheet.sollOffen = !_lfSheet.sollOffen;
+    lfRender();
+    return;
+  }
   const { strainId, slot } = _lfSheet;
   lfClose();
   lbSheetOpen(strainId);
@@ -19427,6 +19493,22 @@ function lfSollAendern() {
   // Die Größen der Körnerbrut heißen im Fach KB2, in der Laborliste kb2.
   _lbSheet.sollOffen = slot.startsWith('KB') ? 'kb' + slot.slice(2) : slot;
   lbSheetRender();
+}
+
+function lfSollStep(d) {
+  const sheet = _lfSheet;
+  // Ohne Nummer gibt es das Fach noch nicht; lfOpen holt es gleich.
+  if (!sheet || !sheet.fach.id) return;
+  const neu = Math.max(0, Math.min(500, (sheet.fach.soll || 0) + d));
+  sheet.fach.soll = neu || null;
+  lfRender();
+  const id = sheet.fach.id;
+  clearTimeout(sheet.sollTimer);
+  sheet.sollTimer = setTimeout(async () => {
+    const r = await apiPatch('/api/lab-fach/' + id, { soll: neu });
+    if (!r || r.error) setFb('err', (r && r.error) || t('common.error'));
+    loadLabStock();
+  }, 500);
 }
 
 function _lfN() {
@@ -19783,6 +19865,8 @@ function lfWire() {
     if (size && _lfSheet) return lfOpen(_lfSheet.strainId, size.dataset.lfSize);
     const step = e.target.closest('[data-lf-step]');
     if (step) return lfStep(Number(step.dataset.lfStep));
+    const sollStep = e.target.closest('[data-lf-sollstep]');
+    if (sollStep) return lfSollStep(Number(sollStep.dataset.lfSollstep));
     if (e.target.closest('[data-lf-soll]')) return lfSollAendern();
     const act = e.target.closest('[data-lf-act]');
     if (act) lfAct(act.dataset.lfAct);
@@ -31260,9 +31344,7 @@ function renderScanSuccesses() {
           ? '→ ' + (e.to || '')
           : e.action === 'REMOVE'
             ? '✕ ' + (e.from || '')
-            : e.action === 'HARVEST'
-              ? '🍄'
-              : '';
+            : '';
     row.innerHTML =
       '<span class="scan-success-time">' +
       timeStr +
@@ -31389,13 +31471,7 @@ function _addLogEntry(type, msg, entryData) {
           ? '→ ' + entryData.to
           : entryData.action === 'REMOVE'
             ? '✕ ' + (entryData.from || '')
-            : entryData.action === 'HARVEST'
-              ? entryData.grams
-                ? entryData.grams + 'g (Flush ' + (entryData.flush || 1) + ')'
-                : ''
-              : '';
-    // Harvest entries are not undoable via the scan-log endpoint (harvests live in a separate table)
-    const canUndo = entryData.action !== 'HARVEST';
+            : '';
     el.innerHTML =
       '<span class="sle-time">' +
       timeStr +
@@ -31411,7 +31487,7 @@ function _addLogEntry(type, msg, entryData) {
       (sp ? ' <span class="fs-micro" style="color:var(--c-text-muted)">' + esc(sp) + '</span>' : '') +
       (locStr ? ' <span style="color:var(--c-text-muted)">' + esc(locStr) + '</span>' : '') +
       '</span>' +
-      (canUndo ? '<button class="sle-undo" onclick="undoScanEntry(this)" title="Undo">↩</button>' : '');
+      '<button class="sle-undo" onclick="undoScanEntry(this)" title="Undo">↩</button>';
   } else {
     el.innerHTML = '<span class="sle-time">' + timeStr + '</span><span class="sle-msg">' + esc(msg) + '</span>';
   }
@@ -31911,14 +31987,9 @@ document.addEventListener('keydown', function (e) {
     }
     _ctrlZPending = false;
     clearTimeout(_ctrlZTimer);
-    // Walk backwards to find the most recent undoable entry (skip HARVEST)
-    let lastUndoable = null;
-    for (let i = sessionEntries.length - 1; i >= 0; i--) {
-      if (sessionEntries[i].action !== 'HARVEST') {
-        lastUndoable = sessionEntries[i];
-        break;
-      }
-    }
+    // Ernten werden nicht mehr gebucht (12/2026): jeder Scan der Sitzung lässt
+    // sich zurücknehmen, der letzte zuerst.
+    const lastUndoable = sessionEntries[sessionEntries.length - 1] || null;
     if (!lastUndoable) {
       setFb('info', 'Keine Scans zum Rückgängig machen');
       return;
@@ -31943,7 +32014,7 @@ function endScanSession() {
     : '';
   const endStr = new Date().toLocaleTimeString('de', { hour: '2-digit', minute: '2-digit' });
   // Count by action
-  const counts = { ADD: 0, MOVE: 0, REMOVE: 0, HARVEST: 0 };
+  const counts = { ADD: 0, MOVE: 0, REMOVE: 0 };
   const touchedBatches = new Map();
   sessionEntries.forEach((e) => {
     if (counts[e.action] !== undefined) counts[e.action]++;
@@ -31998,11 +32069,6 @@ function endScanSession() {
       ? '<div class="scan-summary-stat" style="border-top:3px solid #fca5a5"><div class="ss-num">' +
         counts.REMOVE +
         '</div><div class="ss-lbl">REMOVE</div></div>'
-      : '') +
-    (counts.HARVEST
-      ? '<div class="scan-summary-stat" style="border-top:3px solid #fcd34d"><div class="ss-num">' +
-        counts.HARVEST +
-        '</div><div class="ss-lbl">HARVEST</div></div>'
       : '') +
     (sessionErrors
       ? '<div class="scan-summary-stat" style="border-top:3px solid #fca5a5"><div class="ss-num">' +
@@ -32310,6 +32376,12 @@ function processScan(raw, opts) {
         return;
       }
     }
+  }
+  // Ein gedrucktes HARVEST-Etikett: Ernten bucht die App nicht mehr (12/2026).
+  // Das steht da, statt "unbekannt", und es stellt nichts scharf.
+  if (val === 'HARVEST') {
+    setFb('info', t('scanFb.harvestGone'));
+    return;
   }
   if (ACTIONS.includes(val)) {
     // Ein gedrucktes USED-Etikett aus der Zeit vor dem einen Raus-Knopf stellt
@@ -33331,7 +33403,7 @@ function isKnownBarcode(val) {
   // Numeric barcode (new system)
   if (/^\d{7,}$/.test(val) && parseInt(val, 10) >= 1000000) return true;
   // Check actions/locations with underscores intact (barcode locations use underscores)
-  if (ACTIONS.includes(val)) return true;
+  if (ACTIONS.includes(val) || val === 'HARVEST') return true;
   if (LOCS.includes(val)) return true;
   // For bag/batch patterns, convert underscores to hyphens
   const h = val.replace(/_/g, '-');
@@ -33975,6 +34047,9 @@ function calAgendaOnly() {
 }
 
 function renderCalendar() {
+  // Die Abholfenster stehen auch auf der Seite Abholungen; sie folgen jedem
+  // Speichern und Löschen im Termin-Dialog.
+  renderPickupWindows();
   const title = document.getElementById('cal-title');
   if (!title) return;
   document.querySelectorAll('.cal-vbtn').forEach((b) => b.classList.remove('active'));
@@ -38026,7 +38101,7 @@ function flipCamera() {
     setTimeout(openCamScan, 300);
   }
 }
-// Undo the most recent non-HARVEST scan from inside the camera HUD.
+// Undo the most recent scan from inside the camera HUD.
 // Reuses undoScanEntry via the hidden scan-log row (created on every successful scan).
 function camUndoLastScan() {
   // Im Etiketten-Modus ist der letzte Scan ein Etikett: das zurück.
@@ -38035,13 +38110,7 @@ function camUndoLastScan() {
     else _showCamHudToast('info', t('orders.scan.nothingToUndo'));
     return;
   }
-  let last = null;
-  for (let i = (sessionEntries || []).length - 1; i >= 0; i--) {
-    if (sessionEntries[i].action !== 'HARVEST') {
-      last = sessionEntries[i];
-      break;
-    }
-  }
+  const last = (sessionEntries || [])[(sessionEntries || []).length - 1] || null;
   // Eine Kultur, die nach dem letzten Beutel rausging, kommt zuerst zurück.
   const k = _kulturRaus[_kulturRaus.length - 1];
   if (k && (!last || k.at >= Date.parse(last.time || 0))) {
@@ -38365,6 +38434,15 @@ function initEventListeners() {
   $('pj-proben').addEventListener('click', prbClick);
   $('pj-proben').addEventListener('change', prbChange);
   $('p-proj').addEventListener('toggle', pjToggle, true);
+  const fensterNeu = $('pickupwin-add');
+  if (fensterNeu) fensterNeu.addEventListener('click', () => openEntryModal('pickup', null, '10:00'));
+  const fensterListe = $('pickupwin-list');
+  if (fensterListe)
+    fensterListe.addEventListener('click', (e) => {
+      const b = e.target.closest('[data-pickupwin]');
+      const ev = b && (calendarEvents || []).find((x) => String(x.id) === b.dataset.pickupwin);
+      if (ev) openEntryModal('event', null, null, ev);
+    });
   const pickupsSchalter = $('pickups-past-btn');
   if (pickupsSchalter)
     pickupsSchalter.addEventListener('click', () => {
@@ -39247,10 +39325,14 @@ function initEventListeners() {
   $('btn-43').addEventListener('click', doLogout);
   // Unten im Menü, für jeden. Erst die Frage nach ungespeicherter Arbeit, wie
   // bei jedem Weg von der Seite weg: ein Tipp daneben soll kein Formular kosten.
-  $('sb-passwort').addEventListener('click', () => {
-    sbCloseMobile();
-    showChangePasswordModal();
-  });
+  // Geschützt: eine Seite aus dem Cache des Service Workers kennt den Knopf noch
+  // nicht, und ein Fehler hier nähme allen Bindungen darunter (Abmelden) ihr Ziel.
+  const passwortKnopf = $('sb-passwort');
+  if (passwortKnopf)
+    passwortKnopf.addEventListener('click', () => {
+      sbCloseMobile();
+      showChangePasswordModal();
+    });
   $('sb-logout').addEventListener('click', () => {
     if (mayLeavePage()) doLogout();
   });
