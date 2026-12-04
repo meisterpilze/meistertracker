@@ -359,6 +359,10 @@ window.LANG['de'] = {
   'exp.hist.f.work_package.title': 'Titel',
   'exp.hist.f.work_package.archived': 'Ausgeblendet',
   // Pickups — reported back by the harvest feed receiver
+  'pickupWin.title': 'Abholfenster',
+  'pickupWin.add': '+ Abholfenster',
+  'pickupWin.desc': 'Wann abgeholt werden kann. Der Ernte-Feed bietet die kommenden an.',
+  'pickupWin.none': 'Keine kommenden. Ohne Abholfenster bietet der Feed keine Abholzeit an.',
   'pickups.title': 'Abholungen',
   'pickups.desc': 'Abholtermine, die der Empfänger des Ernte-Feeds gemeldet hat, in Ortszeit. Nur zum Ansehen.',
   'pickups.th.when': 'Wann',
@@ -2035,6 +2039,7 @@ window.LANG['de'] = {
   'scanFb.logged': 'Erfasst: {action} {val}{to} [{n} diese Sitzung]',
   'scanFb.bagNotPlaced': '{bag} hat im System noch keinen Platz und kann darum nicht mit umziehen.',
   'scanFb.bagAlreadyAt': '{bag} ist schon in {loc} — nichts zu tun.',
+  'scanFb.harvestGone': 'Ernten bucht die App nicht mehr. Dieses Etikett kann weg.',
   'scanFb.unknown':
     '„{val}" ist kein Etikett aus diesem System — falsch gelesen? Nochmal scannen, Etikett ruhig und gerade halten.',
   'scanFb.unknownFormat':

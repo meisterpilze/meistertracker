@@ -264,6 +264,16 @@ describe('die Woche', () => {
     assert.equal(w.kontamBloecke, 1);
   });
 
+  it('eine Meldung nur mit dem Beutel zählt nach der Charge, in deren Liste er steht', () => {
+    const nurBeutel = bau({
+      batches: [{ batchId: 'G-2', batchType: 'grain', qty: 1, bags: ['G-2-01'], bagKg: 3, created: vorher }],
+      scanLog: [scan(nach(8), 'REMOVE', null, 'g-2-01', null, 'contam_tricho')]
+    }).zlWoche(mo);
+    assert.equal(nurBeutel.kontam, 1);
+    assert.equal(nurBeutel.kontamKorn, 1);
+    assert.equal(nurBeutel.kontamBloecke, 0);
+  });
+
   it('zeigt eine Kontamination rot, keine Kontamination nicht', () => {
     assert.match(z._zlWocheHtml(w), /<li class="rot"><span class="zl-w-was">zl\.w\.contam/);
     const leer = z._zlWocheHtml({ ...w, kontam: 0, kontamKorn: 0, kontamBloecke: 0 });

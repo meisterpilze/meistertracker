@@ -166,9 +166,11 @@ describe('Passwort ändern', () => {
     assert.ok(pw > 0 && pw < fuss.indexOf('id="sb-logout"'), 'Passwort ändern is not above Abmelden');
     assert.doesNotMatch(tag('sb-passwort'), /nur-admin|display: none/);
     assert.match(fuss.slice(pw, pw + 1200), /data-i18n="chpw\.title"/);
+    // Geschützt: eine Seite aus dem alten Cache kennt den Knopf nicht, und ein
+    // Fehler hier nähme den Bindungen darunter ihr Ziel.
     assert.match(
       APP,
-      /\$\('sb-passwort'\)\.addEventListener\('click', \(\) => \{\s*sbCloseMobile\(\);\s*showChangePasswordModal\(\);\s*\}\);/
+      /const passwortKnopf = \$\('sb-passwort'\);\s*if \(passwortKnopf\)\s*passwortKnopf\.addEventListener\('click', \(\) => \{\s*sbCloseMobile\(\);\s*showChangePasswordModal\(\);\s*\}\);/
     );
   });
 

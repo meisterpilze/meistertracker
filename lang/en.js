@@ -356,6 +356,10 @@ window.LANG['en'] = {
   'exp.hist.f.work_package.title': 'Title',
   'exp.hist.f.work_package.archived': 'Hidden',
   // Pickups — reported back by the harvest feed receiver
+  'pickupWin.title': 'Pickup windows',
+  'pickupWin.add': '+ Pickup window',
+  'pickupWin.desc': 'When goods can be collected. The harvest feed offers the coming ones.',
+  'pickupWin.none': 'None coming. Without a pickup window the feed offers no pickup time.',
   'pickups.title': 'Pickups',
   'pickups.desc': 'Pickups the harvest feed receiver reported, in local time. View only.',
   'pickups.th.when': 'When',
@@ -2023,6 +2027,7 @@ window.LANG['en'] = {
   'scanFb.logged': 'Logged: {action} {val}{to} [{n} this session]',
   'scanFb.bagNotPlaced': '{bag} has no place in the system yet, so it cannot be moved along.',
   'scanFb.bagAlreadyAt': '{bag} is already in {loc} — nothing to do.',
+  'scanFb.harvestGone': 'The app no longer books harvests. This label can go.',
   'scanFb.unknown':
     '"{val}" is not a label from this system — misread? Scan again, holding the label steady and straight.',
   'scanFb.unknownFormat':
