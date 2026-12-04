@@ -546,7 +546,13 @@ describe('Laborbestand: ansetzen und das Soll', () => {
     const f = _hf('lbSollSave', APP);
     assert.match(f, /apiPatch\('\/api\/mushroom-strains\/' \+ strainId/);
     assert.match(f, /apiPut\('\/api\/sale-stock\/' \+ strainId \+ '\/' \+ slot/);
-    assert.match(APP, /const LB_SORTE_FELD = \{ MC: 'minMc', LC: 'minLc', PD: 'minPd', GSKG: 'minSpawnKg' \};/);
+    assert.match(f, /const feld = SOLL_FELD\[i\.key\];/);
+    // Eine Tabelle für die Laborliste und das Blatt, unter einem Namen (12/2026).
+    assert.match(
+      APP,
+      /const SOLL_FELD = \{ GS: 'minSpawnKg', GSKG: 'minSpawnKg', LC: 'minLc', MC: 'minMc', PD: 'minPd' \};/
+    );
+    assert.doesNotMatch(APP, /STRAIN_MIN_FIELD|LB_SORTE_FELD/);
   });
 
   it('der Bestand steht nur da; die Zahl mit − und + ist, was man ansetzt, und fängt bei 0 an', () => {

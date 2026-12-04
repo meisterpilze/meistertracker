@@ -12132,7 +12132,11 @@ button.wk-kb-zeile:active .wk-kb-los {
   flex: 0 0 72px;
 }
 /* The alarm, right under the stock number: the level as words, then − n +.
-   Both the Regal sheet and the lab Fach sheet use it. */
+   The Regal sheet uses it. The lab Fach sheet shows its Soll there instead,
+   as the link the Sorte sheet uses (.lb-soll-btn); it is changed there. */
+.lf-sollrow {
+  margin: -6px 0 10px;
+}
 .shelf-alarmrow {
   display: flex;
   align-items: center;

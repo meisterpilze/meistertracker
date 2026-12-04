@@ -33,7 +33,7 @@ function lauf(ausdruck, { kulturen = [], sorten = [], chargen = [] } = {}) {
   const code = [
     hebeKonstante('LAB_TYPES'),
     hebeKonstante('MIN_TYPES'),
-    hebeKonstante('STRAIN_MIN_FIELD'),
+    hebeKonstante('SOLL_FELD'),
     hebeKonstante('ARCHIVED_STATUSES'),
     hebeFunktion('_spKey'),
     hebeFunktion('sorteKey'),

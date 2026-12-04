@@ -195,7 +195,6 @@ describe('Das Formular einer Pilzsorte, im Fenster', () => {
       'ms-kuerzel',
       'ms-desc',
       'ms-rec-type',
-      'ms-min-mc',
       'ms-inc-max',
       'ms-week-blocks',
       'ms-edit-id'
@@ -227,8 +226,10 @@ describe('Das Formular einer Pilzsorte, im Fenster', () => {
       /renderStrains\(\);\s*msFormZu\(\);[\s\S]*if \(_lbSheet\) lbSheetRender\(\);\s*renderBatches\(\);\s*loadLabStock\(\);/
     );
     // Was der Teil Einstellungen zeigt, steht gleich nach dem Speichern an der Sorte.
-    for (const k of ['recFruitDays', 'minMc', 'minPd', 'minLc', 'minSpawnKg', 'recSpawnPct'])
-      assert.match(speichern, new RegExp(k + ': num\\(rec\\.' + k));
+    for (const k of ['recFruitDays', 'recSpawnPct']) assert.match(speichern, new RegExp(k + ': num\\(rec\\.' + k));
+    // Das Soll ändert das Formular nicht mehr (12/2026): es schickt es nicht und
+    // überschreibt es an der Sorte nicht mit 0.
+    assert.doesNotMatch(speichern + _hf('_msReadRecipe', APP), /minMc|minPd|minLc|minSpawnKg/);
     assert.match(
       _hf('deleteMStrain', APP),
       /if \(_lbSheet && _lbSheet\.strainId === id\) lbSheetClose\(\);\s*renderBatches\(\);/

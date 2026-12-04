@@ -368,11 +368,13 @@ describe('Laborfach in der App', () => {
     const da = await lauf({ ok: true, status: 200, json: async () => ({ fach: { strainId: 3, slot: 'KB' } }) });
     assert.deepEqual([da.fb, da.offen], [null, [3, 'KB']]);
   });
-  it('das Blatt hat Add, Remove, Verkauft und Das ist der Bestand, und den Alarm oben', () => {
+  it('das Blatt hat Add, Remove, Verkauft und Das ist der Bestand, und das Soll oben', () => {
     const m = HTML.slice(HTML.indexOf('id="m-labfach"'), HTML.indexOf('<!-- Calendar print range modal -->'));
     for (const a of ['in', 'out', 'sold', 'count', 'print', 'close'])
       assert.match(m, new RegExp('data-lf-act="' + a + '"'));
-    assert.ok(m.indexOf('data-lf-min="-1"') < m.indexOf('data-lf-act="in"'), 'der Alarm steht über den Knöpfen');
+    assert.ok(m.indexOf('data-lf-soll') < m.indexOf('data-lf-act="in"'), 'das Soll steht über den Knöpfen');
+    // Kein zweites − und + fürs Soll: geändert wird es im Blatt der Sorte.
+    assert.doesNotMatch(m, /data-lf-min/);
   });
   it('Remove und Verkauft nehmen die ältesten; Körnerbrut als "spawn" oder "sold"', () => {
     assert.match(APP, /spawnBuchen\(bags, wie === 'used' \? 'spawn' : wie\)/);
