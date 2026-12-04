@@ -356,8 +356,7 @@ window.LANG['pt'] = {
   'exp.hist.f.work_package.archived': 'Oculto',
   // Pickups — reported back by the harvest feed receiver
   'pickups.title': 'Levantamentos',
-  'pickups.desc':
-    'Horários de levantamento comunicados pelo destinatário do feed de colheita. As horas são locais de cada ponto de levantamento. Esta lista não se edita aqui.',
+  'pickups.desc': 'Levantamentos comunicados pelo destinatário do feed de colheita, em hora local. Só para consulta.',
   'pickups.th.when': 'Quando',
   'pickups.th.place': 'Local',
   'pickups.th.order': 'Encomenda',
@@ -373,8 +372,7 @@ window.LANG['pt'] = {
   'pickups.pending': 'Ainda não confirmado',
   // Locais de levantamento (Definições)
   'pickupLoc.title': 'Locais de levantamento',
-  'pickupLoc.desc':
-    'Locais onde a mercadoria é entregue — o armazém, uma banca de mercado, um segundo sítio. Uma marcação no calendário escolhe um destes em vez de ter o local escrito no título: escrito à mão, mais cedo ou mais tarde aparece uma segunda grafia, e quem lê o nome lá fora passa a ver dois mercados. O nome sai com o feed de colheita; a morada não.',
+  'pickupLoc.desc': 'Onde a mercadoria é entregue. Uma marcação no calendário escolhe um; só o nome sai com o feed de colheita.',
   'pickupLoc.add': '+ Local de levantamento',
   'pickupLoc.edit': 'Editar',
   'pickupLoc.name': 'Nome',
@@ -382,8 +380,7 @@ window.LANG['pt'] = {
   'pickupLoc.address': 'Morada (opcional)',
   'pickupLoc.addressPh': 'ex. Musterweg 1, 00000 Musterstadt',
   'pickupLoc.order': 'Ordem',
-  'pickupLoc.nameHint':
-    'Aparece ao lado de uma hora no ecrã de um cliente: o feed de colheita envia-o com cada janela de levantamento. Outro nome aqui significa que lá fora se lê outra coisa.',
+  'pickupLoc.nameHint': 'Os clientes veem este nome ao lado de cada hora de levantamento.',
   'pickupLoc.addressHint': 'Fica cá dentro. Nunca sai — está aqui para os da casa.',
   'pickupLoc.orderHint':
     'Apenas a ordem das listas: esta, e a escolha num evento do calendário. Número mais baixo primeiro, empates por ordem alfabética.',
@@ -1095,7 +1092,7 @@ window.LANG['pt'] = {
   'caldav.settingsSaved': 'Configura\u00e7\u00f5es salvas.',
   'caldav.syncing': 'Sincronizando...',
   'caldav.appPwTitle': 'Palavras-passe de aplica\u00e7\u00e3o para apps de calend\u00e1rio',
-  'caldav.appPwDesc': 'Uma app de calend\u00e1rio guarda a palavra-passe que lhe deres \u2014 no porta-chaves, na c\u00f3pia de seguran\u00e7a na nuvem, muitas vezes mais tempo do que o pr\u00f3prio aparelho. Cria aqui uma por aparelho em vez de escreveres a palavra-passe da tua conta: abre apenas calend\u00e1rios e podes revogar um aparelho sem mudar o teu acesso.',
+  'caldav.appPwDesc': 'Uma palavra-passe por aparelho em vez da tua: só abre calendários e pode ser revogada sozinha.',
   'caldav.appPwLabelPh': 'Nome do aparelho, p. ex. iPhone',
   'caldav.appPwCreate': 'Criar',
   'caldav.appPwOnce': 'Copia agora \u2014 s\u00f3 \u00e9 mostrada esta vez.',
@@ -1120,15 +1117,13 @@ window.LANG['pt'] = {
     '<strong>Sincroniza\u00e7\u00e3o bidirecional:</strong> As tarefas s\u00e3o guardadas como ficheiros de calend\u00e1rio no servidor. Os apps de calend\u00e1rio leem via CalDAV. Altera\u00e7\u00f5es no app de calend\u00e1rio s\u00e3o sincronizadas de volta.',
   // DuckDNS / Let's Encrypt / Server
   'harvestFeed.title': 'Feed de colheita',
-  'harvestFeed.desc':
-    'Envia um resumo do que foi colhido e do que está a chegar para um URL à tua escolha — o teu site, um cabaz por subscrição, um bot de conversa. É este servidor que abre a ligação; ninguém lhe chega por iniciativa própria. Na resposta, o destinatário pode comunicar levantamentos, que aparecem em Levantamentos. Sem identificadores de lotes ou sacos, sem clientes, sem histórico de leituras.',
+  'harvestFeed.desc': 'Envia o que foi colhido e o que vem para um URL à tua escolha; a resposta pode comunicar levantamentos. Sem dados de clientes.',
   'harvestFeed.enable': 'Ativar feed de colheita',
   'harvestFeed.url': 'URL do recetor',
   'harvestFeed.urlHint':
     'Tem de ser https. http só é permitido para localhost, para poderes experimentar primeiro com um recetor local.',
   'harvestFeed.secret': 'Segredo partilhado',
-  'harvestFeed.secretHint':
-    'O lado recetor precisa do mesmo valor. Assina cada pedido, para o recetor distinguir os teus números dos de outra pessoa — sem ele, qualquer um podia enviar “temos 40 kg” e pareceria verdadeiro.',
+  'harvestFeed.secretHint': 'O recetor precisa do mesmo valor. Assina cada pedido, para ninguém enviar números em teu nome.',
   'harvestFeed.generate': 'Gerar',
   'harvestFeed.generated': 'Gerado — copia agora e guarda. Depois já não pode ser lido.',
   'harvestFeed.interval': 'A cada … minutos',
@@ -1136,22 +1131,19 @@ window.LANG['pt'] = {
   'harvestFeed.connDesc':
     'O endereço para onde as mensagens seguem e a chave com que vão assinadas — escrito uma vez e depois deixado em paz.',
   'harvestFeed.offerTitle': 'O que é oferecido',
-  'harvestFeed.offerDesc':
-    'A mercadoria e não a ligação: durante quantos dias uma colheita conta como fresca, com que antecedência uma colheita planeada é anunciada e em que porções é entregue. Uma loja constrói a sua montra a partir daqui, e estes valores seguem em cada mensagem que sai.',
+  'harvestFeed.offerDesc': 'Quanto tempo uma colheita é fresca, com que antecedência uma planeada é anunciada e em que porções.',
   'harvestFeed.freshDays': 'Conta como fresco durante … dias',
   'harvestFeed.plannedDays': 'Antecipação de … dias',
   'harvestFeed.leadDays': 'Tempo de espera … dias',
   'harvestFeed.strain': 'Incluir nomes das estirpes',
   'harvestFeed.packSizes': 'Quantidades entregues',
-  'harvestFeed.packHint':
-    'Em gramas, iguais para todas as espécies. Uma loja oferece exatamente estas quantidades e omite aquelas que a libertação já não cobre. Sem nada assinalado, não saem porções — não há em que encomendar, e uma loja assente neste feed não aceita encomendas.',
+  'harvestFeed.packHint': 'Em gramas, iguais para todas as espécies. Sem nada assinalado não saem porções e nenhuma loja aceita encomendas.',
   'harvestFeed.packAdd': 'Adicionar quantidade',
   'harvestFeed.packRemove': 'Remover esta quantidade',
   'harvestFeed.packNewHint': 'p. ex. 400',
   'harvestFeed.packBad': 'Uma quantidade é um número inteiro de gramas entre 25 e 25000.',
   'harvestFeed.site': 'Nome desta quinta no feed (opcional)',
-  'harvestFeed.siteHint':
-    'Só é preciso quando várias quintas enviam para o mesmo destinatário: segue em cada mensagem e diz quem a enviou. Não é um local de levantamento — onde a mercadoria é entregue fica em Levantamentos → Locais de levantamento e escolhe-se na entrada do calendário. O destinatário compara este texto literalmente, por isso alterá-lo altera uma chave do outro lado.',
+  'harvestFeed.siteHint': 'Só é preciso com várias quintas por destinatário; não alterar depois. Locais: Levantamentos → Locais de levantamento.',
   'harvestFeed.sitePh': 'p. ex. quinta-norte',
   'harvestFeed.saveHint': 'Os três cartões são uma só definição e são guardados em conjunto.',
   'harvestFeed.testNow': 'Enviar um agora',
@@ -1168,8 +1160,7 @@ window.LANG['pt'] = {
   'harvestFeed.envActive':
     'O feed está a correr a partir de variáveis de ambiente (HARVEST_WEBHOOK_URL). O que definires aqui passa a valer assim que o ativares aqui — este formulário passa a mandar.',
   'harvestFeed.releaseTitle': 'Libertado para venda',
-  'harvestFeed.releaseDesc':
-    'Quanto de cada esp\u00e9cie uma loja pode vender \u2014 uma quantidade reservada, n\u00e3o um stock. P\u00f5e-na numa caixa \u00e0 parte e vende tudo o resto a partir do restante: assim nem um cliente de passagem nem um s\u00e1bado de feira cheio tornam errado o n\u00famero publicado, e n\u00e3o h\u00e1 nada para andar a atualizar. A data \u00e9 a rede de seguran\u00e7a. Produto fresco n\u00e3o se aguenta, e o erro habitual n\u00e3o \u00e9 um n\u00famero errado, \u00e9 um n\u00famero esquecido.',
+  'harvestFeed.releaseDesc': 'Quanto de cada espécie uma loja pode vender: uma caixa à parte, não stock. Com data, para nenhum número antigo ficar.',
   'harvestFeed.colSpecies': 'Esp\u00e9cie',
   'harvestFeed.colHarvested': 'Colhido',
   'harvestFeed.colRelease': 'Libertar (kg)',
@@ -1202,8 +1193,7 @@ window.LANG['pt'] = {
   'harvestFeed.saving': 'A guardar \u2026',
   'harvestFeed.nothingChanged': 'Nada alterado.',
   'duckdns.title': 'DuckDNS DNS din\u00e2mico',
-  'duckdns.desc':
-    'Liga o teu servidor a um dom\u00ednio DuckDNS gratuito para acesso pela internet. O IP p\u00fablico \u00e9 atualizado automaticamente a cada 5 minutos.',
+  'duckdns.desc': 'Domínio DuckDNS gratuito para acesso pela internet; o IP é atualizado a cada 5 minutos.',
   'duckdns.enable': 'Ativar DuckDNS',
   'duckdns.subdomain': 'Subdom\u00ednio',
   'duckdns.subdomainPlaceholder': 'meuservidor',
@@ -1212,8 +1202,7 @@ window.LANG['pt'] = {
     'Encontra o token em <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> ap\u00f3s o login.',
   'duckdns.updateNow': 'Atualizar IP agora',
   'le.title': "Certificado TLS Let's Encrypt",
-  'le.desc':
-    "Certificado TLS gratuito e confi\u00e1vel da Let's Encrypt para o teu dom\u00ednio DuckDNS. Substitui o certificado autoassinado. Renovado automaticamente antes do fim da validade.",
+  'le.desc': "Certificado Let's Encrypt gratuito para o domínio DuckDNS; substitui o autoassinado e renova-se sozinho.",
   'le.enableAutoRenew': "Ativar renova\u00e7\u00e3o autom\u00e1tica Let's Encrypt",
   'le.requestNow': 'Pedir certificado agora',
   'le.note':
@@ -1240,7 +1229,7 @@ window.LANG['pt'] = {
   'settings.downloadBackupBtn': 'Baixar backup',
   'settings.restoreBackupTitle': 'Restaurar backup',
   'usb.title': 'Pendrive',
-  'usb.intro': 'Uma vez por dia, conecte um pendrive configurado aqui. O backup começa sozinho, copia só o que é novo e é criptografado. Depois, retire o pendrive e guarde-o longe deste PC.',
+  'usb.intro': 'Uma vez por dia, conecte um pendrive configurado; o backup criptografado corre sozinho. Depois, guarde-o longe deste PC.',
   'usb.loading': 'Carregando …',
   'usb.disabled': 'O backup em pendrive está desligado neste servidor (USB_BACKUP=off).',
   'usb.notSetUp': 'Nenhum pendrive configurado ainda.',
@@ -1376,8 +1365,7 @@ window.LANG['pt'] = {
   'zoneCheck.missingMove': '{n} não encontrados → mover para outro local',
   'zoneCheck.missingRemove': '{n} não encontrados → marcar removidos',
   'reset.title': 'Começar do zero',
-  'reset.desc':
-    'Apaga os dados selecionados para recomeçar com sacos novos. Zonas, prateleiras, variedades, receitas, utilizadores, fornecedores, limiares e todas as definições são mantidos. Um backup é guardado primeiro.',
+  'reset.desc': 'Apaga só os dados escolhidos; variedades, zonas, receitas, utilizadores e definições ficam. Antes é feito um backup.',
   'reset.scopeGrowing': 'Lotes, sacos, histórico de leituras, colheitas, culturas, relatórios de contaminação',
   'reset.scopeOrders': 'Encomendas, clientes e envios',
   'reset.scopePlanning': 'Tarefas, calendário, notificações, registo de manutenção e histórico de KPI',
@@ -1392,8 +1380,7 @@ window.LANG['pt'] = {
   'reset.done': '{rows} registos apagados. Backup: {backup}',
   'reset.failed': 'Falhou: {err}',
   'settings.syncInfo': 'Info de sincronização',
-  'settings.syncInfoDesc':
-    'Todos os dados são armazenados no servidor \u2014 compartilhado automaticamente por todos os dispositivos. Mudanças sincronizam a cada 5 segundos. Clique no ponto verde para sincronizar imediatamente.',
+  'settings.syncInfoDesc': 'Tudo fica no servidor e sincroniza a cada 5 segundos. O ponto verde sincroniza logo.',
   'settings.restoreBackup': 'Restaurar este backup?',
   'settings.restoreMsg': 'Substitui TODOS os dados no servidor para todos os usuários. Não pode ser desfeito.',
   'settings.restoreConfirm': 'Sim, restaurar',
@@ -1906,8 +1893,7 @@ window.LANG['pt'] = {
   'settings.restoreDescHtml':
     'Restaurar de um arquivo de backup criptografado. <strong style="color:var(--c-red-dark)">Substitui todos os dados atuais para todos os usuários.</strong>',
   'mcp.title': 'Servidor MCP',
-  'mcp.desc':
-    'Permite que o Claude e outros assistentes de IA acessem o banco de dados do MeisterTracker via Model Context Protocol. O Claude conecta automaticamente via OAuth \u2014 basta colar a URL.',
+  'mcp.desc': 'Dá ao Claude e a outros assistentes de IA acesso à base de dados. Cole a URL; o Claude entra via OAuth.',
   'mcp.enable': 'Ativar servidor MCP',
   'mcp.connectorUrl': 'URL do Connector',
   'mcp.copy': 'Copiar',
@@ -2264,10 +2250,8 @@ window.LANG['pt'] = {
   'settings.tabChannels': 'Canais',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.ebayDesc':
-    'Integração direta com o eBay (Sell Fulfillment). Introduza App ID, Cert ID e RuName do portal de programadores do eBay, guarde e depois “Ligar”. O início de sessão só é concluído na instância pública (meistertracker.com).',
-  'channels.etsyDesc':
-    'Integração direta com o Etsy (Open API v3). Introduza o keystring (chave API da aplicação), guarde e depois “Ligar”. O início de sessão só é concluído na instância pública (meistertracker.com).',
+  'channels.ebayDesc': 'Introduza App ID, Cert ID e RuName do portal de programadores do eBay, guarde e depois “Ligar”. O login só funciona no endereço público.',
+  'channels.etsyDesc': 'Introduza o keystring (chave API da app), guarde e depois “Ligar”. O login só funciona no endereço público.',
   'channels.appId': 'App ID (client ID)',
   'channels.certId': 'Cert ID (client secret)',
   'channels.ruName': 'RuName (nome do URL de redirecionamento)',
@@ -2290,13 +2274,12 @@ window.LANG['pt'] = {
   'channels.synced': '{n} encomendas sincronizadas',
   'channels.lastSync': 'Última: {time}',
   'channels.billbeeTitle': 'Billbee',
-  'channels.billbeeDesc':
-    'O Billbee não é uma loja, é a central: de lá chegam as encomendas de todos os canais de uma só vez, para que o planeamento da produção saiba o que é preciso. O Meistertracker só lê — stock, faturas e envios ficam no Billbee. Peça uma chave de API ao Billbee, ative a API na conta Billbee e crie aí uma palavra-passe de API. Assim que o Billbee estiver ativo, as ligações diretas ao Etsy e ao eBay ficam em pausa sozinhas: caso contrário cada encomenda chegaria duas vezes, uma pelo Billbee e outra diretamente.',
+  'channels.billbeeDesc': 'O Billbee traz as encomendas de todos os canais; a app só lê. Com o Billbee ativo, as ligações diretas ao Etsy e eBay param.',
   'channels.billbeeUser': 'Utilizador Billbee (e-mail)',
   'channels.billbeeApiPassword': 'Palavra-passe da API',
   'channels.billbeeStandsIn': 'O Billbee assume: {list} em pausa, para nenhuma encomenda chegar duas vezes',
   'syr.title': 'Stock do laboratório para o Billbee',
-  'syr.desc': 'O Meistertracker conta as seringas de cultura líquida por espécie e tamanho, as placas de Petri por espécie (ativas e guardadas) e o spawn de grão colonizado por espécie e tamanho de saco, e envia o número ao Billbee sempre que muda. O spawn de grão conta a partir da data prevista do lote e enquanto o saco estiver na prateleira; o que ainda está a crescer só conta a partir dessa data. O Billbee desconta as encomendas em aberto e passa o stock às lojas onde a sincronização de stock está ligada. Marque as seringas e placas enviadas como vendidas e dê saída aos sacos enviados, senão a loja volta a oferecê-los depois do envio. Cada tamanho é um artigo próprio na loja e tem o seu SKU. Só é enviado o que tem SKU.',
+  'syr.desc': 'Envia ao Billbee as seringas, placas de Petri e o spawn de grão pronto, por SKU. Marque o enviado como vendido ou dê-lhe saída.',
   'syr.enable': 'Enviar seringas, placas de Petri e spawn de grão ao Billbee',
   'syr.petri': 'Placa de Petri',
   'syr.grain': 'Spawn de grão {kg} kg',
@@ -2325,7 +2308,7 @@ window.LANG['pt'] = {
   'lb.checkAllHint': 'Ler e marcar todas as culturas desta variedade',
   'lb.billbee': 'Billbee {n} · {time}',
   'lb.tapHint': 'Toque numa espécie: preparar, meta, em produção. Toque num número: Add, Remove, Vendido.',
-  'lb.sheetHelp': 'O stock é contado ao preparar, gastar e dar saída. O que já não existe, toque em Apagar. À direita está o que vais preparar agora.',
+  'lb.sheetHelp': 'Contado ao preparar, gastar e dar saída. À direita está o que vais preparar agora.',
   'lb.delete': 'Apagar',
   'lb.deleteHelp': 'Toque no que já não existe, a mais antiga em cima. Só é apagado quando a barra em baixo desaparecer.',
   'lb.deleteN': 'Apagar {n}',
@@ -2468,8 +2451,7 @@ window.LANG['pt'] = {
   'cam.colCount': 'Contagem',
   'cam.colConf': 'Confiança',
   'printer.title': 'Impressora & Print Bridge',
-  'printer.desc':
-    'Configure para onde as etiquetas s\u00e3o enviadas. No Windows o servidor imprime diretamente. No Linux um pequeno servi\u00e7o bridge num PC Windows encaminha os jobs para a Zebra GK420d.',
+  'printer.desc': 'Para onde vão as etiquetas. No Windows o servidor imprime diretamente; no Linux através de uma bridge num PC Windows.',
   'printer.platform': 'Plataforma do servidor',
   'printer.printerName': 'Nome da impressora',
   'printer.effectiveSource': 'Fonte ativa',
@@ -2691,8 +2673,7 @@ window.LANG['pt'] = {
   // Inventory thresholds
   'inv.thAlertBelow': 'Alerta abaixo (kg)',
   'inv.avgCompTitle': 'Composi\u00e7\u00e3o m\u00e9dia usada para estimativas',
-  'inv.avgCompDesc':
-    'Estas m\u00e9dias s\u00e3o usadas para calcular "\u2248X sacos" nos cart\u00f5es de estoque. S\u00e3o apenas estimativas \u2014 o uso exato \u00e9 rastreado ao criar um lote com receita espec\u00edfica de substrato.',
+  'inv.avgCompDesc': 'Estimativas para "≈X sacos" nos cartões de stock; a receita de um lote torna-o exato.',
   'inv.hwPct': 'Madeira dura %',
   'inv.wbPct': 'Farelo de trigo %',
   'inv.gypsumPct': 'Gesso %',
@@ -2886,7 +2867,7 @@ window.LANG['pt'] = {
   'inv.avgFromProduction': 'Calculado a partir de {n} receitas, ponderado por {bags} sacos dos últimos {days} dias.',
   'inv.avgFromRecipes': 'Calculado a partir de {n} receitas — ainda sem produção no período, então cada receita conta igual.',
   'inv.avgFromStored': 'Ainda sem receita registrada — vale o último valor salvo.',
-  'inv.avgCompNote': 'Assim, 1 bloco de {bag} kg leva cerca de {hw} kg de madeira e {wb} kg de farelo (peso seco após remover {rh} % de água). 1 saco de grão de {gbag} kg leva cerca de {grain} kg de grão seco (após remover {grh} % de água).',
+  'inv.avgCompNote': '1 bloco de {bag} kg ≈ {hw} kg de madeira + {wb} kg de farelo (secos, sem {rh} % de água). 1 saco de grão de {gbag} kg ≈ {grain} kg de grão (seco, sem {grh} % de água).',
   'stamm.label': 'Cepa',
   'stamm.none': '— sem cepa —',
   'stamm.new': '+ Nova',
@@ -2938,7 +2919,7 @@ window.LANG['pt'] = {
   'shelf.in': 'Add',
   'shelf.out': 'Remove',
   'shelf.count': 'Este é o stock',
-  'shelf.sheetHelp': 'Escreve a quantidade e depois Add ou Remove. Depois de contar: escreve tudo o que está no compartimento, também os sacos para encomendas ainda não embaladas, e toca em “Este é o stock”. Não tires sacos de uma encomenda com Remove: isso faz “Embalada” em Encomendas.',
+  'shelf.sheetHelp': 'Quantidade e depois Add ou Remove. Depois de contar: tudo o que está no compartimento, encomendas incluídas, e “Este é o stock”.',
   'shelf.moreTitle': 'Histórico e artigo',
   'shelf.renameLabel': 'Nome do artigo',
   'shelf.rename': 'Mudar o nome',
@@ -3019,8 +3000,8 @@ window.LANG['pt'] = {
   'lf.label.KB': 'Grão',
   'lf.growing': '+{n} ainda a crescer, prontos a partir de {date}',
   'lf.sollPaused': 'Fora de produção: sem meta',
-  'lf.help': 'Add cria novos e imprime as etiquetas. Remove = gasto no laboratório, Vendido = foi para um cliente; ambos tiram os mais antigos. A câmara marca cada cultura uma a uma.',
-  'lf.helpKB': 'Add junta sacos prontos sem etiqueta, como na contagem. Remove = gasto, Vendido = foi para um cliente; ambos tiram os sacos prontos mais antigos.',
+  'lf.help': 'Add cria e imprime. Remove = gasto no laboratório, Vendido = a um cliente; ambos tiram os mais antigos.',
+  'lf.helpKB': 'Add junta sacos prontos sem etiqueta. Remove = gasto, Vendido = a um cliente; ambos tiram os mais antigos.',
   'lf.notEnough': 'Só há {n}.',
   'lf.doneOut': '{n} × {what} gasto',
   'lf.doneSold': '{n} × {what} vendido',
@@ -3180,7 +3161,7 @@ window.LANG['pt'] = {
   'strains.tentMaxDays': 'No máximo na tenda de frutificação (dias)',
   'strains.tentMin': 'Na tenda de frutificação pelo menos (blocos)',
   'strains.tentMax': 'Na tenda de frutificação no máximo (blocos)',
-  'strains.limitsHelp': 'Deixe vazio para não verificar. Depois desse tempo, um saco aparece no seu lugar com "Ainda está lá?", e quatro semanas depois a app dá-lhe baixa sem perguntar. Na tenda de frutificação dá baixa no fim do tempo.',
+  'strains.limitsHelp': 'Vazio = sem verificação. Depois a app pergunta "Ainda está lá?" e dá baixa quatro semanas depois; na tenda, logo.',
   'strains.tentMinOverMax': 'O mínimo é maior do que o máximo.',
   // Körnerbrut-Plan: pro Woche, Rechnung im Blatt, Plan je Sorte
   'lb.sollAuto': 'Meta {n}, calculada',
@@ -3204,10 +3185,10 @@ window.LANG['pt'] = {
   'kbp.manual': 'Nada usado nas últimas 8 semanas e sem plano: esta meta é definida à mão.',
   'strains.planTitle': 'Plano de inóculo',
   'strains.weekBlocks': 'Blocos por semana (plano)',
-  'strains.planHelp': 'Vazio quer dizer as últimas 8 semanas. A partir disto, da % de inóculo do substrato e das vendas online, a app calcula quanto inóculo a variedade precisa por semana. Isso substitui a meta de inóculo definida à mão assim que houver algo para calcular.',
+  'strains.planHelp': 'Vazio = as últimas 8 semanas. Daí a app calcula o inóculo por semana, em vez da meta definida à mão.',
   // Was wir gerade anbauen: Sorten an und aus
   'strains.switchTitle': 'O que cultivamos agora',
-  'strains.switchHelp': 'Toque numa variedade para a ligar ou desligar. Desligada quer dizer que a app deixa de pedir por ela: sem metas, sem plano de inóculo, sem mínimo na tenda de frutificação e fora de "A seguir para a tenda de frutificação", sem "Ainda está lá?" e sem baixa automática. Só uma encomenda aberta de um cliente ainda conta. Stock e lotes continuam visíveis. Ligada de novo: o que venceu entretanto tem duas semanas antes de a app voltar a perguntar.',
+  'strains.switchHelp': 'Desligada: sem metas, sem "Ainda está lá?", só uma encomenda aberta conta. Ligada de novo: duas semanas de sossego.',
   'strains.switchCount': '{n} de {total} ligadas',
   'strains.switchFailed': 'Não foi guardado, toque outra vez.'
 };

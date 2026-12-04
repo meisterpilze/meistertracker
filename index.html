@@ -142,8 +142,7 @@
              ihrem Labor, wie auf Chargen (lbSheetRender, Option C). -->
         <div id="m-lb-kopf"></div>
         <p class="lb-help" id="m-lb-help" data-i18n="lb.sheetHelp">
-          Der Bestand ist gezählt, aus Ansetzen, Verbrauchen und Rausscannen. Was nicht mehr da ist, unter Löschen
-          antippen. Rechts steht, was du jetzt ansetzt.
+          Gezählt aus Ansetzen, Verbrauchen und Rausscannen. Rechts steht, was du jetzt ansetzt.
         </p>
         <div id="m-lb-items"></div>
         <div class="modal-btns">
@@ -398,8 +397,7 @@
               </label>
             </div>
             <p class="fs-meta muted" data-i18n="strains.limitsHelp">
-              Leer lassen heißt: keine Prüfung. Danach fragt die App „Noch da?“ und bucht nach einer Woche ohne
-              Antwort aus; im Fruchtzelt bucht sie gleich aus und zeigt es.
+              Leer = keine Prüfung. Danach fragt die App „Noch da?“ und bucht vier Wochen später aus; im Fruchtzelt sofort.
             </p>
           </div>
           <!-- Körnerbrut-Plan (v123): wie viele Blöcke dieser Sorte pro Woche
@@ -414,9 +412,7 @@
               </label>
             </div>
             <p class="fs-meta muted" data-i18n="strains.planHelp">
-              Leer heißt: die letzten 8 Wochen. Daraus, aus „Körnerbrut % vom Substrat“ und dem Online-Verkauf
-              rechnet die App, wie viel Körnerbrut die Sorte pro Woche braucht. Das ersetzt das Soll Körnerbrut
-              von Hand, sobald es etwas zu rechnen gibt.
+              Leer = die letzten 8 Wochen. Daraus rechnet die App die Körnerbrut pro Woche; das ersetzt das Soll von Hand.
             </p>
           </div>
           <div class="modal-btns">
@@ -477,8 +473,7 @@
           <button type="button" class="btn" data-shelf-act="count" data-i18n="shelf.count">Das ist der Bestand</button>
         </div>
         <p class="fs-meta shelf-help" data-i18n="shelf.sheetHelp">
-          Anzahl eintippen, dann Add oder Remove. Nach dem Zählen: die gezählte Zahl eintippen und „Das ist der
-          Bestand“.
+          Anzahl, dann Add oder Remove. Nach dem Zählen: alles im Fach eintippen, auch für Bestellungen, dann „Das ist der Bestand“.
         </p>
         <div id="m-shelf-preview" class="shelf-preview"></div>
         <details id="m-shelf-more" class="shelf-more">
@@ -3894,11 +3889,7 @@
           <div class="card" id="ms-schalter-card">
             <div class="sec" id="ms-schalter-t" data-i18n="strains.switchTitle">Was wir gerade anbauen</div>
             <p class="fs-meta muted" data-i18n="strains.switchHelp">
-              Antippen schaltet eine Sorte an oder aus. Aus heißt: Die App verlangt nichts mehr für diese Sorte, kein
-              Soll, kein Körnerbrut-Plan, kein Minimum im Fruchtzelt und nicht in „Als Nächstes ins Fruchtzelt“, keine
-              Frage „Noch da?“ und kein automatisches Ausbuchen. Nur eine offene Kundenbestellung zählt noch. Bestand und
-              Chargen bleiben sichtbar. Wieder an: Was in der Zeit fällig wurde, bekommt zwei Wochen, bevor die App
-              wieder fragt.
+              Aus: kein Soll, kein „Noch da?“, nur eine offene Kundenbestellung zählt. Wieder an: zwei Wochen Ruhe.
             </p>
             <div class="ms-schalter" id="ms-schalter" role="group" aria-labelledby="ms-schalter-t"></div>
             <p class="fs-meta muted" id="ms-schalter-n"></p>
@@ -5169,11 +5160,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 10px; line-height: 1.6"
                 data-i18n="channels.billbeeDesc"
               >
-                Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal,
-                damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur, Bestand, Rechnungen
-                und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und
-                dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Etsy und eBay
-                von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.
+                Billbee bringt die Bestellungen aller Kanäle, die App liest nur. Ist Billbee an, ruhen die Direktverbindungen zu Etsy und eBay.
               </p>
               <div style="display: flex; flex-direction: column; gap: 10px; max-width: 440px">
                 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0">
@@ -5236,15 +5223,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 10px; line-height: 1.6"
                 data-i18n="syr.desc"
               >
-                Meistertracker zählt die Flüssigkultur-Spritzen je Art und Größe, die Petrischalen je
-                Art (aktiv und gelagert) und die bewachsene Körnerbrut je Art und Beutelgröße, und
-                meldet die Zahl an Billbee, sobald sie sich ändert. Körnerbrut zählt, sobald die Charge
-                fällig ist und solange der Beutel im Regal steht; was noch wächst, zählt erst ab dem
-                Fälligkeitstag. Billbee zieht offene Bestellungen ab und gibt den Bestand an die Shops
-                weiter, bei denen dort der Bestandsabgleich an ist. Verschickte Spritzen und
-                Petrischalen als verkauft markieren, verschickte Beutel rausscannen, sonst bietet der
-                Shop sie nach dem Versand wieder an. Jede Größe ist im Shop ein eigener Artikel und hat
-                ihre eigene SKU. Gemeldet wird nur, was eine SKU hat.
+                Meldet Spritzen, Petrischalen und fertige Körnerbrut je SKU an Billbee. Verschicktes als verkauft markieren oder rausscannen.
               </p>
               <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0 0 10px">
                 <input type="checkbox" id="syr-enabled" style="width: auto" />
@@ -5265,9 +5244,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 10px; line-height: 1.6"
                 data-i18n="channels.ebayDesc"
               >
-                Direkte eBay-Anbindung (Sell Fulfillment). App-ID, Cert-ID und RuName aus dem eBay-Developer-Portal
-                eintragen, speichern, dann „Verbinden". Der Login schließt nur auf der öffentlichen Instanz
-                (meistertracker.com) ab.
+                App-ID, Cert-ID und RuName aus dem eBay-Developer-Portal eintragen, speichern, dann „Verbinden“. Login nur über die öffentliche Adresse.
               </p>
               <div style="display: flex; flex-direction: column; gap: 10px; max-width: 440px">
                 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0">
@@ -5350,8 +5327,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 10px; line-height: 1.6"
                 data-i18n="channels.etsyDesc"
               >
-                Direkte Etsy-Anbindung (Open API v3). Keystring (App-API-Key) eintragen, speichern, dann „Verbinden".
-                Der Login schließt nur auf der öffentlichen Instanz (meistertracker.com) ab.
+                Keystring (App-API-Key) eintragen, speichern, dann „Verbinden“. Login nur über die öffentliche Adresse.
               </p>
               <div style="display: flex; flex-direction: column; gap: 10px; max-width: 440px">
                 <label style="display: flex; align-items: center; gap: 6px; cursor: pointer; margin: 0">
@@ -5389,8 +5365,7 @@
             <div class="card" id="usb-card">
               <div class="sec" data-i18n="usb.title">USB stick</div>
               <p class="usb-intro" data-i18n="usb.intro">
-                Once a day, plug in a stick that is set up here. The backup starts by itself, adds only what is
-                new, and is encrypted. Then take the stick out and keep it away from this PC.
+                Plug in a set-up stick once a day; the encrypted backup runs by itself. Then keep it away from this PC.
               </p>
               <div id="usb-key" hidden></div>
               <div id="usb-body"></div>
@@ -5450,8 +5425,7 @@
                 style="font-size: 13px; color: var(--c-text-sec); margin-bottom: 12px; line-height: 1.6"
                 data-i18n="reset.desc"
               >
-                Deletes the selected data so you can start over with fresh bags. Zones, racks, Sorten, recipes, users,
-                suppliers, thresholds and all settings are kept. A backup is saved first.
+                Deletes only the selected data; species, zones, recipes, users and settings stay. A backup is made first.
               </p>
               <label style="display: flex; gap: 9px; align-items: flex-start; margin-bottom: 8px; cursor: pointer">
                 <input type="checkbox" id="reset-growing" checked style="width: 22px; height: 22px; flex: none" />
@@ -5495,8 +5469,7 @@
                 style="color: var(--c-text-muted); line-height: 1.7"
                 data-i18n-html="settings.syncInfoDesc"
               >
-                All data is stored on the server — shared by all devices automatically. Changes sync every 5 seconds.
-                Click the green dot in the top bar to sync immediately.
+                Everything lives on the server and syncs every 5 seconds. The green dot syncs at once.
               </p>
             </div>
           </div>
@@ -5619,7 +5592,7 @@
             <div class="card">
               <div class="sec" data-i18n="caldav.appPwTitle">App passwords for calendar apps</div>
               <div class="fs-meta" style="color: var(--c-text-sec); line-height: 1.6; margin-bottom: 10px" data-i18n="caldav.appPwDesc">
-                A calendar app stores whatever password you give it. Create one here per device instead of typing your account password: it opens calendars and nothing else, and you can revoke a single device without changing your login.
+                One password per device instead of your login password: it opens only calendars and can be revoked on its own.
               </div>
               <div style="display: flex; gap: 6px; flex-wrap: wrap; align-items: center">
                 <input type="text" id="caldav-apppw-label" maxlength="60" style="flex: 1 1 180px; min-width: 140px" data-i18n-placeholder="caldav.appPwLabelPh" placeholder="Device name, e.g. iPhone" />
@@ -5681,8 +5654,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
                 data-i18n="duckdns.desc"
               >
-                Connect your server to a free DuckDNS domain for access over the internet. The public IP is updated
-                automatically every 5 minutes.
+                A free DuckDNS domain for access from the internet; the IP is updated every 5 minutes.
               </p>
               <div class="fs-meta"
                 id="duckdns-status-banner"
@@ -5748,8 +5720,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
                 data-i18n="le.desc"
               >
-                Free, trusted TLS certificate from Let's Encrypt for your DuckDNS domain. Replaces the self-signed
-                certificate. Auto-renewed before expiry.
+                Free Let's Encrypt certificate for the DuckDNS domain; replaces the self-signed one and renews itself.
               </p>
               <div class="fs-meta"
                 id="le-cert-status"
@@ -5793,10 +5764,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
                 data-i18n="harvestFeed.desc"
               >
-                Push a summary of what you have harvested and what is coming to a URL you choose — your own website, a
-                box scheme, a chat bot. This server opens the connection; nothing can reach it unbidden. In its reply
-                the receiver may report pickups back, which show up under Pickups. No batch or bag ids, no customers, no
-                scan history.
+                Sends what is harvested and coming to a URL you choose; the reply may report pickups. No customer data.
               </p>
               <div class="fs-meta"
                 id="harvestfeed-status-banner"
@@ -5813,9 +5781,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
                 data-i18n="harvestFeed.offerDesc"
               >
-                The goods rather than the connection: how long a harvest counts as fresh, how far ahead a planned one is
-                announced, and the portions it is handed over in. A shop builds its window out of these, and they ride
-                along in every message that goes out.
+                How long a harvest stays fresh, how early a planned one is announced, and in which portions.
               </p>
               <div style="display: flex; flex-direction: column; gap: 10px">
                 <div style="display: flex; gap: 14px; flex-wrap: wrap">
@@ -5892,9 +5858,7 @@
                     style="color: var(--c-text-muted); margin-top: 2px"
                     data-i18n="harvestFeed.packHint"
                   >
-                    In grams, the same for every species. A shop offers these amounts and hides the ones a release no
-                    longer covers. Tick nothing and no portions go out — then there is nothing to order produce in, and
-                    a shop built on this feed takes no orders at all.
+                    In grams, the same for every species. Tick nothing and no portions go out, so no shop takes orders.
                   </div>
                 </div>
               </div>
@@ -5944,8 +5908,7 @@
                     style="color: var(--c-text-muted); margin-top: 2px"
                     data-i18n="harvestFeed.secretHint"
                   >
-                    The receiving side needs the same value. It signs every request, so the receiver can tell your
-                    numbers from someone else's — without it, anyone could post "we have 40 kg" and it would look real.
+                    The receiver needs the same value. It signs every request, so nobody can post numbers in your name.
                   </div>
                 </div>
                 <div>
@@ -5979,10 +5942,7 @@
                     style="color: var(--c-text-muted); margin-top: 2px"
                     data-i18n="harvestFeed.siteHint"
                   >
-                    Only needed when several farms send to the same receiver: it rides along in every message and says
-                    who sent it. This is not a pickup address — where goods are handed over lives under Settings →
-                    Pickup locations and is picked on the calendar entry. A receiver matches this text literally, so
-                    changing it changes a key at the other end.
+                    Only needed when several farms send to one receiver; do not change it later. Pickup places: Pickups → Pickup locations.
                   </div>
                 </div>
               </div>
@@ -6023,8 +5983,7 @@
                 style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
                 data-i18n="printer.desc"
               >
-                Configure where labels are sent. On Windows the server prints directly. On Linux a small bridge service
-                running on a Windows PC forwards print jobs to the Zebra GK420d.
+                Where labels go. On Windows the server prints directly; on Linux through a bridge on a Windows PC.
               </p>
               <div class="fs-meta"
                 id="printer-cfg-status"
@@ -6705,10 +6664,7 @@
               style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
               data-i18n="harvestFeed.releaseDesc"
             >
-              How much of each species a shop may sell — a set-aside, not a stock level. Put that amount in its own
-              crate and sell everything else from the rest: then a walk-in customer or a busy market Saturday cannot
-              make the published figure wrong, and there is nothing to keep up to date. The date is the safety net.
-              Fresh produce does not keep, and the usual mistake is not a wrong number but a forgotten one.
+              How much of each species a shop may sell: its own crate, not stock. Dated, so no old figure lingers.
             </p>
             <!--
               What the shop has heard, and when. The release numbers below are
@@ -6795,8 +6751,7 @@
               </div>
             </div>
             <p class="fs-meta" style="color: var(--c-text-muted); margin-bottom: 12px" data-i18n="pickups.desc">
-              Abholtermine, die der Empfänger des Ernte-Feeds zurückgemeldet hat. Zeiten sind Ortszeit des jeweiligen
-              Abholorts. Diese Liste wird hier nicht bearbeitet.
+              Abholtermine, die der Empfänger des Ernte-Feeds gemeldet hat, in Ortszeit. Nur zum Ansehen.
             </p>
             <div style="overflow-x: auto">
               <table id="t-pickups" class="t-cards" role="table">
@@ -6826,10 +6781,7 @@
               style="color: var(--c-text-muted); margin-bottom: 12px; line-height: 1.6"
               data-i18n="pickupLoc.desc"
             >
-              Orte, an denen Ware übergeben wird — die Halle, ein Marktstand, ein zweiter Standort. Ein Termin im
-              Kalender wählt einen davon aus, statt den Ort in den Titel zu tippen: getippt gibt es dieselbe
-              Schreibweise beim zweiten Mal anders, und wer den Namen draußen liest, sieht dann zwei Märkte. Der Name
-              verlässt mit dem Ernte-Feed das Haus, die Adresse nicht.
+              Wo Ware übergeben wird. Ein Kalendertermin wählt den Ort; nur der Name geht mit dem Ernte-Feed hinaus.
             </p>
             <div id="pickuploc-list"></div>
           </div>

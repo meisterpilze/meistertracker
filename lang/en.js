@@ -357,8 +357,7 @@ window.LANG['en'] = {
   'exp.hist.f.work_package.archived': 'Hidden',
   // Pickups — reported back by the harvest feed receiver
   'pickups.title': 'Pickups',
-  'pickups.desc':
-    'Collection slots the harvest feed receiver reported back. Times are local to each pickup place. This list is not edited here.',
+  'pickups.desc': 'Pickups the harvest feed receiver reported, in local time. View only.',
   'pickups.th.when': 'When',
   'pickups.th.place': 'Place',
   'pickups.th.order': 'Order',
@@ -374,8 +373,7 @@ window.LANG['en'] = {
   'pickups.pending': 'Not yet confirmed',
   // Pickup locations (Settings)
   'pickupLoc.title': 'Pickup locations',
-  'pickupLoc.desc':
-    'Places where goods are handed over — the hall, a market stall, a second site. A calendar entry picks one of these instead of having the place typed into its title: typed, the second spelling shows up sooner or later, and whoever reads the name outside then sees two markets. The name leaves the building with the harvest feed; the address does not.',
+  'pickupLoc.desc': 'Where goods are handed over. A calendar entry picks one; only the name goes out with the harvest feed.',
   'pickupLoc.add': '+ Pickup location',
   'pickupLoc.edit': 'Edit',
   'pickupLoc.name': 'Name',
@@ -383,8 +381,7 @@ window.LANG['en'] = {
   'pickupLoc.address': 'Address (optional)',
   'pickupLoc.addressPh': 'e.g. Musterweg 1, 00000 Musterstadt',
   'pickupLoc.order': 'Sort order',
-  'pickupLoc.nameHint':
-    "Ends up next to a time on a customer's screen: the harvest feed sends it along with every pickup window. A different name here means something different is read outside.",
+  'pickupLoc.nameHint': 'Customers see this name next to every pickup time.',
   'pickupLoc.addressHint': 'Stays in the building. It never goes out — it is here for your own people.',
   'pickupLoc.orderHint':
     'Only the order of the lists: this one, and the picker on a calendar entry. Lowest number first, ties alphabetically.',
@@ -838,10 +835,8 @@ window.LANG['en'] = {
   'settings.tabChannels': 'Channels',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.ebayDesc':
-    'Direct eBay integration (Sell Fulfillment). Enter App ID, Cert ID and RuName from the eBay developer portal, save, then "Connect". The login only completes on the public instance (meistertracker.com).',
-  'channels.etsyDesc':
-    'Direct Etsy integration (Open API v3). Enter the keystring (app API key), save, then "Connect". The login only completes on the public instance (meistertracker.com).',
+  'channels.ebayDesc': 'Enter App ID, Cert ID and RuName from the eBay developer portal, save, then "Connect". Login works on the public address only.',
+  'channels.etsyDesc': 'Enter the keystring (app API key), save, then "Connect". Login works on the public address only.',
   'channels.appId': 'App ID (client ID)',
   'channels.certId': 'Cert ID (client secret)',
   'channels.ruName': 'RuName (redirect URL name)',
@@ -864,13 +859,12 @@ window.LANG['en'] = {
   'channels.synced': '{n} orders synced',
   'channels.lastSync': 'Last: {time}',
   'channels.billbeeTitle': 'Billbee',
-  'channels.billbeeDesc':
-    'Billbee is not a shop but the hub: every channel\'s orders arrive from there at once, so the production planning knows what is needed. Meistertracker only reads — stock, invoices and shipping stay in Billbee. Request an API key from Billbee, switch the API on in the Billbee account and create an API password there. Once Billbee is on, the direct connections to Etsy and eBay pause by themselves: otherwise every order would arrive twice, once through Billbee and once directly.',
+  'channels.billbeeDesc': 'Billbee brings in the orders of every channel; the app only reads. With Billbee on, the direct Etsy and eBay links pause.',
   'channels.billbeeUser': 'Billbee user (email)',
   'channels.billbeeApiPassword': 'API password',
   'channels.billbeeStandsIn': 'Billbee stands in: {list} paused, so no order arrives twice',
   'syr.title': 'Lab stock to Billbee',
-  'syr.desc': 'Meistertracker counts the liquid-culture syringes per species and size, the petri dishes per species (active and stored) and the colonised grain spawn per species and bag size, and reports the number to Billbee whenever it changes. Grain spawn counts once its batch is due and for as long as the bag is on the shelf; what is still growing counts from its due date. Billbee subtracts open orders and passes the stock on to every shop where its stock sync is on. Mark shipped syringes and petri dishes as sold and scan shipped bags out, or the shop offers them again after shipping. Every size is its own article in the shop and has its own SKU. Only what has a SKU is reported.',
+  'syr.desc': 'Reports syringes, petri dishes and ready grain spawn per SKU to Billbee. Mark shipped items sold or scan them out.',
   'syr.enable': 'Report syringes, petri dishes and grain spawn to Billbee',
   'syr.petri': 'Petri dish',
   'syr.grain': 'Grain spawn {kg} kg',
@@ -899,7 +893,7 @@ window.LANG['en'] = {
   'lb.checkAllHint': 'Scan and tick off all cultures of this species',
   'lb.billbee': 'Billbee {n} · {time}',
   'lb.tapHint': 'Tap a species: make, target, in production. Tap a number: Add, Remove, Sold.',
-  'lb.sheetHelp': 'Stock is counted from making, using up and scanning out. Tap Delete for what is gone. On the right is what you make now.',
+  'lb.sheetHelp': 'Counted from making, using up and scanning out. On the right is what you make now.',
   'lb.delete': 'Delete',
   'lb.deleteHelp': 'Tap what is gone, oldest at the top. Nothing is deleted until the bar at the bottom is gone.',
   'lb.deleteN': 'Delete {n}',
@@ -1506,7 +1500,7 @@ window.LANG['en'] = {
   'caldav.settingsSaved': 'Settings saved.',
   'caldav.syncing': 'Syncing...',
   'caldav.appPwTitle': 'App passwords for calendar apps',
-  'caldav.appPwDesc': 'A calendar app stores whatever password you give it \u2014 in a keychain, in a cloud backup, often longer than the device lasts. Create one here per device instead of typing your account password: it opens calendars and nothing else, and you can revoke a single device without changing your login.',
+  'caldav.appPwDesc': 'One password per device instead of your login password: it opens only calendars and can be revoked on its own.',
   'caldav.appPwLabelPh': 'Device name, e.g. iPhone',
   'caldav.appPwCreate': 'Create',
   'caldav.appPwOnce': 'Copy it now \u2014 it is shown this once and never again.',
@@ -1532,15 +1526,13 @@ window.LANG['en'] = {
     '<strong>Two-way sync:</strong> Tasks are stored as calendar files on the server. Calendar apps read them via CalDAV. Changes made in the calendar app are synced back.',
   // DuckDNS / Let's Encrypt / Server
   'harvestFeed.title': 'Harvest feed',
-  'harvestFeed.desc':
-    'Push a summary of what you have harvested and what is coming to a URL you choose — your own website, a box scheme, a chat bot. This server opens the connection; nothing can reach it unbidden. In its reply the receiver may report pickups back, which show up under Pickups. No batch or bag ids, no customers, no scan history.',
+  'harvestFeed.desc': 'Sends what is harvested and coming to a URL you choose; the reply may report pickups. No customer data.',
   'harvestFeed.enable': 'Enable harvest feed',
   'harvestFeed.url': 'Receiver URL',
   'harvestFeed.urlHint':
     'Must be https. http is allowed for localhost only, so you can try it against a local receiver first.',
   'harvestFeed.secret': 'Shared secret',
-  'harvestFeed.secretHint':
-    'The receiving side needs the same value. It signs every request, so the receiver can tell your numbers from someone else’s — without it, anyone could post “we have 40 kg” and it would look real.',
+  'harvestFeed.secretHint': 'The receiver needs the same value. It signs every request, so nobody can post numbers in your name.',
   'harvestFeed.generate': 'Generate',
   'harvestFeed.generated': 'Generated — copy it now and save. It cannot be read back afterwards.',
   'harvestFeed.interval': 'Every … minutes',
@@ -1548,22 +1540,19 @@ window.LANG['en'] = {
   'harvestFeed.connDesc':
     'The address the messages are sent to and the key they are signed with — typed once and then left alone.',
   'harvestFeed.offerTitle': 'What is on offer',
-  'harvestFeed.offerDesc':
-    'The goods rather than the connection: how long a harvest counts as fresh, how far ahead a planned one is announced, and the portions it is handed over in. A shop builds its window out of these, and they ride along in every message that goes out.',
+  'harvestFeed.offerDesc': 'How long a harvest stays fresh, how early a planned one is announced, and in which portions.',
   'harvestFeed.freshDays': 'Counts as fresh for … days',
   'harvestFeed.plannedDays': 'Look ahead … days',
   'harvestFeed.leadDays': 'Lead time … days',
   'harvestFeed.strain': 'Include strain names',
   'harvestFeed.packSizes': 'Amounts handed out',
-  'harvestFeed.packHint':
-    'In grams, the same for every species. A shop offers these amounts and hides the ones a release no longer covers. Tick nothing and no portions go out — then there is nothing to order produce in, and a shop built on this feed takes no orders at all.',
+  'harvestFeed.packHint': 'In grams, the same for every species. Tick nothing and no portions go out, so no shop takes orders.',
   'harvestFeed.packAdd': 'Add size',
   'harvestFeed.packRemove': 'Remove this size',
   'harvestFeed.packNewHint': 'e.g. 400',
   'harvestFeed.packBad': 'A size is a whole number of grams between 25 and 25000.',
   'harvestFeed.site': 'Name of this farm in the feed (optional)',
-  'harvestFeed.siteHint':
-    'Only needed when several farms send to the same receiver: it rides along in every message and says who sent it. This is not a pickup address — where goods are handed over lives under Pickups → Pickup locations and is picked on the calendar entry. A receiver matches this text literally, so changing it changes a key at the other end.',
+  'harvestFeed.siteHint': 'Only needed when several farms send to one receiver; do not change it later. Pickup places: Pickups → Pickup locations.',
   'harvestFeed.sitePh': 'e.g. north-farm',
   'harvestFeed.saveHint': 'All three cards are one setting and are saved together.',
   'harvestFeed.testNow': 'Send one now',
@@ -1580,8 +1569,7 @@ window.LANG['en'] = {
   'harvestFeed.envActive':
     'The feed is running from environment variables (HARVEST_WEBHOOK_URL). What you set here takes effect once you enable it here — this form then wins.',
   'harvestFeed.releaseTitle': 'Released for sale',
-  'harvestFeed.releaseDesc':
-    'How much of each species a shop may sell — a set-aside, not a stock level. Put that amount in its own crate and sell everything else from the rest: then a walk-in customer or a busy market Saturday cannot make the published figure wrong, and there is nothing to keep up to date. The date is the safety net. Fresh produce does not keep, and the usual mistake is not a wrong number but a forgotten one.',
+  'harvestFeed.releaseDesc': 'How much of each species a shop may sell: its own crate, not stock. Dated, so no old figure lingers.',
   'harvestFeed.colSpecies': 'Species',
   'harvestFeed.colHarvested': 'Harvested',
   'harvestFeed.colRelease': 'Release (kg)',
@@ -1613,8 +1601,7 @@ window.LANG['en'] = {
   'harvestFeed.saving': 'Saving …',
   'harvestFeed.nothingChanged': 'Nothing changed.',
   'duckdns.title': 'DuckDNS dynamic DNS',
-  'duckdns.desc':
-    'Connect your server to a free DuckDNS domain for access over the internet. The public IP is updated automatically every 5 minutes.',
+  'duckdns.desc': 'A free DuckDNS domain for access from the internet; the IP is updated every 5 minutes.',
   'duckdns.enable': 'Enable DuckDNS',
   'duckdns.subdomain': 'Subdomain',
   'duckdns.subdomainPlaceholder': 'myserver',
@@ -1623,8 +1610,7 @@ window.LANG['en'] = {
     'You can find the token on <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> after login.',
   'duckdns.updateNow': 'Update IP now',
   'le.title': "Let's Encrypt TLS certificate",
-  'le.desc':
-    "Free, trusted TLS certificate from Let's Encrypt for your DuckDNS domain. Replaces the self-signed certificate. Auto-renewed before expiry.",
+  'le.desc': "Free Let's Encrypt certificate for the DuckDNS domain; replaces the self-signed one and renews itself.",
   'le.enableAutoRenew': "Enable Let's Encrypt auto-renewal",
   'le.requestNow': 'Request certificate now',
   'le.note': 'No extra software required \u2014 works on all operating systems (Linux, macOS, Windows).',
@@ -1648,7 +1634,7 @@ window.LANG['en'] = {
   'settings.downloadBackupBtn': 'Download backup',
   'settings.restoreBackupTitle': 'Restore backup',
   'usb.title': 'USB stick',
-  'usb.intro': 'Once a day, plug in a stick that is set up here. The backup starts by itself, copies only what is new, and is encrypted. Then take the stick out and keep it away from this PC.',
+  'usb.intro': 'Plug in a set-up stick once a day; the encrypted backup runs by itself. Then keep it away from this PC.',
   'usb.loading': 'Loading …',
   'usb.disabled': 'The USB stick backup is switched off on this server (USB_BACKUP=off).',
   'usb.notSetUp': 'No stick set up yet.',
@@ -1784,8 +1770,7 @@ window.LANG['en'] = {
   'zoneCheck.missingMove': '{n} not found → move elsewhere',
   'zoneCheck.missingRemove': '{n} not found → mark removed',
   'reset.title': 'Start clean',
-  'reset.desc':
-    'Deletes the selected data so you can start over with fresh bags. Zones, racks, species, recipes, users, suppliers, thresholds and all settings are kept. A backup is saved first.',
+  'reset.desc': 'Deletes only the selected data; species, zones, recipes, users and settings stay. A backup is made first.',
   'reset.scopeGrowing': 'Batches, bags, scan history, harvests, cultures, contamination reports',
   'reset.scopeOrders': 'Orders, customers and shipments',
   'reset.scopePlanning': 'Tasks, calendar, notifications, maintenance log and KPI history',
@@ -1800,8 +1785,7 @@ window.LANG['en'] = {
   'reset.done': 'Deleted {rows} rows. Backup: {backup}',
   'reset.failed': 'Failed: {err}',
   'settings.syncInfo': 'Sync info',
-  'settings.syncInfoDesc':
-    'All data is stored on the server \u2014 shared by all devices automatically. Changes sync every 5 seconds. Click the green dot in the top bar to sync immediately.',
+  'settings.syncInfoDesc': 'Everything lives on the server and syncs every 5 seconds. The green dot syncs at once.',
   'settings.restoreBackup': 'Restore this backup?',
   'settings.restoreMsg': 'Replaces ALL data on the server for all users. Cannot be undone.',
   'settings.restoreConfirm': 'Yes, restore',
@@ -2144,8 +2128,7 @@ window.LANG['en'] = {
   'settings.restoreDescHtml':
     'Restore from an encrypted backup file. <strong style="color:var(--c-red-dark)">Replaces all current data for everyone.</strong>',
   'mcp.title': 'MCP Server',
-  'mcp.desc':
-    'Allows Claude and other AI assistants to access the MeisterTracker database via the Model Context Protocol. Claude connects automatically via OAuth \u2014 just paste the URL.',
+  'mcp.desc': 'Gives Claude and other AI assistants access to the database. Paste the URL; Claude signs in via OAuth.',
   'mcp.enable': 'Enable MCP server',
   'mcp.connectorUrl': 'Connector URL',
   'mcp.copy': 'Copy',
@@ -2457,8 +2440,7 @@ window.LANG['en'] = {
   'cam.colCount': 'Count',
   'cam.colConf': 'Confidence',
   'printer.title': 'Printer & Print Bridge',
-  'printer.desc':
-    'Configure where labels are sent. On Windows the server prints directly. On Linux a small bridge service running on a Windows PC forwards print jobs to the Zebra GK420d.',
+  'printer.desc': 'Where labels go. On Windows the server prints directly; on Linux through a bridge on a Windows PC.',
   'printer.platform': 'Server platform',
   'printer.printerName': 'Printer name',
   'printer.effectiveSource': 'Active source',
@@ -2676,8 +2658,7 @@ window.LANG['en'] = {
   // Inventory thresholds
   'inv.thAlertBelow': 'Alert below (kg)',
   'inv.avgCompTitle': 'Average composition used for estimates',
-  'inv.avgCompDesc':
-    'These averages are used to calculate "\u2248X bags" on the stock cards. They are estimates only \u2014 exact usage is tracked when you create a batch with a specific substrate recipe.',
+  'inv.avgCompDesc': 'Estimates for "≈X bags" on the stock cards; the recipe of a batch makes it exact.',
   'inv.hwPct': 'Hardwood %',
   'inv.wbPct': 'Wheat bran %',
   'inv.gypsumPct': 'Gypsum %',
@@ -2871,7 +2852,7 @@ window.LANG['en'] = {
   'inv.avgFromProduction': 'Computed from {n} recipes, weighted by {bags} bags made in the last {days} days.',
   'inv.avgFromRecipes': 'Computed from {n} recipes — nothing produced in the window yet, so every recipe counts equally.',
   'inv.avgFromStored': 'No recipe on file yet — the last saved value applies.',
-  'inv.avgCompNote': 'So one {bag} kg block takes about {hw} kg hardwood and {wb} kg bran (dry weight after removing {rh} % water). One {gbag} kg grain bag takes about {grain} kg dry grain (after removing {grh} % water).',
+  'inv.avgCompNote': '1 block of {bag} kg ≈ {hw} kg hardwood + {wb} kg bran (dry, minus {rh} % water). 1 grain bag of {gbag} kg ≈ {grain} kg grain (dry, minus {grh} % water).',
   'stamm.label': 'Strain',
   'stamm.none': '— no strain —',
   'stamm.new': '+ New',
@@ -2923,7 +2904,7 @@ window.LANG['en'] = {
   'shelf.in': 'Add',
   'shelf.out': 'Remove',
   'shelf.count': 'This is the stock',
-  'shelf.sheetHelp': 'Type the amount, then Add or Remove. After counting: type everything in the bin, including bags for orders not packed yet, then tap “This is the stock”. Do not take bags for an order out with Remove: “Packed” under Orders does that.',
+  'shelf.sheetHelp': 'Amount, then Add or Remove. After counting: type everything in the bin, orders included, then “This is the stock”.',
   'shelf.moreTitle': 'History and item',
   'shelf.renameLabel': 'Item name',
   'shelf.rename': 'Rename',
@@ -3004,8 +2985,8 @@ window.LANG['en'] = {
   'lf.label.KB': 'Grain',
   'lf.growing': '+{n} still growing, ready from {date}',
   'lf.sollPaused': 'Not in production: no target',
-  'lf.help': 'Add makes new ones and prints their labels. Remove = used up in the lab, Sold = went to a customer; both take the oldest. The camera ticks off each culture one by one.',
-  'lf.helpKB': 'Add puts finished bags in without labels, as when counting. Remove = used up, Sold = went to a customer; both take the oldest finished bags.',
+  'lf.help': 'Add makes new ones and prints. Remove = used in the lab, Sold = to a customer; both take the oldest.',
+  'lf.helpKB': 'Add puts finished bags in without labels. Remove = used up, Sold = to a customer; both take the oldest.',
   'lf.notEnough': 'There are only {n}.',
   'lf.doneOut': '{n} × {what} used up',
   'lf.doneSold': '{n} × {what} sold',
@@ -3165,7 +3146,7 @@ window.LANG['en'] = {
   'strains.tentMaxDays': 'At most in the fruiting tent (days)',
   'strains.tentMin': 'In the fruiting tent at least (blocks)',
   'strains.tentMax': 'In the fruiting tent at most (blocks)',
-  'strains.limitsHelp': 'Leave empty for no check. After that time a bag shows "Still there?" at its place, and four weeks later the app books it out without asking. In the fruiting tent it books out when the time is up.',
+  'strains.limitsHelp': 'Empty = no check. After that the app asks "Still there?" and books out four weeks later; in the fruiting tent at once.',
   'strains.tentMinOverMax': 'The minimum is higher than the maximum.',
   // Körnerbrut-Plan: pro Woche, Rechnung im Blatt, Plan je Sorte
   'lb.sollAuto': 'Target {n}, calculated',
@@ -3189,10 +3170,10 @@ window.LANG['en'] = {
   'kbp.manual': 'Nothing used in the last 8 weeks and no plan: this target is set by hand.',
   'strains.planTitle': 'Grain spawn plan',
   'strains.weekBlocks': 'Blocks per week (plan)',
-  'strains.planHelp': 'Empty means the last 8 weeks. From this, the spawn % of substrate and online sales, the app works out how much grain spawn the species needs a week. That replaces the grain spawn target set by hand as soon as there is something to calculate.',
+  'strains.planHelp': 'Empty = the last 8 weeks. From it the app works out the grain spawn per week, replacing the target set by hand.',
   // Was wir gerade anbauen: Sorten an und aus
   'strains.switchTitle': 'What we grow right now',
-  'strains.switchHelp': 'Tap a species to switch it on or off. Off means the app stops asking for it: no targets, no grain spawn plan, no fruiting tent minimum and not in "Next into the fruiting tent", no "Still there?" and no automatic booking out. Only an open customer order still counts. Stock and batches stay visible. Back on: whatever fell due in the meantime gets two weeks before the app asks again.',
+  'strains.switchHelp': 'Off: no targets, no "Still there?", only an open customer order counts. Back on: two weeks of quiet.',
   'strains.switchCount': '{n} of {total} on',
   'strains.switchFailed': 'Not saved, please tap again.'
 };

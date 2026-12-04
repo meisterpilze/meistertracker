@@ -360,8 +360,7 @@ window.LANG['de'] = {
   'exp.hist.f.work_package.archived': 'Ausgeblendet',
   // Pickups — reported back by the harvest feed receiver
   'pickups.title': 'Abholungen',
-  'pickups.desc':
-    'Abholtermine, die der Empfänger des Ernte-Feeds zurückgemeldet hat. Zeiten sind Ortszeit des jeweiligen Abholorts. Diese Liste wird hier nicht bearbeitet.',
+  'pickups.desc': 'Abholtermine, die der Empfänger des Ernte-Feeds gemeldet hat, in Ortszeit. Nur zum Ansehen.',
   'pickups.th.when': 'Wann',
   'pickups.th.place': 'Ort',
   'pickups.th.order': 'Bestellung',
@@ -377,8 +376,7 @@ window.LANG['de'] = {
   'pickups.pending': 'Noch nicht bestätigt',
   // Abholorte (Einstellungen)
   'pickupLoc.title': 'Abholorte',
-  'pickupLoc.desc':
-    'Orte, an denen Ware übergeben wird — die Halle, ein Marktstand, ein zweiter Standort. Ein Termin im Kalender wählt einen davon aus, statt den Ort in den Titel zu tippen: getippt gibt es dieselbe Schreibweise beim zweiten Mal anders, und wer den Namen draußen liest, sieht dann zwei Märkte. Der Name verlässt mit dem Ernte-Feed das Haus, die Adresse nicht.',
+  'pickupLoc.desc': 'Wo Ware übergeben wird. Ein Kalendertermin wählt den Ort; nur der Name geht mit dem Ernte-Feed hinaus.',
   'pickupLoc.add': '+ Abholort',
   'pickupLoc.edit': 'Bearbeiten',
   'pickupLoc.name': 'Name',
@@ -386,8 +384,7 @@ window.LANG['de'] = {
   'pickupLoc.address': 'Adresse (optional)',
   'pickupLoc.addressPh': 'z.B. Musterweg 1, 00000 Musterstadt',
   'pickupLoc.order': 'Reihenfolge',
-  'pickupLoc.nameHint':
-    'Steht später neben einer Uhrzeit auf dem Bildschirm eines Kunden: Der Ernte-Feed schickt ihn zu jedem Abholfenster mit. Ein anderer Name hier heißt, draußen steht etwas anderes.',
+  'pickupLoc.nameHint': 'Kunden sehen diesen Namen neben jeder Abholzeit.',
   'pickupLoc.addressHint': 'Bleibt im Haus. Sie geht nie mit hinaus und steht hier für die eigenen Leute.',
   'pickupLoc.orderHint':
     'Nur die Reihenfolge in den Listen: hier und in der Auswahl an einem Kalendertermin. Kleinste Zahl zuerst, bei gleicher Zahl alphabetisch.',
@@ -842,10 +839,8 @@ window.LANG['de'] = {
   'settings.tabChannels': 'Kanäle',
   'channels.ebayTitle': 'eBay',
   'channels.etsyTitle': 'Etsy',
-  'channels.ebayDesc':
-    'Direkte eBay-Anbindung (Sell Fulfillment). App-ID, Cert-ID und RuName aus dem eBay-Developer-Portal eintragen, speichern, dann „Verbinden". Der Login schließt nur auf der öffentlichen Instanz (meistertracker.com) ab.',
-  'channels.etsyDesc':
-    'Direkte Etsy-Anbindung (Open API v3). Keystring (App-API-Key) eintragen, speichern, dann „Verbinden". Der Login schließt nur auf der öffentlichen Instanz (meistertracker.com) ab.',
+  'channels.ebayDesc': 'App-ID, Cert-ID und RuName aus dem eBay-Developer-Portal eintragen, speichern, dann „Verbinden“. Login nur über die öffentliche Adresse.',
+  'channels.etsyDesc': 'Keystring (App-API-Key) eintragen, speichern, dann „Verbinden“. Login nur über die öffentliche Adresse.',
   'channels.appId': 'App-ID (Client-ID)',
   'channels.certId': 'Cert-ID (Client-Secret)',
   'channels.ruName': 'RuName (Redirect-URL-Name)',
@@ -868,13 +863,12 @@ window.LANG['de'] = {
   'channels.synced': '{n} Bestellungen synchronisiert',
   'channels.lastSync': 'Zuletzt: {time}',
   'channels.billbeeTitle': 'Billbee',
-  'channels.billbeeDesc':
-    'Billbee ist kein Shop, sondern die Zentrale: von dort kommen die Bestellungen aller Kanäle auf einmal, damit die Produktionsplanung weiß, was gebraucht wird. Meistertracker liest nur — Bestand, Rechnungen und Versand bleiben in Billbee. API-Key bei Billbee anfragen, im Billbee-Konto die API einschalten und dort ein API-Passwort anlegen. Sobald Billbee an ist, pausieren die Direktverbindungen zu Etsy und eBay von selbst: sonst käme jede Bestellung doppelt an, einmal über Billbee und einmal direkt.',
+  'channels.billbeeDesc': 'Billbee bringt die Bestellungen aller Kanäle, die App liest nur. Ist Billbee an, ruhen die Direktverbindungen zu Etsy und eBay.',
   'channels.billbeeUser': 'Billbee-Benutzer (E-Mail)',
   'channels.billbeeApiPassword': 'API-Passwort',
   'channels.billbeeStandsIn': 'Billbee übernimmt: {list} pausiert, damit keine Bestellung doppelt ankommt',
   'syr.title': 'Laborbestand an Billbee',
-  'syr.desc': 'Meistertracker zählt die Flüssigkultur-Spritzen je Art und Größe, die Petrischalen je Art (aktiv und gelagert) und die bewachsene Körnerbrut je Art und Beutelgröße, und meldet die Zahl an Billbee, sobald sie sich ändert. Körnerbrut zählt, sobald die Charge fällig ist und solange der Beutel im Regal steht; was noch wächst, zählt erst ab dem Fälligkeitstag. Billbee zieht offene Bestellungen ab und gibt den Bestand an die Shops weiter, bei denen dort der Bestandsabgleich an ist. Verschickte Spritzen und Petrischalen als verkauft markieren, verschickte Beutel rausscannen, sonst bietet der Shop sie nach dem Versand wieder an. Jede Größe ist im Shop ein eigener Artikel und hat ihre eigene SKU. Gemeldet wird nur, was eine SKU hat.',
+  'syr.desc': 'Meldet Spritzen, Petrischalen und fertige Körnerbrut je SKU an Billbee. Verschicktes als verkauft markieren oder rausscannen.',
   'syr.enable': 'Spritzen, Petrischalen und Körnerbrut an Billbee melden',
   'syr.petri': 'Petrischale',
   'syr.grain': 'Körnerbrut {kg} kg',
@@ -903,7 +897,7 @@ window.LANG['de'] = {
   'lb.checkAllHint': 'Alle Kulturen dieser Sorte scannen und abhaken',
   'lb.billbee': 'Billbee {n} · {time}',
   'lb.tapHint': 'Tipp auf eine Sorte: ansetzen, Soll, Im Programm. Tipp auf eine Zahl: Add, Remove, Verkauft.',
-  'lb.sheetHelp': 'Der Bestand ist gezählt, aus Ansetzen, Verbrauchen und Rausscannen. Was nicht mehr da ist, unter Löschen antippen. Rechts steht, was du jetzt ansetzt.',
+  'lb.sheetHelp': 'Gezählt aus Ansetzen, Verbrauchen und Rausscannen. Rechts steht, was du jetzt ansetzt.',
   'lb.delete': 'Löschen',
   'lb.deleteHelp': 'Antippen, was nicht mehr da ist, älteste oben. Gelöscht wird erst, wenn die Leiste unten weg ist.',
   'lb.deleteN': '{n} löschen',
@@ -1513,7 +1507,7 @@ window.LANG['de'] = {
   'caldav.settingsSaved': 'Einstellungen gespeichert.',
   'caldav.syncing': 'Synchronisiere...',
   'caldav.appPwTitle': 'App-Passw\u00f6rter f\u00fcr Kalender-Apps',
-  'caldav.appPwDesc': 'Eine Kalender-App speichert das Passwort, das du ihr gibst \u2014 im Schl\u00fcsselbund, im Cloud-Backup, oft l\u00e4nger als das Ger\u00e4t selbst. Lege hier pro Ger\u00e4t ein eigenes Passwort an, statt dein Account-Passwort einzutippen: es \u00f6ffnet nur Kalender, und du kannst ein einzelnes Ger\u00e4t sperren, ohne deinen Login zu \u00e4ndern.',
+  'caldav.appPwDesc': 'Ein eigenes Passwort pro Gerät statt deines Login-Passworts: öffnet nur Kalender und lässt sich einzeln sperren.',
   'caldav.appPwLabelPh': 'Ger\u00e4tename, z. B. iPhone',
   'caldav.appPwCreate': 'Anlegen',
   'caldav.appPwOnce': 'Jetzt kopieren \u2014 es wird nur dieses eine Mal angezeigt.',
@@ -1538,15 +1532,13 @@ window.LANG['de'] = {
     '<strong>Zwei-Wege-Sync:</strong> Aufgaben werden als Kalender-Dateien auf dem Server gespeichert. Kalender-Apps lesen sie via CalDAV. \u00c4nderungen in der Kalender-App werden zur\u00fcckgespeichert.',
   // DuckDNS / Let's Encrypt / Server
   'harvestFeed.title': 'Ernte-Feed',
-  'harvestFeed.desc':
-    'Schickt eine Zusammenfassung des Erntestands und der kommenden Chargen an eine Adresse deiner Wahl — eigene Website, Abo-Kiste, Chat-Bot. Dieser Server baut die Verbindung auf; erreichbar wird er dadurch nicht. In der Antwort darf der Empfänger Abholtermine zurückmelden, die unter „Abholungen" landen. Keine Chargen- oder Beutelnummern, keine Kundendaten, kein Scan-Verlauf.',
+  'harvestFeed.desc': 'Schickt Erntestand und kommende Chargen an eine Adresse deiner Wahl; die Antwort darf Abholtermine melden. Keine Kundendaten.',
   'harvestFeed.enable': 'Ernte-Feed aktivieren',
   'harvestFeed.url': 'Adresse des Empfängers',
   'harvestFeed.urlHint':
     'Muss https sein. http ist nur für localhost erlaubt, damit sich das Ganze erst lokal ausprobieren lässt.',
   'harvestFeed.secret': 'Gemeinsames Geheimnis',
-  'harvestFeed.secretHint':
-    'Die Gegenstelle braucht denselben Wert. Er signiert jede Anfrage, damit der Empfänger deine Zahlen von fremden unterscheiden kann — ohne ihn könnte jeder „wir haben 40 kg“ einwerfen, und das sähe echt aus.',
+  'harvestFeed.secretHint': 'Die Gegenstelle braucht denselben Wert. Er signiert jede Anfrage, damit niemand Zahlen in deinem Namen einwirft.',
   'harvestFeed.generate': 'Erzeugen',
   'harvestFeed.generated': 'Erzeugt — jetzt kopieren und speichern. Danach ist er nicht mehr ablesbar.',
   'harvestFeed.interval': 'Alle … Minuten',
@@ -1554,22 +1546,19 @@ window.LANG['de'] = {
   'harvestFeed.connDesc':
     'Die Adresse, an die die Nachrichten gehen, und der Schlüssel, mit dem sie unterschrieben sind — einmal eingetragen und dann in Ruhe gelassen.',
   'harvestFeed.offerTitle': 'Was angeboten wird',
-  'harvestFeed.offerDesc':
-    'Die Ware statt der Verbindung: wie lange eine Ernte als frisch gilt, wie weit im Voraus eine geplante angekündigt wird und in welchen Mengen sie übergeben wird. Ein Shop baut daraus sein Fenster, und sie fahren in jeder Nachricht mit, die hinausgeht.',
+  'harvestFeed.offerDesc': 'Wie lange eine Ernte frisch ist, wie früh eine geplante angekündigt wird und in welchen Portionen.',
   'harvestFeed.freshDays': 'Gilt … Tage als frisch',
   'harvestFeed.plannedDays': 'Vorausschau … Tage',
   'harvestFeed.leadDays': 'Vorlauf … Tage',
   'harvestFeed.strain': 'Sortennamen mitschicken',
   'harvestFeed.packSizes': 'Mengenangaben',
-  'harvestFeed.packHint':
-    'In Gramm, für alle Arten dieselben. Ein Shop bietet genau diese Mengen an und lässt weg, wofür die Freigabe nicht mehr reicht. Nichts angekreuzt heißt: Es gehen keine Portionen hinaus — dann gibt es nichts, worin bestellt werden könnte, und ein Shop, der auf diesem Feed aufsetzt, nimmt gar keine Bestellung an.',
+  'harvestFeed.packHint': 'In Gramm, für alle Arten gleich. Nichts angekreuzt: keine Portionen, und kein Shop nimmt Bestellungen an.',
   'harvestFeed.packAdd': 'Menge hinzufügen',
   'harvestFeed.packRemove': 'Diese Menge entfernen',
   'harvestFeed.packNewHint': 'z. B. 400',
   'harvestFeed.packBad': 'Eine Menge ist eine ganze Grammzahl zwischen 25 und 25000.',
   'harvestFeed.site': 'Name dieses Betriebs im Feed (optional)',
-  'harvestFeed.siteHint':
-    'Nur nötig, wenn mehrere Betriebe an denselben Empfänger senden: Die Kennung reist in jeder Meldung mit und sagt, von wem sie kommt. Das ist kein Abholort — wo Ware übergeben wird, steht unter Abholungen → Abholorte und wird am Kalendereintrag ausgewählt. Ein Empfänger vergleicht diesen Text wörtlich; wer ihn ändert, ändert drüben einen Schlüssel.',
+  'harvestFeed.siteHint': 'Nur nötig, wenn mehrere Betriebe an einen Empfänger senden; später nicht ändern. Abholorte: Abholungen → Abholorte.',
   'harvestFeed.sitePh': 'z. B. hof-nord',
   'harvestFeed.saveHint': 'Alle drei Karten sind eine Einstellung und werden zusammen gespeichert.',
   'harvestFeed.testNow': 'Jetzt einmal senden',
@@ -1586,8 +1575,7 @@ window.LANG['de'] = {
   'harvestFeed.envActive':
     'Der Feed läuft über Umgebungsvariablen (HARVEST_WEBHOOK_URL). Was hier steht, gilt erst, wenn du ihn hier aktivierst — dann hat dieses Formular Vorrang.',
   'harvestFeed.releaseTitle': 'Für den Verkauf freigegeben',
-  'harvestFeed.releaseDesc':
-    'Wie viel von einer Art ein Shop verkaufen darf — eine zurückgelegte Menge, kein Bestand. Leg sie in eine eigene Kiste und verkauf alles andere aus dem Rest: dann macht weder Laufkundschaft noch ein voller Markttag die veröffentlichte Zahl falsch, und es gibt nichts nachzupflegen. Das Datum ist die Absicherung. Frische Ware hält nicht, und der übliche Fehler ist keine falsche Zahl, sondern eine vergessene.',
+  'harvestFeed.releaseDesc': 'Was ein Shop je Art verkaufen darf: eine eigene Kiste, kein Bestand. Mit Datum, damit keine alte Zahl stehen bleibt.',
   'harvestFeed.colSpecies': 'Art',
   'harvestFeed.colHarvested': 'Geerntet',
   'harvestFeed.colRelease': 'Freigabe (kg)',
@@ -1621,8 +1609,7 @@ window.LANG['de'] = {
   'harvestFeed.saving': 'Wird gespeichert …',
   'harvestFeed.nothingChanged': 'Nichts geändert.',
   'duckdns.title': 'DuckDNS Dynamic DNS',
-  'duckdns.desc':
-    'Verbinde deinen Server mit einer kostenlosen DuckDNS-Domain f\u00fcr Zugriff \u00fcber das Internet. Die \u00f6ffentliche IP wird automatisch alle 5 Minuten aktualisiert.',
+  'duckdns.desc': 'Kostenlose DuckDNS-Domain für Zugriff aus dem Internet; die IP wird alle 5 Minuten aktualisiert.',
   'duckdns.enable': 'DuckDNS aktivieren',
   'duckdns.subdomain': 'Subdomain',
   'duckdns.subdomainPlaceholder': 'meinserver',
@@ -1631,8 +1618,7 @@ window.LANG['de'] = {
     'Token findest du auf <a href="https://www.duckdns.org" target="_blank" rel="noopener noreferrer">duckdns.org</a> nach dem Login.',
   'duckdns.updateNow': 'IP jetzt aktualisieren',
   'le.title': "Let's Encrypt TLS-Zertifikat",
-  'le.desc':
-    "Kostenloses, vertrauensw\u00fcrdiges TLS-Zertifikat von Let's Encrypt f\u00fcr deine DuckDNS-Domain. Ersetzt das selbstsignierte Zertifikat. Wird automatisch vor Ablauf erneuert.",
+  'le.desc': "Kostenloses Let's-Encrypt-Zertifikat für die DuckDNS-Domain; ersetzt das selbstsignierte und erneuert sich selbst.",
   'le.enableAutoRenew': "Let's Encrypt Auto-Renewal aktivieren",
   'le.requestNow': 'Zertifikat jetzt anfordern',
   'le.note':
@@ -1659,7 +1645,7 @@ window.LANG['de'] = {
   'settings.downloadBackupBtn': 'Backup herunterladen',
   'settings.restoreBackupTitle': 'Backup wiederherstellen',
   'usb.title': 'USB-Stick',
-  'usb.intro': 'Einmal am Tag einen hier eingerichteten Stick einstecken. Die Sicherung startet von selbst, kopiert nur Neues und ist verschlüsselt. Danach den Stick abziehen und nicht beim PC aufbewahren.',
+  'usb.intro': 'Täglich einen eingerichteten Stick einstecken, die verschlüsselte Sicherung läuft von selbst. Danach woanders lagern.',
   'usb.loading': 'Lädt …',
   'usb.disabled': 'Die Sicherung auf USB-Stick ist auf diesem Server ausgeschaltet (USB_BACKUP=off).',
   'usb.notSetUp': 'Noch kein Stick eingerichtet.',
@@ -1795,8 +1781,7 @@ window.LANG['de'] = {
   'zoneCheck.missingMove': '{n} nicht gefunden → woanders hin',
   'zoneCheck.missingRemove': '{n} nicht gefunden → entfernt',
   'reset.title': 'Neu anfangen',
-  'reset.desc':
-    'Löscht die ausgewählten Daten, damit du mit frischen Beuteln neu starten kannst. Zonen, Regale, Sorten, Rezepte, Benutzer, Lieferanten, Schwellenwerte und alle Einstellungen bleiben erhalten. Vorher wird automatisch ein Backup gespeichert.',
+  'reset.desc': 'Löscht nur die gewählten Daten; Sorten, Zonen, Rezepte, Benutzer und Einstellungen bleiben. Vorher kommt ein Backup.',
   'reset.scopeGrowing': 'Chargen, Beutel, Scan-Verlauf, Ernten, Kulturen, Kontaminationsberichte',
   'reset.scopeOrders': 'Bestellungen, Kunden und Sendungen',
   'reset.scopePlanning': 'Aufgaben, Kalender, Benachrichtigungen, Wartungsprotokoll und KPI-Verlauf',
@@ -1812,8 +1797,7 @@ window.LANG['de'] = {
   'reset.done': '{rows} Einträge gelöscht. Backup: {backup}',
   'reset.failed': 'Fehlgeschlagen: {err}',
   'settings.syncInfo': 'Sync-Info',
-  'settings.syncInfoDesc':
-    'Alle Daten werden auf dem Server gespeichert \u2014 automatisch für alle Geräte verfügbar. Änderungen werden alle 5 Sekunden synchronisiert. Klicke auf den grünen Punkt für sofortige Synchronisation.',
+  'settings.syncInfoDesc': 'Alles liegt auf dem Server und gleicht sich alle 5 Sekunden ab. Der grüne Punkt gleicht sofort ab.',
   'settings.restoreBackup': 'Dieses Backup wiederherstellen?',
   'settings.restoreMsg': 'Ersetzt ALLE Daten auf dem Server für alle Benutzer. Kann nicht rückgängig gemacht werden.',
   'settings.restoreConfirm': 'Ja, wiederherstellen',
@@ -2158,8 +2142,7 @@ window.LANG['de'] = {
   'settings.restoreDescHtml':
     'Aus einer verschlüsselten Backup-Datei wiederherstellen. <strong style="color:var(--c-red-dark)">Ersetzt alle aktuellen Daten für alle Nutzer.</strong>',
   'mcp.title': 'MCP Server',
-  'mcp.desc':
-    'Ermöglicht Claude und anderen KI-Assistenten Zugriff auf die MeisterTracker-Datenbank über das Model Context Protocol. Claude verbindet sich automatisch per OAuth \u2014 einfach die URL einfügen.',
+  'mcp.desc': 'Gibt Claude und anderen KI-Assistenten Zugriff auf die Datenbank. URL einfügen, Claude meldet sich per OAuth an.',
   'mcp.enable': 'MCP Server aktivieren',
   'mcp.connectorUrl': 'Connector URL',
   'mcp.copy': 'Kopieren',
@@ -2477,8 +2460,7 @@ window.LANG['de'] = {
   'cam.colCount': 'Anzahl',
   'cam.colConf': 'Konfidenz',
   'printer.title': 'Drucker & Print-Bridge',
-  'printer.desc':
-    'Steuert wohin Etiketten geschickt werden. Auf Windows druckt der Server direkt. Auf Linux leitet ein kleiner Bridge-Service auf einem Windows-PC die Druckjobs an die Zebra GK420d weiter.',
+  'printer.desc': 'Wohin Etiketten gehen. Unter Windows druckt der Server direkt, unter Linux über eine Bridge auf einem Windows-PC.',
   'printer.platform': 'Server-Plattform',
   'printer.printerName': 'Druckername',
   'printer.effectiveSource': 'Aktive Quelle',
@@ -2701,8 +2683,7 @@ window.LANG['de'] = {
   // Inventory thresholds
   'inv.thAlertBelow': 'Alarm unter (kg)',
   'inv.avgCompTitle': 'Durchschnittliche Zusammensetzung f\u00fcr Sch\u00e4tzungen',
-  'inv.avgCompDesc':
-    'Diese Durchschnittswerte werden f\u00fcr die "\u2248X Beutel"-Anzeige auf den Lagerkarten verwendet. Sie sind nur Sch\u00e4tzungen \u2014 der genaue Verbrauch wird erfasst, wenn eine Charge mit spezifischem Substratrezept erstellt wird.',
+  'inv.avgCompDesc': 'Schätzwerte für „≈X Beutel“ auf den Lagerkarten; genau wird es mit dem Rezept einer Charge.',
   'inv.hwPct': 'Hartholz %',
   'inv.wbPct': 'Weizenkleie %',
   'inv.gypsumPct': 'Gips %',
@@ -2898,7 +2879,7 @@ window.LANG['de'] = {
   'inv.avgFromProduction': 'Aus {n} Rezepten gerechnet, gewichtet nach {bags} Beuteln der letzten {days} Tage.',
   'inv.avgFromRecipes': 'Aus {n} Rezepten gerechnet — noch keine Produktion im Zeitfenster, also zählt jedes Rezept gleich.',
   'inv.avgFromStored': 'Noch kein Rezept hinterlegt — es gilt der zuletzt gespeicherte Wert.',
-  'inv.avgCompNote': 'Damit nimmt 1 Block à {bag} kg rund {hw} kg Hartholz und {wb} kg Kleie (Trockengewicht nach Abzug von {rh} % Wasser). 1 Körnerbrut-Tüte à {gbag} kg nimmt rund {grain} kg trockenes Korn (nach Abzug von {grh} % Wasser).',
+  'inv.avgCompNote': '1 Block à {bag} kg ≈ {hw} kg Hartholz + {wb} kg Kleie (trocken, ohne {rh} % Wasser). 1 Körnerbrut-Tüte à {gbag} kg ≈ {grain} kg Korn (trocken, ohne {grh} % Wasser).',
   'stamm.label': 'Stamm',
   'stamm.none': '— ohne Stamm —',
   'stamm.new': '+ Neu',
@@ -2950,7 +2931,7 @@ window.LANG['de'] = {
   'shelf.in': 'Add',
   'shelf.out': 'Remove',
   'shelf.count': 'Das ist der Bestand',
-  'shelf.sheetHelp': 'Anzahl eintippen, dann Add oder Remove. Nach dem Zählen: alles eintippen, was im Fach steht, auch Beutel für Bestellungen, die noch nicht gepackt sind, dann „Das ist der Bestand“. Beutel für eine Bestellung nicht mit Remove rausnehmen: das macht „Gepackt“ unter Bestellungen.',
+  'shelf.sheetHelp': 'Anzahl, dann Add oder Remove. Nach dem Zählen: alles im Fach eintippen, auch für Bestellungen, dann „Das ist der Bestand“.',
   'shelf.moreTitle': 'Verlauf und Artikel',
   'shelf.renameLabel': 'Name des Artikels',
   'shelf.rename': 'Umbenennen',
@@ -3031,8 +3012,8 @@ window.LANG['de'] = {
   'lf.label.KB': 'Körnerbrut',
   'lf.growing': '+{n} wachsen noch, fertig ab {date}',
   'lf.sollPaused': 'Außer Programm: kein Soll',
-  'lf.help': 'Add legt neue an und druckt ihre Etiketten. Remove = im Labor verbraucht, Verkauft = an einen Kunden; beide nehmen die ältesten. Die Kamera hakt jede Kultur einzeln ab.',
-  'lf.helpKB': 'Add legt fertige Beutel ohne Etikett an, wie beim Zählen. Remove = verbraucht, Verkauft = an einen Kunden; beide nehmen die ältesten fertigen Beutel.',
+  'lf.help': 'Add legt an und druckt. Remove = im Labor verbraucht, Verkauft = an Kunden; beide nehmen die ältesten.',
+  'lf.helpKB': 'Add legt fertige Beutel ohne Etikett an. Remove = verbraucht, Verkauft = an Kunden; beide nehmen die ältesten.',
   'lf.notEnough': 'Es sind nur {n} da.',
   'lf.doneOut': '{n} × {what} verbraucht',
   'lf.doneSold': '{n} × {what} verkauft',
@@ -3192,7 +3173,7 @@ window.LANG['de'] = {
   'strains.tentMaxDays': 'Höchstens im Fruchtzelt (Tage)',
   'strains.tentMin': 'Im Fruchtzelt mindestens (Blöcke)',
   'strains.tentMax': 'Im Fruchtzelt höchstens (Blöcke)',
-  'strains.limitsHelp': 'Leer lassen heißt: keine Prüfung. Danach steht ein Beutel an seinem Platz mit „Noch da?“, und vier Wochen später bucht die App ihn aus, ohne zu fragen. Im Fruchtzelt bucht sie am Ende der Zeit aus.',
+  'strains.limitsHelp': 'Leer = keine Prüfung. Danach fragt die App „Noch da?“ und bucht vier Wochen später aus; im Fruchtzelt sofort.',
   'strains.tentMinOverMax': 'Das Minimum ist höher als das Maximum.',
   // Körnerbrut-Plan: pro Woche, Rechnung im Blatt, Plan je Sorte
   'lb.sollAuto': 'Soll {n}, berechnet',
@@ -3216,10 +3197,10 @@ window.LANG['de'] = {
   'kbp.manual': 'In den letzten 8 Wochen kein Verbrauch und kein Plan: dieses Soll gilt von Hand.',
   'strains.planTitle': 'Körnerbrut-Plan',
   'strains.weekBlocks': 'Blöcke pro Woche (Plan)',
-  'strains.planHelp': 'Leer heißt: die letzten 8 Wochen. Daraus, aus „Körnerbrut % vom Substrat“ und dem Online-Verkauf rechnet die App, wie viel Körnerbrut die Sorte pro Woche braucht. Das ersetzt das Soll Körnerbrut von Hand, sobald es etwas zu rechnen gibt.',
+  'strains.planHelp': 'Leer = die letzten 8 Wochen. Daraus rechnet die App die Körnerbrut pro Woche; das ersetzt das Soll von Hand.',
   // Was wir gerade anbauen: Sorten an und aus
   'strains.switchTitle': 'Was wir gerade anbauen',
-  'strains.switchHelp': 'Antippen schaltet eine Sorte an oder aus. Aus heißt: Die App verlangt nichts mehr für diese Sorte, kein Soll, kein Körnerbrut-Plan, kein Minimum im Fruchtzelt und nicht in „Als Nächstes ins Fruchtzelt“, keine Frage „Noch da?“ und kein automatisches Ausbuchen. Nur eine offene Kundenbestellung zählt noch. Bestand und Chargen bleiben sichtbar. Wieder an: Was in der Zeit fällig wurde, bekommt zwei Wochen, bevor die App wieder fragt.',
+  'strains.switchHelp': 'Aus: kein Soll, kein „Noch da?“, nur eine offene Kundenbestellung zählt. Wieder an: zwei Wochen Ruhe.',
   'strains.switchCount': '{n} von {total} an',
   'strains.switchFailed': 'Nicht gespeichert, bitte noch einmal tippen.'
 };
