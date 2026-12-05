@@ -10109,26 +10109,15 @@ button.wk-an-zeile:active {
 #wk-t-contam .wk-tile-t {
   color: var(--rot);
 }
-/* Substrate is mixed a few times a week: a button of its own under the six,
-   sized to its words, and last whatever order the jobs stand in. */
+/* Substrat is the sixth button, the same size as the others and with its
+   drawing, last whatever order the jobs stand in. It was a small button under
+   the five, sized to its word, and read as an afterthought. */
 #wk-t-sub {
   order: 99;
-  grid-column: 1 / -1;
-  justify-self: center;
-  grid-template-rows: auto;
-  align-content: center;
-  min-height: var(--tap);
-  padding: 0 24px;
 }
-#wk-t-sub .wk-tile-art {
-  display: none;
-}
-#wk-t-sub .wk-tile-t {
-  grid-row: auto;
-}
-/* On a desk the same buttons, three across: the six that make something fill
-   two rows, and Substrat stands under them. The grid stops at 760px; wider, a
-   button reads as a banner and its drawing is lost in it. */
+/* On a desk the same buttons, three across: the six fill two rows. The grid
+   stops at 760px; wider, a button reads as a banner and its drawing is lost in
+   it. */
 @media (min-width: 769px) {
   .wk-tiles {
     grid-template-columns: repeat(3, minmax(0, 1fr));

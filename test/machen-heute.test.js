@@ -262,10 +262,12 @@ describe('Machen und Heute: the stylesheet', () => {
     assert.match(pult.slice(0, pult.indexOf('\n}\n')), /max-width: 760px;/);
   });
 
-  it('puts the jobs in two columns of big buttons, Substrat last and sized to its words', () => {
+  it('puts the jobs in two columns of big buttons, Substrat last and a button like the others', () => {
     const tiles = CSS.slice(CSS.indexOf('/* Machen: the jobs alone on the screen'));
     assert.match(tiles, /\.wk-tiles \{\s*gap: 8px;\s*grid-template-columns: repeat\(2, minmax\(0, 1fr\)\);/);
-    assert.match(tiles, /#wk-t-sub \{\s*order: 99;\s*grid-column: 1 \/ -1;\s*justify-self: center;/);
+    // Nothing but its place: no width of its own, and its drawing shows.
+    assert.match(tiles, /#wk-t-sub \{\s*order: 99;\s*\}/);
+    assert.doesNotMatch(tiles, /#wk-t-sub \.wk-tile-art/);
     assert.doesNotMatch(tiles.slice(0, tiles.indexOf('\n}\n')), /width: 100%/);
   });
 });
