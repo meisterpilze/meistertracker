@@ -3671,6 +3671,25 @@ const MIGRATIONS = [
                            AND m.kind = 'packed')`
       ).run(new Date().toISOString());
     }
+  },
+  {
+    version: 134,
+    description: 'Regal: was je SKU zuletzt an Billbee gemeldet wurde',
+    fn(db) {
+      // Wie bei den Spritzen (syringe_stock_sku): die Zahl, die Billbee zuletzt
+      // angenommen hat, was Billbee danach als frei nannte, und der letzte Fehler.
+      const spalten = db.prepare('PRAGMA table_info(shelf_item_skus)').all();
+      const neu = [
+        ['pushed_count', 'INTEGER'],
+        ['pushed_at', 'TEXT'],
+        ['billbee_stock', 'REAL'],
+        ['last_error', 'TEXT'],
+        ['last_try', 'TEXT']
+      ];
+      for (const [name, typ] of neu) {
+        if (!spalten.some((x) => x.name === name)) db.exec(`ALTER TABLE shelf_item_skus ADD COLUMN ${name} ${typ}`);
+      }
+    }
   }
 ];
 // Setzt eine Migration, die Text aus der Datei holt; openDb leert dann das WAL,
@@ -4349,6 +4368,88 @@ function setShelfSku(db, itemId, sku, perUnit) {
     );
   incrementDataVersion(db);
   return getShelfItem(db, item.id);
+}
+
+// ── Regal → Billbee ──
+// Dasselbe wie bei den Spritzen (syringe-stock.js), fuer die Faecher im Regal:
+// je Shop-SKU geht eine Zahl an Billbee, und Billbee gibt sie an die Shops.
+// Eigener Schalter, aus bis jemand ihn einschaltet: in Billbee muss der
+// Bestandsabgleich fuer diese Artikel erst an sein.
+const SHELF_SYNC_KEY = 'shelf_stock_sync';
+function shelfStockSyncEnabled(db) {
+  const row = db.prepare('SELECT value FROM meta WHERE key = ?').get(SHELF_SYNC_KEY);
+  return !!(row && row.value === '1');
+}
+function setShelfStockSyncEnabled(db, on) {
+  db.prepare('INSERT INTO meta(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value').run(
+    SHELF_SYNC_KEY,
+    on ? '1' : '0'
+  );
+  incrementDataVersion(db);
+}
+
+/**
+ * Jede SKU eines aktiven Fachs mit dem, was Billbee bekommt.
+ *
+ * Ein Fach bedient mehrere SKUs: aus zehn freien Beuteln gehen zehn einzelne,
+ * fuenf 2er oder ein 6er. `free` ist also frei durch Beutel je Stueck,
+ * abgerundet, und nie unter null (der Bestand selbst darf es sein).
+ *
+ * `stock` ist schon frei: eine Bestellung nimmt ihre Beutel beim Eintreffen
+ * heraus (syncShelfOrders). Billbee zieht die offenen Bestellungen dieser SKU
+ * aber selbst noch einmal ab (AutosubtractReservedAmount), bis sie verschickt
+ * sind. Darum kommen sie hier wieder dazu: `report` = free + offen bestellt,
+ * und der Shop zeigt free.
+ */
+function listShelfStock(db) {
+  const ordered = new Map();
+  for (const [sku, n] of _openOrderedBySku(db)) {
+    const k = String(sku).toLowerCase();
+    ordered.set(k, (ordered.get(k) || 0) + n);
+  }
+  return db
+    .prepare(
+      `SELECT s.sku, s.per_unit AS perUnit, s.pushed_count AS pushedCount, s.pushed_at AS pushedAt,
+              s.billbee_stock AS billbeeStock, s.last_error AS lastError, s.last_try AS lastTry,
+              i.id AS itemId, i.name, i.stock
+         FROM shelf_item_skus s JOIN shelf_items i ON i.id = s.item_id
+        WHERE i.active = 1
+        ORDER BY i.sort_order, i.name COLLATE NOCASE, i.id, s.per_unit, s.sku COLLATE NOCASE`
+    )
+    .all()
+    .map((r) => {
+      const free = Math.max(0, Math.floor(r.stock / r.perUnit));
+      const open = ordered.get(String(r.sku).toLowerCase()) || 0;
+      return {
+        itemId: r.itemId,
+        name: r.name,
+        sku: r.sku,
+        perUnit: r.perUnit,
+        stock: r.stock,
+        free,
+        ordered: open,
+        report: free + open,
+        pushedCount: r.pushedCount,
+        pushedAt: r.pushedAt || null,
+        billbeeStock: r.billbeeStock,
+        lastError: r.lastError || null,
+        lastTry: r.lastTry || null
+      };
+    });
+}
+
+/** Ergebnis eines Versuchs je SKU; ohne incrementDataVersion, wie recordSyringePush. */
+function recordShelfPush(db, sku, r) {
+  const now = new Date().toISOString();
+  if (r.error) {
+    db.prepare('UPDATE shelf_item_skus SET last_error = ?, last_try = ? WHERE sku = ?').run(r.error, now, sku);
+    return;
+  }
+  db.prepare(
+    `UPDATE shelf_item_skus
+        SET pushed_count = ?, pushed_at = ?, billbee_stock = ?, last_error = NULL, last_try = ?
+      WHERE sku = ?`
+  ).run(r.count, now, r.billbeeStock != null ? r.billbeeStock : null, now, sku);
 }
 
 // Bestellungen aus dem Bestellungen-Hub (Billbee) gegen das Regal buchen.
@@ -18528,6 +18629,10 @@ module.exports = {
   updateChannelConfig,
   setChannelSyncState,
   syringeStockSyncEnabled,
+  shelfStockSyncEnabled,
+  setShelfStockSyncEnabled,
+  listShelfStock,
+  recordShelfPush,
   setSyringeStockSyncEnabled,
   listSyringeStock,
   syncSyringeOrders,

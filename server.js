@@ -13820,7 +13820,9 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       enabled: db.syringeStockSyncEnabled(database),
       billbeeReady: !!(bb.enabled && bb.connected),
       worktree: WORKTREE_MODE,
-      rows: db.listSyringeStock(database)
+      rows: db.listSyringeStock(database),
+      // The shelf goes to Billbee the same way, behind its own switch.
+      shelf: { enabled: db.shelfStockSyncEnabled(database), rows: db.listShelfStock(database) }
     };
   };
   if (req.method === 'GET' && req.url === '/api/syringe-stock') {
@@ -13841,6 +13843,7 @@ h1{font-size:20px;font-weight:700;margin-bottom:4px;text-align:center}
       }
       try {
         if (data.enabled !== undefined) db.setSyringeStockSyncEnabled(database, !!data.enabled);
+        if (data.shelfEnabled !== undefined) db.setShelfStockSyncEnabled(database, !!data.shelfEnabled);
         // broadcastSSE also asks for the recount, so switching on reports at once.
         broadcastSSE(res);
         jsonOk(res, syringeStockState());
