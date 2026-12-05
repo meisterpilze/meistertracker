@@ -8,6 +8,10 @@
 // growing changes no data, so the retry loop below is what reports it, within a
 // quarter of an hour.
 //
+// The shelf (Regal) goes the same way, behind its own switch: sterile bags,
+// jars and the like, one count per bin, reported per shop SKU as free divided
+// by the pack size (db.js, listShelfStock).
+//
 // ── Why a count and not "+3 / −1" ───────────────────────────────────────────
 // Billbee only takes an absolute stock figure; its change field is documented as
 // ignored. That turns out to be the right shape anyway. A syringe that sells is
@@ -70,6 +74,14 @@ function _reason(r) {
   return r.report + ' ' + was + ' aus allen Größen gerechnet, ' + r.count + ' fertig im Labor';
 }
 
+// The same line for a shelf article: what is free in the bin, and how many of
+// them one piece of this SKU takes.
+function _shelfReason(r) {
+  const pack = r.perUnit > 1 ? ', ' + r.perUnit + ' je Stück' : '';
+  const offen = r.ordered ? ', dazu ' + r.ordered + ' offen bestellt' : '';
+  return r.stock + ' frei im Regal ' + r.name + pack + offen;
+}
+
 // getDatabase, not the handle: a backup restore reopens the database and the
 // old handle is closed.
 function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
@@ -96,56 +108,100 @@ function createSyringeStockSync({ getDatabase, dbApi, channels, log, skip }) {
   async function runOnce({ force = false, resend = false } = {}) {
     if (skip) return { skipped: 'worktree' };
     const database = getDatabase();
-    if (!dbApi.syringeStockSyncEnabled(database)) return { skipped: 'off' };
+    const labOn = dbApi.syringeStockSyncEnabled(database);
+    const shelfOn = dbApi.shelfStockSyncEnabled(database);
+    if (!labOn && !shelfOn) return { skipped: 'off' };
     const cfg = dbApi.getChannelConfig(database, 'billbee');
     if (!cfg.enabled || !cfg.apiKey || !cfg.clientId || !cfg.clientSecret) return { skipped: 'billbee' };
 
-    const rows = dbApi.listSyringeStock(database).filter((r) => r.sku);
-    const due = rows.filter((r) => force || resend || r.pushedCount !== r.report || r.lastError);
-    if (!due.length) return { pushed: 0, errors: [] };
-
-    // Every mapped species dropping to zero at once is not a run on syringes, it
-    // is a reset of the lab data (resetOperationalData wipes cultures) or a bad
-    // import. Sending that would empty the shops while the fridge is full. Held
-    // back and said so; "Jetzt melden" sends it if it is true.
-    const before = rows.reduce((s, r) => s + (r.pushedCount || 0), 0);
-    if (!force && before > 0 && rows.every((r) => r.report === 0)) {
-      const msg =
-        'Nicht gemeldet: alle Spritzen sind auf einmal weg. Das sieht nach Zurücksetzen oder Import aus. Stimmt es, „Jetzt an Billbee melden" drücken.';
-      for (const r of due) dbApi.recordSyringePush(database, r.strainId, r.slot, { error: msg });
-      log('warn', 'Syringe stock: all species dropped to zero at once, held back', { before });
-      return { pushed: 0, errors: [msg], held: true };
+    // The lab and the shelf, each with its own switch and its own guard: a
+    // reset of the lab data must not hold the shelf back, nor the other way.
+    const groups = [];
+    if (labOn) {
+      groups.push({
+        what: 'Syringe stock',
+        heldMsg:
+          'Nicht gemeldet: alle Spritzen sind auf einmal weg. Das sieht nach Zurücksetzen oder Import aus. Stimmt es, „Jetzt an Billbee melden" drücken.',
+        rows: dbApi
+          .listSyringeStock(database)
+          .filter((r) => r.sku)
+          .map((r) => ({
+            sku: r.sku,
+            report: r.report,
+            pushedCount: r.pushedCount,
+            lastError: r.lastError,
+            reason: _reason(r),
+            record: (x) => dbApi.recordSyringePush(database, r.strainId, r.slot, x)
+          }))
+      });
+    }
+    if (shelfOn) {
+      groups.push({
+        what: 'Shelf stock',
+        heldMsg:
+          'Nicht gemeldet: das ganze Regal ist auf einmal leer. Das sieht nach Zurücksetzen oder Import aus. Stimmt es, „Jetzt an Billbee melden" drücken.',
+        rows: dbApi.listShelfStock(database).map((r) => ({
+          sku: r.sku,
+          report: r.report,
+          pushedCount: r.pushedCount,
+          lastError: r.lastError,
+          reason: _shelfReason(r),
+          record: (x) => dbApi.recordShelfPush(database, r.sku, x)
+        }))
+      });
     }
 
     const prov = channels.getChannelProvider('billbee');
     let pushed = 0;
     let inARow = 0;
+    let held = false;
     const errors = [];
-    for (const r of due) {
-      try {
-        const res = await prov.setStock(cfg, {
-          sku: r.sku,
-          count: r.report,
-          reason: 'Meistertracker: ' + _reason(r),
-          // A change Billbee forwards on its own; the button and the periodic
-          // resend make it pass unchanged figures on as well.
-          resend: force || resend
-        });
-        dbApi.recordSyringePush(database, r.strainId, r.slot, { count: r.report, billbeeStock: res.currentStock });
-        pushed++;
-        inARow = 0;
-      } catch (e) {
-        const msg = e.message || 'Billbee hat nicht geantwortet';
-        dbApi.recordSyringePush(database, r.strainId, r.slot, { error: msg });
-        errors.push(msg);
-        log('warn', 'Syringe stock push failed', { sku: r.sku, error: msg });
-        // Three in a row is a key or a Billbee that is down, not three bad SKUs.
-        // The rest stay due and go with the next run.
-        if (++inARow >= 3) break;
+    for (const g of groups) {
+      const due = g.rows.filter((r) => force || resend || r.pushedCount !== r.report || r.lastError);
+      if (!due.length) continue;
+
+      // Every mapped article dropping to zero at once is not a run on the shop,
+      // it is a reset of the data (resetOperationalData wipes cultures) or a bad
+      // import. Sending that would empty the shops while the fridge is full. Held
+      // back and said so; "Jetzt melden" sends it if it is true.
+      const before = g.rows.reduce((s, r) => s + (r.pushedCount || 0), 0);
+      if (!force && before > 0 && g.rows.every((r) => r.report === 0)) {
+        for (const r of due) r.record({ error: g.heldMsg });
+        log('warn', g.what + ': everything dropped to zero at once, held back', { before });
+        errors.push(g.heldMsg);
+        held = true;
+        continue;
       }
+
+      let groupPushed = 0;
+      for (const r of due) {
+        try {
+          const res = await prov.setStock(cfg, {
+            sku: r.sku,
+            count: r.report,
+            reason: 'Meistertracker: ' + r.reason,
+            // A change Billbee forwards on its own; the button and the periodic
+            // resend make it pass unchanged figures on as well.
+            resend: force || resend
+          });
+          r.record({ count: r.report, billbeeStock: res.currentStock });
+          groupPushed++;
+          inARow = 0;
+        } catch (e) {
+          const msg = e.message || 'Billbee hat nicht geantwortet';
+          r.record({ error: msg });
+          errors.push(msg);
+          log('warn', g.what + ' push failed', { sku: r.sku, error: msg });
+          // Three in a row is a key or a Billbee that is down, not three bad SKUs.
+          // The rest stay due and go with the next run.
+          if (++inARow >= 3) break;
+        }
+      }
+      if (groupPushed) log('info', g.what + ' reported to Billbee', { pushed: groupPushed });
+      pushed += groupPushed;
+      if (inARow >= 3) break;
     }
-    if (pushed) log('info', 'Syringe stock reported to Billbee', { pushed });
-    return { pushed, errors };
+    return held ? { pushed, errors, held: true } : { pushed, errors };
   }
 
   /** runOnce, with an error as the outcome instead of a throw. */

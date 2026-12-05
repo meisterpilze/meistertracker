@@ -15997,12 +15997,61 @@ function renderSyringeStock(d) {
       inp.addEventListener('change', () => saveSyringeSku(inp));
     });
   }
+  renderShelfSync(d.shelf);
   const st = document.getElementById('syr-status');
   if (st) {
     const hint = d.worktree ? t('syr.worktree') : !d.billbeeReady ? t('syr.needBillbee') : '';
     st.style.display = hint ? 'block' : 'none';
     st.textContent = hint;
   }
+}
+// Das Regal in derselben Karte: je Fach eine Zeile, nicht je SKU. Die SKUs
+// selbst hängen am Fach (Regal → Verlauf und Artikel), hier steht nur, was
+// Billbee davon zuletzt angenommen hat. Ein Fehler steht mit seiner SKU da.
+function renderShelfSync(shelf) {
+  const en = document.getElementById('shelf-sync-enabled');
+  const box = document.getElementById('shelf-sync-rows');
+  if (!en || !box || !shelf) return;
+  en.checked = !!shelf.enabled;
+  const faecher = [];
+  for (const r of shelf.rows || []) {
+    const letztes = faecher[faecher.length - 1];
+    if (letztes && letztes.itemId === r.itemId) letztes.rows.push(r);
+    else faecher.push({ itemId: r.itemId, name: r.name, stock: r.stock, rows: [r] });
+  }
+  box.innerHTML = faecher
+    .map((f) => {
+      const fehler = f.rows.find((r) => r.lastError);
+      const zuletzt = f.rows.map((r) => r.pushedAt || '').sort().pop();
+      const stand = fehler
+        ? '⚠ ' + fehler.sku + ': ' + fehler.lastError
+        : zuletzt && f.rows.every((r) => r.pushedAt)
+          ? '✓ ' + t('syr.shelfReported', { n: f.rows.length, time: fmtDt(zuletzt) })
+          : t('syr.notYet');
+      return (
+        '<div style="display: flex; flex-wrap: wrap; gap: 2px 10px; padding: 6px 0; border-bottom: 1px solid var(--c-border-light)">' +
+        '<div style="flex: 1 1 160px; min-width: 0"><b>' +
+        esc(f.name) +
+        '</b> <span class="fs-meta" style="color: var(--c-text-muted)">' +
+        esc(t('syr.shelfFree', { n: f.stock })) +
+        '</span></div>' +
+        '<div class="fs-meta" style="color: var(--c-text-muted)">' +
+        esc(stand) +
+        '</div></div>'
+      );
+    })
+    .join('');
+}
+async function setShelfSyncEnabled(on) {
+  const r = await apiPatch('/api/syringe-stock', { shelfEnabled: on });
+  if (r && r.error) {
+    setFb('err', r.error);
+    loadSyringeStock();
+    return;
+  }
+  renderSyringeStock(r);
+  // Bis alle SKUs draußen sind, dauert es bei Billbees Takt etwa eine halbe Minute.
+  if (on) setTimeout(loadSyringeStock, 30000);
 }
 async function saveSyringeSku(inp) {
   const sku = (inp.value || '').trim();
@@ -39231,6 +39280,7 @@ function initEventListeners() {
   $('billbee-sync-btn').addEventListener('click', () => syncChannel('billbee'));
   $('syr-enabled').addEventListener('change', (e) => setSyringeSyncEnabled(e.target.checked));
   $('syr-push-btn').addEventListener('click', pushSyringeStockNow);
+  $('shelf-sync-enabled').addEventListener('change', (e) => setShelfSyncEnabled(e.target.checked));
   $('ebay-save-btn').addEventListener('click', () => saveChannel('ebay'));
   $('ebay-connect-btn').addEventListener('click', () => connectChannel('ebay'));
   $('ebay-test-btn').addEventListener('click', () => testChannel('ebay'));
