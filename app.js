@@ -39280,7 +39280,11 @@ function initEventListeners() {
   $('billbee-sync-btn').addEventListener('click', () => syncChannel('billbee'));
   $('syr-enabled').addEventListener('change', (e) => setSyringeSyncEnabled(e.target.checked));
   $('syr-push-btn').addEventListener('click', pushSyringeStockNow);
-  $('shelf-sync-enabled').addEventListener('change', (e) => setShelfSyncEnabled(e.target.checked));
+  // Mit Prüfung: app.js und index.html kommen einzeln aus dem Cache. Trifft ein
+  // neues app.js auf ein älteres index.html, fehlt der Schalter, und ein Fehler
+  // hier hielte den ganzen Start an (das Regal kannte seine Etiketten nicht mehr).
+  const shelfSync = $('shelf-sync-enabled');
+  if (shelfSync) shelfSync.addEventListener('change', (e) => setShelfSyncEnabled(e.target.checked));
   $('ebay-save-btn').addEventListener('click', () => saveChannel('ebay'));
   $('ebay-connect-btn').addEventListener('click', () => connectChannel('ebay'));
   $('ebay-test-btn').addEventListener('click', () => testChannel('ebay'));
